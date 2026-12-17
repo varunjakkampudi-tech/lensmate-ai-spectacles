@@ -1,0 +1,49 @@
+# Roadmap
+
+## Phase 0 — Foundation
+
+- [x] Define the simple Version 1 tasks and privacy rules.
+- [x] Define glasses, phone, broker, and protocol boundaries.
+- [ ] Approve prototype budget ceiling.
+- [ ] Prepare exact bench bill of materials with live India prices and availability.
+- [ ] Approve the exact parts list before any purchase.
+
+## Phase 1 — Bench proof
+
+- [ ] Assemble camera, microphone, speaker, button, capture LED, mute, battery, and charging.
+- [ ] Implement minimal firmware for deliberate capture and controls.
+- [ ] Implement authenticated phone link for one photo and one voice question.
+- [ ] Return a private spoken answer through the glasses speaker.
+- [ ] Prove disconnect cannot leak audio to the phone speaker.
+- [ ] Prove “remember this” survives restart and can be recalled and deleted.
+
+## Phase 2 — Phone companion and broker
+
+- [ ] Pairing, device status, privacy controls, and diagnostics.
+- [ ] Encrypted photo/video/note storage with recall, search, edit, export, and delete.
+- [ ] Minimal authenticated broker with provider credentials, quotas, and spend limits.
+- [ ] Sign/page reading with uncertainty handling.
+- [ ] Bus and claim checks with reliable cited data and refusal on uncertainty.
+
+## Phase 3 — Wearable spectacles
+
+- [ ] Move electronics into a wearable frame.
+- [ ] Tune camera position, speaker, microphone, controls, capture light, and mute.
+- [ ] Measure battery, heat, mass, fit, radio reliability, and extended wear.
+- [ ] Iterate frame and electronics until daily use is comfortable.
+
+## Phase 4 — Custom PCB and release
+
+- [ ] Design split-temple PCB from measured prototype requirements.
+- [ ] Validate photo/video quality, latency, battery, heat, and durability.
+- [ ] Pass every device acceptance check.
+- [ ] Promote the approved `develop` commit to `main`.
+
+## Planning budget ranges
+
+Estimates only; verify live prices before purchase.
+
+- Bench proof: roughly ₹5,000–₹10,000 if basic tools exist; ₹10,000–₹18,000 if tools must be bought.
+- Wearable Version 1: roughly ₹20,000–₹45,000.
+- Custom PCB Version 2: roughly ₹50,000–₹1,20,000.
+- Polished near-normal spectacles: ₹1,50,000–₹4,00,000+ for prototypes, excluding production tooling.

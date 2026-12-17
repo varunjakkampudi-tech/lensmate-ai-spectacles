@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
+coverage/
+.DS_Store
+*.log
+*.pem
+*.key
+credentials*.json
+secrets*.json
+captures/
+recordings/
+media/
