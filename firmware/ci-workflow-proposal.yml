@@ -1,0 +1,39 @@
+# PROPOSAL ONLY -- not a live workflow. Parent/owner: merge the job below
+# into .github/workflows/ci.yml (workflow files need the web UI or a token
+# with workflows permission), then delete this file.
+#
+# What it adds: a real ESP-IDF compile of firmware/ on every push/PR, in
+# Espressif's official Docker image, via firmware/scripts/build-idf.sh
+# (which also runs the safety-invariant checks and fails on unknown
+# Kconfig options). The existing firmware-host job stays as-is.
+# First run will download espressif/esp32-camera and generate
+# firmware/dependencies.lock + sdkconfig in the runner; commit
+# dependencies.lock after the first green run to pin resolution.
+# A green job proves compilation only, never hardware behaviour.
+
+name: CI (proposed firmware-idf job)
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware-idf:
+    name: Firmware ESP-IDF build (compile only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: espressif/idf:v5.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build firmware with ESP-IDF
+        run: firmware/scripts/build-idf.sh
+      - name: Upload firmware binary (inspection only, do not flash blind)
+        uses: actions/upload-artifact@v4
+        with:
+          name: lensmate-firmware-bin
+          path: firmware/build/lensmate_firmware.bin
+          if-no-files-found: error

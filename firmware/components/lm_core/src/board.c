@@ -19,24 +19,24 @@ static const lm_pin_assignment_t k_pin_table[] = {
     {"onboard-pdm-mic-clk-never-use", LM_ONBOARD_PDM_MIC_CLK_GPIO, false},
     {"onboard-pdm-mic-data-never-use", LM_ONBOARD_PDM_MIC_DATA_GPIO, false},
     {"onboard-led-never-drive", LM_ONBOARD_LED_GPIO, false},
-    /* Camera pins are assigned by the camera driver on demand. They are
-     * listed unassigned here because they must be verified against the
-     * Seeed schematic first (board_config.h); the uniqueness check below
-     * still covers them. */
-    {"cam-xclk-unverified", LM_CAM_PIN_XCLK, false},
-    {"cam-siod-unverified", LM_CAM_PIN_SIOD, false},
-    {"cam-sioc-unverified", LM_CAM_PIN_SIOC, false},
-    {"cam-vsync-unverified", LM_CAM_PIN_VSYNC, false},
-    {"cam-href-unverified", LM_CAM_PIN_HREF, false},
-    {"cam-pclk-unverified", LM_CAM_PIN_PCLK, false},
-    {"cam-d7-unverified", LM_CAM_PIN_D7, false},
-    {"cam-d6-unverified", LM_CAM_PIN_D6, false},
-    {"cam-d5-unverified", LM_CAM_PIN_D5, false},
-    {"cam-d4-unverified", LM_CAM_PIN_D4, false},
-    {"cam-d3-unverified", LM_CAM_PIN_D3, false},
-    {"cam-d2-unverified", LM_CAM_PIN_D2, false},
-    {"cam-d1-unverified", LM_CAM_PIN_D1, false},
-    {"cam-d0-unverified", LM_CAM_PIN_D0, false},
+    /* Camera pins are configured by the camera driver on demand, not by
+     * board init, so they are listed unassigned here; the uniqueness
+     * check below still covers them. Values verified against the Seeed
+     * wiki 2026-12-17 (board_config.h). */
+    {"cam-xclk", LM_CAM_PIN_XCLK, false},
+    {"cam-siod", LM_CAM_PIN_SIOD, false},
+    {"cam-sioc", LM_CAM_PIN_SIOC, false},
+    {"cam-vsync", LM_CAM_PIN_VSYNC, false},
+    {"cam-href", LM_CAM_PIN_HREF, false},
+    {"cam-pclk", LM_CAM_PIN_PCLK, false},
+    {"cam-d7", LM_CAM_PIN_D7, false},
+    {"cam-d6", LM_CAM_PIN_D6, false},
+    {"cam-d5", LM_CAM_PIN_D5, false},
+    {"cam-d4", LM_CAM_PIN_D4, false},
+    {"cam-d3", LM_CAM_PIN_D3, false},
+    {"cam-d2", LM_CAM_PIN_D2, false},
+    {"cam-d1", LM_CAM_PIN_D1, false},
+    {"cam-d0", LM_CAM_PIN_D0, false},
 };
 
 const lm_pin_assignment_t *lm_board_pin_table(size_t *count_out)

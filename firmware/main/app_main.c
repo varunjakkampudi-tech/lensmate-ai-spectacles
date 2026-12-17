@@ -83,8 +83,7 @@ static void execute_actions(uint32_t actions)
         lm_mic_stop();
     }
     if (actions & LM_ACTION_CAPTURE_PHOTO) {
-        /* TODO(bench): verify camera pins first (board_config.h). Frame
-         * handling (RAM buffer + chunked send) is TODO(protocol). */
+        /* Frame handling (RAM buffer + chunked send) is TODO(protocol). */
         lm_err_t err = lm_camera_capture_photo(NULL, NULL);
         if (err == LM_ERR_INVALID) {
             ESP_LOGW(TAG, "photo capture not wired yet (skeleton)");

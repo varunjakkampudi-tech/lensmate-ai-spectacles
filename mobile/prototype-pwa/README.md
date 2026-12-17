@@ -16,12 +16,39 @@ python3 -m http.server 4173 --directory mobile/prototype-pwa
 Open `http://localhost:4173`. On a phone, serve over HTTPS (or a trusted local address) —
 camera capture, service-worker install, and WebCrypto need a secure context.
 
-Tests (pure logic, no browser needed):
+Tests:
 
 ```bash
 node --test mobile/prototype-pwa/*.test.mjs
 node --check mobile/prototype-pwa/app.js
 ```
+
+That one command runs three layers, with no installed dependencies:
+
+- **Pure-logic tests** (`state/device/memory/broker/flows/diagnostics.test.mjs`) — state
+  machines, encryption, broker client, refusal rules.
+- **Static accessibility/PWA audit** (`accessibility.test.mjs`) — labels, live regions,
+  heading order, skip link, contrast tokens (WCAG AA math on the composited colours),
+  manifest/icon sizes, service-worker shell coverage and broker-traffic exclusion, and
+  tripwires for `speechSynthesis`/real audio, a capture-light feature, and personal names
+  in UI copy. Runs everywhere.
+- **Real-browser E2E** (`e2e.test.mjs` + `tools/cdp-harness.mjs`) — drives an installed
+  Chromium/Chrome over the DevTools Protocol using only Node's built-in `fetch`/`WebSocket`
+  (no Playwright/Puppeteer install). It uses real keyboard/mouse input and the browser
+  accessibility tree to verify: skip link first/visible/landing on `<main>`, no unnamed
+  interactive nodes, visible focus rings (including the visually-hidden file inputs),
+  focus never dropped to `<body>` when a control hides/disables/is removed, reduced-motion
+  and 320px layout, pairing/mute-refusal/ask/playback/private-audio-loss flows, bus
+  validation and refusal, same-origin broker health never served from the service-worker
+  cache and sent without a token, memory save/edit/delete with distinct action names and
+  ciphertext-only storage, an offline reload from the service-worker shell, and zero calls
+  to `speechSynthesis`/`Audio`/`media.play()`/`getUserMedia` (instrumented before page
+  scripts run). Set `CHROME_BIN` to choose the binary; with no Chromium/Chrome on the
+  machine this one test **skips with a stated reason** instead of passing silently.
+
+Honest limits of the harness: it does not prove screen-reader speech output, iOS Safari or
+Android Chrome behaviour, the install prompt, or 200% browser zoom (320px layout is the
+proxy used). Those remain on the checklist below.
 
 ## Layout
 
@@ -37,7 +64,8 @@ node --check mobile/prototype-pwa/app.js
 | `diagnostics.mjs`   | Redacted event log and diagnostics export shape.                              |
 | `service-worker.js` | Versioned offline shell, explicit update flow, broker traffic never cached.   |
 | `icons/`            | Generated PNG icons (`tools/generate-icons.mjs`, no dependencies).            |
-| `*.test.mjs`        | Node tests for every pure module.                                             |
+| `*.test.mjs`        | Node tests: pure modules, static a11y/PWA audit, real-browser E2E.            |
+| `tools/cdp-harness.mjs` | Zero-dependency Chromium driver (CDP over Node fetch/WebSocket) for E2E.  |
 
 ## What is real
 

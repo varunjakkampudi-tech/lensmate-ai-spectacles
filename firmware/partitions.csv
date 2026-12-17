@@ -3,7 +3,7 @@
 # saved media belongs in encrypted phone storage (storage_none module).
 # No OTA partitions in this skeleton; add ota_0/ota_1 + otadata with a
 # signed-update design before any field update path exists.
-# TODO(bench): confirm flash size on the delivered board; adjust if 16 MB.
+# 8 MB flash per Seeed wiki spec for the Sense (16 MB is the Plus variant).
 # Name,     Type, SubType, Offset,   Size,     Flags
 nvs,        data, nvs,     0x9000,   0x6000,
 phy_init,   data, phy,     0xf000,   0x1000,

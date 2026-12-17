@@ -15,6 +15,14 @@ const screaming = (name) => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperC
 const messageTypes = Object.entries(constants.messageTypes).sort((a, b) => a[1] - b[1]);
 const flags = Object.entries(constants.flags).sort((a, b) => a[1] - b[1]);
 const limits = constants.limits;
+const crypto = constants.crypto;
+const typeGroup = (name) =>
+  constants[name].map((type) => `LM_MSG_${screaming(type)}`).join(", ");
+const groupDecl = (label, name) => `
+#define LM_PROTOCOL_${label}_COUNT ${constants[name].length}u
+static const lm_msg_type_t LM_PROTOCOL_${label}_TYPES[${constants[name].length}] = {
+    ${typeGroup(name)}
+};`;
 
 const generated = `/* GENERATED from protocol/constants.json by
  * scripts/generate-firmware-protocol.mjs. Do not edit by hand.
@@ -23,6 +31,9 @@ const generated = `/* GENERATED from protocol/constants.json by
  * meanings are never reused; incompatible changes get a new version. */
 
 #define LM_PROTOCOL_VERSION ${constants.protocolVersion}u
+#define LM_PROTOCOL_BOOTSTRAP_VERSION ${constants.bootstrapProtocolVersion}u
+#define LM_PROTOCOL_SUPPORTED_VERSION_MIN ${Math.min(...constants.supportedProtocolVersions)}u
+#define LM_PROTOCOL_SUPPORTED_VERSION_MAX ${Math.max(...constants.supportedProtocolVersions)}u
 #define LM_PROTOCOL_MAGIC ${constants.magic}u /* "LM" */
 #define LM_PROTOCOL_HEADER_BYTES ${constants.headerBytes}u
 #define LM_PROTOCOL_CRC_BYTES ${constants.crcBytes}u
@@ -46,6 +57,27 @@ ${flags.map(([name, value]) => `    LM_PROTOCOL_FLAG_${screaming(name)} = ${valu
 #define LM_PROTOCOL_MAX_PHOTO_BYTES ${limits.maxMediaBytesByKind.photo}u
 #define LM_PROTOCOL_MAX_VIDEO_BYTES ${limits.maxMediaBytesByKind.video}u
 #define LM_PROTOCOL_MAX_RESUME_BITMAP_BYTES ${limits.maxResumeBitmapBytes}u
+#define LM_PROTOCOL_MAX_SEALED_PLAINTEXT_BYTES ${limits.maxSealedPlaintextBytes}u
+#define LM_PROTOCOL_MIN_SEALED_PLAINTEXT_BYTES ${limits.minSealedPlaintextBytes}u
+#define LM_PROTOCOL_SEALED_FRAME_OVERHEAD_BYTES ${limits.sealedFrameOverheadBytes}u
+
+/* Session crypto sizes (protocol v2 sealed_frame envelope). Algorithms:
+ * identity ${crypto.identityKeyAlgorithm}, ephemeral ${crypto.ephemeralKeyAlgorithm},
+ * AEAD ${crypto.aeadAlgorithm}. */
+#define LM_PROTOCOL_IDENTITY_PUBLIC_KEY_BYTES ${crypto.identityPublicKeyBytes}u
+#define LM_PROTOCOL_SIGNATURE_BYTES ${crypto.signatureBytes}u
+#define LM_PROTOCOL_EPHEMERAL_PUBLIC_KEY_BYTES ${crypto.ephemeralPublicKeyBytes}u
+#define LM_PROTOCOL_AUTH_NONCE_BYTES ${crypto.authNonceBytes}u
+#define LM_PROTOCOL_FINGERPRINT_BYTES ${crypto.fingerprintBytes}u
+#define LM_PROTOCOL_SESSION_KEY_BYTES ${crypto.sessionKeyBytes}u
+#define LM_PROTOCOL_GCM_NONCE_BYTES ${crypto.gcmNonceBytes}u
+#define LM_PROTOCOL_GCM_TAG_BYTES ${crypto.gcmTagBytes}u
+#define LM_PROTOCOL_MAX_SESSION_FRAMES_PER_DIRECTION ${crypto.maxSessionFramesPerDirection}u
+${groupDecl("BOOTSTRAP", "bootstrapTypes")}
+${groupDecl("AUTH", "authTypes")}
+${groupDecl("PRE_SESSION", "preSessionTypes")}
+${groupDecl("BINARY_PAYLOAD", "binaryPayloadTypes")}
+${groupDecl("SEALED_INNER", "sealedInnerTypes")}
 `;
 
 const begin = "/* BEGIN GENERATED PROTOCOL CONSTANTS */";

@@ -10,6 +10,9 @@
 }
 
 * { box-sizing: border-box; }
+/* Author display rules (.banner, button, ...) must never resurrect
+   elements the app hid: hidden means gone, including from Tab order. */
+[hidden] { display: none !important; }
 body {
   margin: 0;
   min-height: 100vh;
@@ -45,6 +48,7 @@ body {
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
+  clip-path: inset(50%);
   white-space: nowrap;
 }
 
@@ -165,7 +169,12 @@ h3 { margin: 0 0 8px; font-size: .95rem; }
   padding: 12px;
 }
 .photo-box img { width: 100%; height: 100%; max-height: 340px; object-fit: cover; border-radius: 12px; }
-.photo-box:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.photo-box:focus-within,
+.photo-box:has(+ #photoInput:focus-visible),
+.button-like:has(+ #importInput:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
 
 .field { display: block; margin-top: 16px; }
 .field span { display: block; margin-bottom: 8px; font-weight: 700; }
@@ -181,6 +190,7 @@ textarea, input[type="text"], input[type="url"], input[type="password"], input[t
   font: inherit;
 }
 [aria-invalid="true"] { border-color: rgba(255, 92, 92, .8); }
+::placeholder { color: var(--muted); opacity: 1; }
 .field-error { margin: 8px 0 0; color: var(--danger); font-weight: 600; line-height: 1.45; }
 
 .quick-row, .button-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
@@ -279,4 +289,12 @@ progress { width: 100%; height: 14px; margin: 8px 0; accent-color: #00bfa6; }
     scroll-behavior: auto !important;
   }
   button:active { transform: none; }
+}
+
+@media (forced-colors: active) {
+  button, .button-like, .card, .pill, .banner, .battery, .photo-box {
+    border: 1px solid ButtonText;
+  }
+  :focus-visible { outline-color: Highlight; }
+  .skip-link { border: 1px solid ButtonText; }
 }

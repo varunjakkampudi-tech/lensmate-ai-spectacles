@@ -12,14 +12,20 @@ let package = Package(
     products: [
         .library(name: "LensMateCore", targets: ["LensMateCore"]),
         .library(name: "LensMateBLE", targets: ["LensMateBLE"]),
+        .library(name: "LensMateBroker", targets: ["LensMateBroker"]),
         .library(name: "LensMateSecurity", targets: ["LensMateSecurity"]),
         .library(name: "LensMateAudio", targets: ["LensMateAudio"]),
     ],
     targets: [
         .target(name: "LensMateCore"),
         .target(name: "LensMateBLE", dependencies: ["LensMateCore"]),
-        .target(name: "LensMateSecurity", dependencies: ["LensMateCore"]),
+        .target(name: "LensMateBroker", dependencies: ["LensMateCore"]),
+        .target(name: "LensMateSecurity", dependencies: ["LensMateCore", "LensMateBroker"]),
         .target(name: "LensMateAudio", dependencies: ["LensMateCore"]),
-        .testTarget(name: "LensMateCoreTests", dependencies: ["LensMateCore", "LensMateAudio"]),
+        .testTarget(
+            name: "LensMateCoreTests",
+            dependencies: ["LensMateCore", "LensMateAudio", "LensMateBroker", "LensMateSecurity"],
+            resources: [.copy("Resources/protocol-vectors.json")]
+        ),
     ]
 )

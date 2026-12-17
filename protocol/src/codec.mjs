@@ -1,15 +1,25 @@
 /**
- * LensMate glasses-to-phone protocol, version 1: binary framing + payload validation.
+ * LensMate glasses-to-phone protocol, version 2: binary framing + payload validation.
  *
  * Dependency-free and free of Node-specific APIs so the same logic can be
  * ported line-for-line to C firmware (ESP32-S3) and reused in the phone app.
  * Wire constants are mirrored from ../constants.json, which is the single
  * source of truth; codec.test.mjs fails if the two drift apart.
  *
+ * Versioning (see ../README.md for the full decision): version 1 framing is
+ * retained only as the bootstrap anchor (`hello_*` / `pairing_*`, plus
+ * pre-session `error` / `disconnect`). There is no version 1 session
+ * fallback: a version 1 session frame is a downgrade attempt and is
+ * rejected. Auth frames are version 2 and carry the sender's X25519
+ * ephemeral public key; session traffic travels only inside `sealed_frame`
+ * (AES-256-GCM ciphertext + tag, plaintext = the complete inner version 2
+ * frame), produced/consumed by ./wire.mjs on top of ./session.mjs.
+ *
  * This module validates message *shape* only. It does not perform pairing
  * cryptography, signature verification, or encryption, and it must never be
- * described as doing so. Those are responsibilities of the secure transport
- * (BLE bonding / Wi-Fi) and the app-layer auth exchange; see ../README.md.
+ * described as doing so. Encoding a session type here produces the *inner*
+ * plaintext frame; it must be sealed via ./wire.mjs before transmission,
+ * never sent as-is. See ../README.md.
  *
  * Product rules baked into the schema:
  * - Deliberate capture only: control events exist, ambient capture does not.
@@ -19,8 +29,12 @@
  * - Pairing carries public keys and fingerprints only, never secrets.
  */
 
-/** Protocol version implemented by this codec. */
-export const PROTOCOL_VERSION = 1;
+/** Session protocol version implemented by this codec. */
+export const PROTOCOL_VERSION = 2;
+/** Bootstrap framing version: hello/pairing are always sent in this version. */
+export const BOOTSTRAP_PROTOCOL_VERSION = 1;
+/** Every frame version this codec can parse, in any context. */
+export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([1, 2]);
 /** Frame magic, ASCII "LM", stored big-endian. */
 export const MAGIC = 0x4c4d;
 export const HEADER_BYTES = 18;
@@ -43,8 +57,22 @@ export const MAX_MEDIA_BYTES_BY_KIND = Object.freeze({
 });
 export const MAX_DURATION_MS = 600000; // 10 minutes of video/audio
 export const MAX_RESUME_BITMAP_BYTES = 1024;
+/**
+ * Extra wire bytes a sealed frame adds around an inner frame: outer header
+ * + outer CRC + AES-256-GCM tag (18 + 4 + 16). Negotiated `maxFrameBytes`
+ * is the outer wire frame, so an inner frame is at most
+ * `maxFrameBytes - SEALED_FRAME_OVERHEAD_BYTES`.
+ */
+export const SEALED_FRAME_OVERHEAD_BYTES = 38;
+/** Smallest legal inner frame (header + 1 payload byte + CRC). */
+export const MIN_SEALED_PLAINTEXT_BYTES = FRAME_OVERHEAD_BYTES + 1;
+/** Largest inner frame that fits inside one maximum outer sealed frame. */
+export const MAX_SEALED_PLAINTEXT_BYTES =
+  MAX_FRAME_BYTES - SEALED_FRAME_OVERHEAD_BYTES;
+/** AES-256-GCM tag size carried at the end of a sealed_frame payload. */
+export const SEALED_TAG_BYTES = 16;
 
-/** Frame flag bits. Unknown bits are rejected in version 1. */
+/** Frame flag bits. Unknown bits are rejected. */
 export const FLAGS = Object.freeze({ ackRequested: 0x01, retransmit: 0x02 });
 const KNOWN_FLAGS_MASK = FLAGS.ackRequested | FLAGS.retransmit;
 
@@ -71,6 +99,7 @@ export const MESSAGE_TYPES = Object.freeze({
   cancel: 16,
   error: 17,
   disconnect: 18,
+  sealed_frame: 19,
 });
 
 /** Reverse lookup: type code -> type name. */
@@ -78,8 +107,41 @@ export const TYPE_NAMES = Object.freeze(
   Object.fromEntries(Object.entries(MESSAGE_TYPES).map(([name, code]) => [code, name])),
 );
 
-/** The only type whose payload is binary instead of JSON. */
-export const BINARY_PAYLOAD_TYPES = Object.freeze(["media_chunk"]);
+/** Types whose payload is binary instead of JSON. */
+export const BINARY_PAYLOAD_TYPES = Object.freeze(["media_chunk", "sealed_frame"]);
+
+/** Bootstrap types: always version 1 framing, header sessionId 0. */
+export const BOOTSTRAP_TYPES = Object.freeze([
+  "hello_request",
+  "hello_response",
+  "pairing_request",
+  "pairing_response",
+]);
+
+/** Mutual-auth types: version 2 plaintext, signed-ephemeral exchange. */
+export const AUTH_TYPES = Object.freeze(["auth_challenge", "auth_response"]);
+
+/**
+ * Types that may appear as the inner plaintext frame of a sealed_frame.
+ * Bootstrap/auth/sealed types must never be nested inside a sealed frame.
+ * `error`/`disconnect` are inner types after session_ready and plaintext
+ * bootstrap types (version 1 or 2) before it; the receiver state machine
+ * in ../README.md decides which context is legal when.
+ */
+export const SEALED_INNER_TYPES = Object.freeze([
+  "session_ready",
+  "heartbeat",
+  "device_status",
+  "control_event",
+  "capture_state",
+  "media_metadata",
+  "media_chunk",
+  "ack",
+  "nack",
+  "cancel",
+  "error",
+  "disconnect",
+]);
 
 /**
  * Types allowed before an authenticated session exists. These must carry
@@ -105,6 +167,7 @@ const SESSION_ANY = new Set(["error", "disconnect"]);
 /** Closed value sets. Adding a value is a protocol change; see README. */
 export const ENUMS = Object.freeze({
   keyAlgorithm: Object.freeze(["ed25519", "ecdsa_p256_sha256"]),
+  ephemeralKeyAlgorithm: Object.freeze(["x25519"]),
   pairingMethod: Object.freeze(["ble_oob", "qr_code", "numeric_comparison"]),
   pairingRejectReason: Object.freeze([
     "user_rejected",
@@ -113,7 +176,14 @@ export const ENUMS = Object.freeze({
     "already_paired",
     "internal_error",
   ]),
-  authMethod: Object.freeze(["paired_key_signature", "transport_bonded_plus_signature"]),
+  // The first two values are retired version 1 meanings: they stay reserved
+  // forever and must never be reused, but a version 2 session_ready must
+  // carry "signed_ephemeral_x25519" (validator-enforced below).
+  authMethod: Object.freeze([
+    "paired_key_signature",
+    "transport_bonded_plus_signature",
+    "signed_ephemeral_x25519",
+  ]),
   muteState: Object.freeze(["muted", "unmuted"]),
   captureState: Object.freeze([
     "idle",
@@ -261,7 +331,7 @@ function isPlainObject(value) {
 
 /**
  * Reject unknown fields and missing required fields. Unknown fields are
- * never silently ignored in version 1: a peer sending one is speaking a
+ * never silently ignored: a peer sending one is speaking a
  * different dialect and must be told, not guessed at.
  */
 function checkFields(payload, type, required, optional) {
@@ -401,6 +471,23 @@ function checkResumeFields(payload, type) {
   }
 }
 
+/**
+ * Negotiated sizes: `maxFrameBytes` is the outer sealed wire frame. A media
+ * chunk travels as chunk data + 8-byte chunk sub-header inside an inner
+ * frame (FRAME_OVERHEAD_BYTES) inside a sealed frame
+ * (SEALED_FRAME_OVERHEAD_BYTES), and all of it must fit.
+ */
+function checkNegotiatedChunkFits(payload, type) {
+  const needed =
+    payload.maxChunkBytes + 8 + FRAME_OVERHEAD_BYTES + SEALED_FRAME_OVERHEAD_BYTES;
+  if (needed > payload.maxFrameBytes) {
+    validationFail(
+      `${type}.maxChunkBytes`,
+      "chunk plus inner and sealed framing must fit in maxFrameBytes",
+    );
+  }
+}
+
 /* ------------------------------------------------------ payload validators */
 
 const VALIDATORS = {
@@ -415,15 +502,21 @@ const VALIDATORS = {
 
   hello_response(p, t) {
     checkFields(p, t, ["selectedVersion", "appVersion", "capabilities", "pairingRequired", "maxFrameBytes", "maxChunkBytes"], []);
-    intField(p, t, "selectedVersion", { min: 1, max: 255 });
+    // Fail closed on downgrade: this codec establishes version 2 sessions
+    // only. A peer without version 2 gets error/unsupported_version, never
+    // a selectedVersion of 1 followed by plaintext session traffic.
+    if (p.selectedVersion !== PROTOCOL_VERSION) {
+      validationFail(
+        `${t}.selectedVersion`,
+        `must be ${PROTOCOL_VERSION}; version 1 has no session fallback`,
+      );
+    }
     stringField(p, t, "appVersion", { minLength: 5, maxLength: 32, pattern: PATTERNS.versionString });
     capabilityList(p, t, "capabilities");
     boolField(p, t, "pairingRequired");
     intField(p, t, "maxFrameBytes", { min: 1024, max: MAX_FRAME_BYTES });
     intField(p, t, "maxChunkBytes", { min: 256, max: MAX_CHUNK_DATA_BYTES });
-    if (p.maxChunkBytes + FRAME_OVERHEAD_BYTES + 8 > p.maxFrameBytes) {
-      validationFail(`${t}.maxChunkBytes`, "chunk plus framing must fit in maxFrameBytes");
-    }
+    checkNegotiatedChunkFits(p, t);
   },
 
   pairing_request(p, t) {
@@ -458,34 +551,63 @@ const VALIDATORS = {
   },
 
   auth_challenge(p, t) {
-    // The nonce is public. Freshness and unpredictability are the job of
-    // the crypto layer that generates it; the codec only checks shape.
-    checkFields(p, t, ["challengeId", "nonceHex", "expiresInMs", "keyAlgorithm"], []);
+    // The nonce and ephemeral public key are public. Freshness and
+    // unpredictability are the job of the crypto layer that generates
+    // them; the codec only checks shape. Version 2 auth is exactly
+    // Ed25519 identity + X25519 ephemeral; anything else fails closed
+    // here rather than negotiating weaker/unknown primitives.
+    checkFields(
+      p,
+      t,
+      ["challengeId", "nonceHex", "expiresInMs", "keyAlgorithm", "ephemeralPublicKeyHex", "ephemeralKeyAlgorithm"],
+      [],
+    );
     intField(p, t, "challengeId", { min: 1, max: UINT32_MAX });
     hexField(p, t, "nonceHex", { minChars: 64, maxChars: 64 });
     intField(p, t, "expiresInMs", { min: 1000, max: 60000 });
-    enumField(p, t, "keyAlgorithm", ENUMS.keyAlgorithm);
+    if (p.keyAlgorithm !== "ed25519") {
+      validationFail(`${t}.keyAlgorithm`, 'must be "ed25519" in protocol version 2');
+    }
+    hexField(p, t, "ephemeralPublicKeyHex", { minChars: 64, maxChars: 64 });
+    enumField(p, t, "ephemeralKeyAlgorithm", ENUMS.ephemeralKeyAlgorithm);
   },
 
   auth_response(p, t) {
-    // Carries a signature produced by the device key. This codec does not
-    // verify it; verification against the paired public key is mandatory
-    // app-layer work before session_ready may be sent.
-    checkFields(p, t, ["challengeId", "signatureHex", "keyAlgorithm"], []);
+    // Carries the responder's ephemeral public key and an Ed25519
+    // signature over the version 2 transcript, which binds BOTH ephemeral
+    // keys and BOTH identity fingerprints (see session.mjs
+    // buildAuthTranscript). This codec does not verify the signature;
+    // verification against the paired public key is mandatory before
+    // session keys are derived or session_ready is sent/accepted.
+    checkFields(
+      p,
+      t,
+      ["challengeId", "signatureHex", "keyAlgorithm", "ephemeralPublicKeyHex", "ephemeralKeyAlgorithm"],
+      [],
+    );
     intField(p, t, "challengeId", { min: 1, max: UINT32_MAX });
-    hexField(p, t, "signatureHex", { minChars: 128, maxChars: 1024 });
-    enumField(p, t, "keyAlgorithm", ENUMS.keyAlgorithm);
+    hexField(p, t, "signatureHex", { minChars: 128, maxChars: 128 });
+    if (p.keyAlgorithm !== "ed25519") {
+      validationFail(`${t}.keyAlgorithm`, 'must be "ed25519" in protocol version 2');
+    }
+    hexField(p, t, "ephemeralPublicKeyHex", { minChars: 64, maxChars: 64 });
+    enumField(p, t, "ephemeralKeyAlgorithm", ENUMS.ephemeralKeyAlgorithm);
   },
 
   session_ready(p, t) {
+    // Inner plaintext of the first phone->glasses sealed_frame; it proves
+    // the phone derived the session keys. Never sent unsealed.
     checkFields(p, t, ["heartbeatIntervalMs", "maxFrameBytes", "maxChunkBytes", "authMethod"], []);
     intField(p, t, "heartbeatIntervalMs", { min: 1000, max: 60000 });
     intField(p, t, "maxFrameBytes", { min: 1024, max: MAX_FRAME_BYTES });
     intField(p, t, "maxChunkBytes", { min: 256, max: MAX_CHUNK_DATA_BYTES });
-    enumField(p, t, "authMethod", ENUMS.authMethod);
-    if (p.maxChunkBytes + FRAME_OVERHEAD_BYTES + 8 > p.maxFrameBytes) {
-      validationFail(`${t}.maxChunkBytes`, "chunk plus framing must fit in maxFrameBytes");
+    if (p.authMethod !== "signed_ephemeral_x25519") {
+      validationFail(
+        `${t}.authMethod`,
+        'must be "signed_ephemeral_x25519" in protocol version 2',
+      );
     }
+    checkNegotiatedChunkFits(p, t);
   },
 
   heartbeat(p, t) {
@@ -681,6 +803,29 @@ const VALIDATORS = {
       validationFail(`${t}.retryAfterMs`, "must be absent when willReconnect is false");
     }
   },
+
+  sealed_frame(p, t) {
+    // Binary on the wire: ciphertext bytes followed by the 16-byte
+    // AES-256-GCM tag. The plaintext is the complete inner version 2
+    // frame. This validates the decoded in-memory form only; tag
+    // verification and inner-frame rules live in session.mjs / wire.mjs.
+    checkFields(p, t, ["ciphertext", "authTag"], []);
+    if (!(p.ciphertext instanceof Uint8Array)) {
+      validationFail(`${t}.ciphertext`, "must be a Uint8Array");
+    }
+    if (
+      p.ciphertext.length < MIN_SEALED_PLAINTEXT_BYTES ||
+      p.ciphertext.length > MAX_SEALED_PLAINTEXT_BYTES
+    ) {
+      validationFail(
+        `${t}.ciphertext`,
+        `must be ${MIN_SEALED_PLAINTEXT_BYTES}..${MAX_SEALED_PLAINTEXT_BYTES} bytes`,
+      );
+    }
+    if (!(p.authTag instanceof Uint8Array) || p.authTag.length !== SEALED_TAG_BYTES) {
+      validationFail(`${t}.authTag`, `must be a Uint8Array of ${SEALED_TAG_BYTES} bytes`);
+    }
+  },
 };
 
 /**
@@ -713,6 +858,27 @@ export function negotiateVersion(localSupported, remoteSupported) {
   let best = null;
   for (const v of localSupported) if (remote.has(v) && (best === null || v > best)) best = v;
   return best;
+}
+
+/**
+ * Select the session version, fail-closed against downgrade. Unlike
+ * negotiateVersion (a generic highest-common pick), a session may only be
+ * established at PROTOCOL_VERSION: version 1 has no authenticated
+ * encryption, so "both sides also speak version 1" must never become a
+ * plaintext session. Returns PROTOCOL_VERSION, or null when either side
+ * does not support it (the caller then sends error/unsupported_version in
+ * bootstrap framing and disconnects).
+ * @param {number[]} localSupported Ascending unique versions.
+ * @param {number[]} remoteSupported Ascending unique versions.
+ * @returns {number|null}
+ */
+export function negotiateSessionVersion(localSupported, remoteSupported) {
+  versionList({ v: localSupported }, "negotiate", "v");
+  versionList({ v: remoteSupported }, "negotiate", "v");
+  return localSupported.includes(PROTOCOL_VERSION) &&
+    remoteSupported.includes(PROTOCOL_VERSION)
+    ? PROTOCOL_VERSION
+    : null;
 }
 
 /* ------------------------------------------------------------ resume bitmap */
@@ -809,6 +975,45 @@ function checkFlags(type, flags) {
   if ((type === "ack" || type === "nack") && flags & FLAGS.ackRequested) {
     fail("ERR_UNKNOWN_FLAGS", `${type} must not request an ack (ack loop)`);
   }
+  if (type === "sealed_frame" && flags !== 0) {
+    // ackRequested/retransmit semantics live on the inner frame, where
+    // they are encrypted and authenticated. The outer header carries no
+    // flag semantics at all.
+    fail("ERR_UNKNOWN_FLAGS", "sealed_frame outer flags must be 0; flags belong to the inner frame");
+  }
+}
+
+const BOOTSTRAP_SET = new Set(BOOTSTRAP_TYPES);
+const VERSION_ANY_SET = new Set(["error", "disconnect"]);
+
+/**
+ * Which frame version a type may use. Bootstrap is always version 1;
+ * auth, sealed, and inner session types are always version 2;
+ * error/disconnect may be version 1 or 2 before a session exists (and
+ * version 2 as sealed inner frames afterwards). Anything else — above
+ * all a version 1 session frame — is a downgrade and is rejected.
+ */
+function checkFrameVersion(type, version) {
+  if (!Number.isInteger(version) || !SUPPORTED_PROTOCOL_VERSIONS.includes(version)) {
+    fail("ERR_UNSUPPORTED_VERSION", `unsupported protocol version ${version}`);
+  }
+  if (BOOTSTRAP_SET.has(type) && version !== BOOTSTRAP_PROTOCOL_VERSION) {
+    fail(
+      "ERR_UNSUPPORTED_VERSION",
+      `${type} is bootstrap and must use version ${BOOTSTRAP_PROTOCOL_VERSION} framing`,
+    );
+  }
+  if (!BOOTSTRAP_SET.has(type) && !VERSION_ANY_SET.has(type) && version !== PROTOCOL_VERSION) {
+    fail(
+      "ERR_UNSUPPORTED_VERSION",
+      `${type} requires version ${PROTOCOL_VERSION}; version 1 session traffic is not accepted`,
+    );
+  }
+}
+
+/** Default frame version for a type when the caller does not specify one. */
+function defaultFrameVersion(type) {
+  return BOOTSTRAP_SET.has(type) ? BOOTSTRAP_PROTOCOL_VERSION : PROTOCOL_VERSION;
 }
 
 const textEncoder = new TextEncoder();
@@ -816,13 +1021,21 @@ const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
 /**
  * Encode one frame.
- * @param {{type: string, sessionId: number, sequence: number, flags?: number, payload: object}} frame
+ * @param {{type: string, sessionId: number, sequence: number, flags?: number,
+ *   version?: number, payload: object}} frame
  *   For media_chunk, payload is {transferId, chunkIndex, data: Uint8Array};
- *   for every other type, payload is the JSON control object.
+ *   for sealed_frame, payload is {ciphertext: Uint8Array, authTag: Uint8Array};
+ *   for every other type, payload is the JSON control object. `version`
+ *   defaults to the only legal version for the type (bootstrap 1, session
+ *   2; error/disconnect default to 2 and may explicitly use 1 pre-session).
+ *   Session types encode the *inner* plaintext frame: seal it with
+ *   wire.mjs before transmission, never send it unsealed.
  * @returns {Uint8Array} The complete frame, CRC included.
  */
-export function encodeFrame({ type, sessionId, sequence, flags = 0, payload }) {
+export function encodeFrame({ type, sessionId, sequence, flags = 0, version, payload }) {
   validatePayload(type, payload);
+  const frameVersion = version === undefined ? defaultFrameVersion(type) : version;
+  checkFrameVersion(type, frameVersion);
   checkSessionAndSequence(type, sessionId, sequence);
   checkFlags(type, flags);
 
@@ -833,6 +1046,10 @@ export function encodeFrame({ type, sessionId, sequence, flags = 0, payload }) {
     view.setUint32(0, payload.transferId, false);
     view.setUint32(4, payload.chunkIndex, false);
     payloadBytes.set(payload.data, 8);
+  } else if (type === "sealed_frame") {
+    payloadBytes = new Uint8Array(payload.ciphertext.length + SEALED_TAG_BYTES);
+    payloadBytes.set(payload.ciphertext, 0);
+    payloadBytes.set(payload.authTag, payload.ciphertext.length);
   } else {
     payloadBytes = textEncoder.encode(JSON.stringify(payload));
     if (payloadBytes.length > MAX_CONTROL_PAYLOAD_BYTES) {
@@ -850,10 +1067,10 @@ export function encodeFrame({ type, sessionId, sequence, flags = 0, payload }) {
   const frame = new Uint8Array(frameLength);
   const view = new DataView(frame.buffer);
   view.setUint16(0, MAGIC, false);
-  frame[2] = PROTOCOL_VERSION;
+  frame[2] = frameVersion;
   frame[3] = MESSAGE_TYPES[type];
   frame[4] = flags;
-  frame[5] = 0; // reserved, must be zero in version 1
+  frame[5] = 0; // reserved, must be zero in versions 1 and 2
   view.setUint32(6, sessionId, false);
   view.setUint32(10, sequence, false);
   view.setUint32(14, payloadBytes.length, false);
@@ -941,7 +1158,28 @@ function decodePayload(type, payloadBytes) {
       transferId: view.getUint32(0, false),
       chunkIndex: view.getUint32(4, false),
       // Copy, so the caller cannot mutate (or retain) the receive buffer.
-      data: payloadBytes.slice(8),
+      // Uint8Array.from, not .slice: Buffer.prototype.slice is a view.
+      data: Uint8Array.from(payloadBytes.subarray(8)),
+    };
+    validatePayload(type, payload);
+    return payload;
+  }
+  if (type === "sealed_frame") {
+    if (payloadBytes.length < MIN_SEALED_PLAINTEXT_BYTES + SEALED_TAG_BYTES) {
+      fail(
+        "ERR_TRUNCATED",
+        `sealed_frame payload needs at least ${MIN_SEALED_PLAINTEXT_BYTES} ciphertext bytes plus the ${SEALED_TAG_BYTES}-byte tag`,
+      );
+    }
+    const payload = {
+      // Copies, so the caller cannot mutate (or retain) the receive buffer.
+      // Uint8Array.from, not .slice: Buffer.prototype.slice is a view.
+      ciphertext: Uint8Array.from(
+        payloadBytes.subarray(0, payloadBytes.length - SEALED_TAG_BYTES),
+      ),
+      authTag: Uint8Array.from(
+        payloadBytes.subarray(payloadBytes.length - SEALED_TAG_BYTES),
+      ),
     };
     validatePayload(type, payload);
     return payload;
@@ -990,15 +1228,16 @@ export function decodeFrame(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint16(0, false) !== MAGIC) fail("ERR_BAD_MAGIC", "frame does not start with magic 0x4C4D");
   const version = bytes[2];
-  if (version !== PROTOCOL_VERSION) {
-    fail("ERR_UNSUPPORTED_VERSION", `unsupported protocol version ${version}`);
-  }
   const typeCode = bytes[3];
   const type = TYPE_NAMES[typeCode];
   if (type === undefined) fail("ERR_UNKNOWN_TYPE", `unknown message type code ${typeCode}`);
+  // Version-in-context check: rejects unknown versions, version 2
+  // bootstrap, and every version 1 session frame (downgrade) before any
+  // payload parsing happens.
+  checkFrameVersion(type, version);
   const flags = bytes[4];
   checkFlags(type, flags);
-  if (bytes[5] !== 0) fail("ERR_RESERVED_NONZERO", "reserved header byte must be zero in version 1");
+  if (bytes[5] !== 0) fail("ERR_RESERVED_NONZERO", "reserved header byte must be zero in versions 1 and 2");
   const sessionId = view.getUint32(6, false);
   const sequence = view.getUint32(10, false);
   const payloadLength = view.getUint32(14, false);

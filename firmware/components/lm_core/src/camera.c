@@ -13,9 +13,9 @@ lm_err_t lm_camera_capture_photo(lm_camera_frame_cb_t cb, void *ctx)
         return LM_ERR_INVALID;
     }
 #ifdef ESP_PLATFORM
-    /* WARNING: LM_CAM_* pins are unverified (board_config.h). Verify
-     * against the Seeed schematic before enabling on hardware.
-     * TODO(bench): sensor variant (OV2640 vs OV3660), frame size/quality
+    /* LM_CAM_* pins verified against the Seeed wiki 2026-12-17
+     * (board_config.h); delivered sensor may be OV5640/OV3660/OV2640.
+     * TODO(bench): frame size/quality
      * vs sign-reading quality and transfer time, PSRAM frame buffer,
      * grab mode, and per-capture init latency all need measurement. */
     camera_config_t config = {

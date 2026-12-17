@@ -3,46 +3,35 @@
  *
  * Status and scope
  * ----------------
- * This module implements the cryptographic building blocks named in
- * ../README.md ("Security responsibilities") using only Node's standard
- * `node:crypto` (OpenSSL) primitives. No primitive is hand-rolled:
+ * This module implements the protocol version 2 session cryptography named
+ * in ../README.md using only Node's standard `node:crypto` (OpenSSL)
+ * primitives. No primitive is hand-rolled:
  *
  *   - Ed25519 identity keys: generate, export the raw 32-byte public key as
  *     lowercase hex, SHA-256 fingerprint, sign/verify the auth transcript.
- *   - X25519 ephemeral key agreement per session.
+ *   - X25519 ephemeral key agreement per session, with each ephemeral
+ *     public key authenticated by the peer's Ed25519 signature over the
+ *     version 2 transcript (both identities, both ephemerals, session,
+ *     challenge, nonce, expiry). Substituting an ephemeral key therefore
+ *     fails signature verification; it is not merely detected by an owner
+ *     comparing a code.
  *   - HKDF-SHA256 (RFC 5869) deriving two independent directional
  *     AES-256-GCM keys (glasses->phone and phone->glasses).
- *   - AES-256-GCM seal/open with AAD binding sessionId, direction and
- *     sequence, a deterministic counter nonce, and replay rejection via
- *     the existing SequenceWindow (./replay.mjs).
+ *   - AES-256-GCM seal/open with AAD binding the direction and the exact
+ *     outer sealed_frame header bytes, a deterministic counter nonce, and
+ *     replay rejection via the existing SequenceWindow (./replay.mjs).
  *   - Numeric-comparison pairing confirmation code derived from both
- *     identity fingerprints and both ephemeral public keys.
+ *     identity fingerprints and both ephemeral public keys (first-pairing
+ *     identity confirmation, defence in depth on top of the signatures).
  *
- * Transport binding is PENDING. There is no BLE/Wi-Fi binding, no wire
- * encoding for ephemeral public keys / ciphertext / tags in protocol v1,
- * and the sealed envelope returned here is an in-memory object, NOT a wire
- * format. Do not stuff these values into v1 JSON payloads (unknown fields
- * are rejected by design); a spec revision in ../README.md, constants.json,
- * schema.json and the codec must define that encoding first. Likewise key
- * storage (secure element / OS keystore), challenge single-use + expiry
- * tracking, rate limiting, unpair/revoke, and owner-confirmation UI are
- * caller/transport responsibilities that this module cannot enforce.
- *
- * Authenticating the ephemeral exchange (read before integrating)
- * ---------------------------------------------------------------
- * The README auth transcript is implemented EXACTLY as specified and does
- * not cover the ephemeral public keys. Identity signatures alone therefore
- * do not authenticate an ephemeral exchange: an active attacker who can
- * substitute ephemeral keys could man-in-the-middle the session keys.
- * Before session keys are trusted, the ephemeral keys must be authenticated
- * by at least one of: (a) owner comparison of the pairing confirmation
- * code on both devices (first pairing; abort on mismatch, one attempt,
- * rate-limited), (b) an authenticated transport (e.g. BLE LE Secure
- * Connections bonding), or (c) a future spec revision that signs the
- * ephemeral keys. HKDF below binds the derived keys to both identity
- * fingerprints and both ephemeral publics, which prevents unknown-key-share
- * and cross-session confusion, but public values in a KDF are not a
- * substitute for (a), (b) or (c).
+ * Wire binding: ./wire.mjs turns this module's envelope into sealed_frame
+ * wire bytes and drives the auth_challenge/auth_response exchange through
+ * SessionHandshake. There is still no BLE/Wi-Fi transport binding, and key
+ * storage (secure element / OS keystore), challenge expiry timing, rate
+ * limiting, unpair/revoke, and owner-confirmation UI are caller/transport
+ * responsibilities that this module cannot enforce. SessionHandshake does
+ * enforce single-use challenges/responses and refuses to derive session
+ * keys before mutual signed-ephemeral authentication succeeds.
  *
  * Privacy / secret handling
  * -------------------------
@@ -71,13 +60,15 @@
  *   IDENTITY_PUBLIC_KEY_BYTES, SIGNATURE_BYTES, AUTH_NONCE_BYTES,
  *   FINGERPRINT_BYTES, EPHEMERAL_PUBLIC_KEY_BYTES, SESSION_KEY_BYTES,
  *   GCM_NONCE_BYTES, GCM_TAG_BYTES, PAIRING_CODE_DIGITS, ROLES, DIRECTIONS,
- *   DIRECTION_CODES, MAX_SEALED_PLAINTEXT_BYTES,
- *   MAX_SESSION_FRAMES_PER_DIRECTION, SESSION_CRYPTO_VERSION.
+ *   DIRECTION_CODES, MAX_SESSION_FRAMES_PER_DIRECTION,
+ *   SESSION_CRYPTO_VERSION. (MAX_SEALED_PLAINTEXT_BYTES lives in codec.mjs.)
  * Identity: generateIdentityKeyPair(), exportIdentityPublicKeyHex(key),
  *   importIdentityPublicKeyHex(hex), fingerprintHexForPublicKeyHex(hex),
  *   fingerprintMatches(publicKeyHex, fingerprintHex).
  * Auth: generateSessionId(), generateAuthChallenge({expiresInMs}),
- *   buildAuthTranscript({sessionId, challengeId, nonceHex, deviceId}),
+ *   buildAuthTranscript({sessionId, challengeId, nonceHex, expiresInMs,
+ *     signerFingerprintHex, peerFingerprintHex,
+ *     signerEphemeralPublicKeyHex, peerEphemeralPublicKeyHex}),
  *   signAuthChallenge(privateKey, params),
  *   verifyAuthResponse(publicKeyOrHex, params, signatureHex).
  * Ephemeral/session: generateEphemeralKeyPair(),
@@ -85,12 +76,16 @@
  *   derivePairingConfirmationCode({glassesFingerprintHex,
  *     phoneFingerprintHex, glassesEphemeralPublicKeyHex,
  *     phoneEphemeralPublicKeyHex}), pairingCodesMatch(a, b),
- *   buildSessionAad({sessionId, direction, sequence}),
- *   establishSession({...}) -> SessionCrypto,
- *   beginSessionHandshake({...}) -> SessionHandshake (preferred).
- * SessionCrypto: seal(plaintext) -> sealed envelope, open(sealed) ->
- *   plaintext Buffer, close(), getters sessionId/role/sendDirection/
- *   receiveDirection/nextSendSequence/highestReceivedSequence/closed.
+ *   buildSessionAad({direction, headerBytes}),
+ *   establishSession({...}) -> SessionCrypto (low-level; caller must have
+ *     authenticated the peer ephemeral key),
+ *   beginSessionHandshake({...}) -> SessionHandshake (preferred; enforces
+ *     mutual signed-ephemeral auth before complete()).
+ * SessionCrypto: seal(plaintext, headerBytes) -> sealed envelope,
+ *   open(sealed, headerBytes) -> plaintext Buffer, close(), getters
+ *   sessionId/role/sendDirection/receiveDirection/nextSendSequence/
+ *   highestReceivedSequence/closed. Prefer wire.mjs sealInnerFrame() /
+ *   openSealedFrame(), which build and check the header for you.
  * Errors: SessionError (extends ProtocolError) with a stable `.code`.
  */
 
@@ -108,11 +103,19 @@ import {
   verify as cryptoVerify,
 } from "node:crypto";
 
-import { MAX_FRAME_BYTES, ProtocolError } from "./codec.mjs";
+import {
+  HEADER_BYTES,
+  MAGIC,
+  MAX_SEALED_PLAINTEXT_BYTES,
+  MESSAGE_TYPES,
+  PROTOCOL_VERSION,
+  ProtocolError,
+  validatePayload,
+} from "./codec.mjs";
 import { SequenceWindow } from "./replay.mjs";
 
-/** Envelope / derivation version for this module. Not a wire version. */
-export const SESSION_CRYPTO_VERSION = 1;
+/** Sealed-envelope version. Matches the protocol session version (2). */
+export const SESSION_CRYPTO_VERSION = 2;
 /** Identity key algorithm; matches constants.json `keyAlgorithm`. */
 export const KEY_ALGORITHM = "ed25519";
 /** Ephemeral key-agreement algorithm. */
@@ -120,15 +123,19 @@ export const EPHEMERAL_KEY_ALGORITHM = "x25519";
 /** AEAD algorithm for sealed payloads. */
 export const AEAD_ALGORITHM = "aes-256-gcm";
 
-/** Domain separator for the auth transcript, exactly as in ../README.md. */
-export const AUTH_DOMAIN = "lensmate-auth-v1";
-/** Domain separator for the pairing confirmation code derivation. */
+/** Domain separator for the version 2 auth transcript (../README.md). */
+export const AUTH_DOMAIN = "lensmate-auth-v2";
+/**
+ * Domain separator for the pairing confirmation code derivation. Unchanged
+ * from version 1: the derivation inputs did not change, and the code is an
+ * owner-compared display value, not a wire field.
+ */
 export const PAIRING_CODE_DOMAIN = "lensmate-pairing-code-v1";
-/** Domain separator for sealed-payload additional authenticated data. */
-export const SESSION_AAD_DOMAIN = "lensmate-session-frame-v1";
+/** Domain separator for sealed-frame additional authenticated data. */
+export const SESSION_AAD_DOMAIN = "lensmate-session-frame-v2";
 /** HKDF `info` prefix; the direction string is appended after ":". */
-export const HKDF_INFO_PREFIX = "lensmate-session-v1";
-const HKDF_SALT_DOMAIN = "lensmate-session-salt-v1";
+export const HKDF_INFO_PREFIX = "lensmate-session-v2";
+const HKDF_SALT_DOMAIN = "lensmate-session-salt-v2";
 
 export const IDENTITY_PUBLIC_KEY_BYTES = 32;
 export const SIGNATURE_BYTES = 64;
@@ -158,11 +165,10 @@ export const DIRECTION_CODES = Object.freeze({
 });
 
 /**
- * Largest plaintext seal() accepts, aligned with the protocol maximum frame
- * size. This bounds one sealed payload; it is not a wire-size guarantee,
- * because the pending transport binding must also carry tag/sequence.
+ * Largest plaintext seal() accepts: MAX_SEALED_PLAINTEXT_BYTES from
+ * codec.mjs (one maximum outer sealed frame minus outer header, CRC, and
+ * tag). The plaintext is the complete inner version 2 frame.
  */
-export const MAX_SEALED_PLAINTEXT_BYTES = MAX_FRAME_BYTES;
 /**
  * Hard cap on frames sealed/opened per direction in one session
  * (2^20 frames; at the 8 KiB chunk cap that is ~8 GiB per direction).
@@ -174,7 +180,6 @@ export const MAX_SEALED_PLAINTEXT_BYTES = MAX_FRAME_BYTES;
 export const MAX_SESSION_FRAMES_PER_DIRECTION = 1048576;
 
 const UINT32_MAX = 0xffffffff;
-const DEVICE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$/; // schema.json
 const LOWER_HEX_PATTERN = /^[0-9a-f]+$/;
 const PAIRING_CODE_PATTERN = new RegExp(`^\\d{${PAIRING_CODE_DIGITS}}$`);
 
@@ -434,32 +439,87 @@ export function generateAuthChallenge(options = {}) {
 }
 
 /**
- * Build the auth transcript EXACTLY as specified in ../README.md:
- *   "lensmate-auth-v1" || sessionId(u32 BE) || challengeId(u32 BE)
- *     || nonce(32 bytes) || deviceId(UTF-8)
- * No separators or length prefixes are added. All fields before deviceId
- * are fixed-length, so the encoding is unambiguous. `deviceId` is the
- * identity being authenticated (the signer's device id), validated against
- * the schema.json pattern; both sides must agree on it out of band of the
- * signature itself (it travels in hello/pairing, not in auth_response).
+ * Build the version 2 auth transcript, exactly as specified in ../README.md:
+ *   "lensmate-auth-v2" || sessionId(u32 BE) || challengeId(u32 BE)
+ *     || expiresInMs(u32 BE) || nonce(32 bytes)
+ *     || signerFingerprint(32 bytes) || peerFingerprint(32 bytes)
+ *     || signerEphemeralPublic(32 bytes) || peerEphemeralPublic(32 bytes)
+ * Every field after the domain is fixed-length, so the encoding is
+ * unambiguous without separators or length prefixes. The signer is the
+ * device answering the challenge; the peer is the challenger. Binding both
+ * identity fingerprints and BOTH ephemeral public keys is what
+ * authenticates the ephemeral exchange: a substituted ephemeral key, a
+ * reflected response (signer/peer swapped), a different session/challenge,
+ * or an extended expiry all change the transcript and fail verification.
+ * Identity algorithms are fixed by the domain (Ed25519 identity, X25519
+ * ephemeral); the codec rejects any other algorithm claim before this
+ * transcript is built.
  * @param {{sessionId: number, challengeId: number, nonceHex: string,
- *   deviceId: string}} params
+ *   expiresInMs: number, signerFingerprintHex: string,
+ *   peerFingerprintHex: string, signerEphemeralPublicKeyHex: string,
+ *   peerEphemeralPublicKeyHex: string}} params
  * @returns {Buffer} The exact bytes to sign/verify.
  */
 export function buildAuthTranscript(params) {
-  checkOptions(params, "transcript", ["sessionId", "challengeId", "nonceHex", "deviceId"]);
+  checkOptions(params, "transcript", [
+    "sessionId",
+    "challengeId",
+    "nonceHex",
+    "expiresInMs",
+    "signerFingerprintHex",
+    "peerFingerprintHex",
+    "signerEphemeralPublicKeyHex",
+    "peerEphemeralPublicKeyHex",
+  ]);
   checkNonZeroU32(params.sessionId, "sessionId");
   checkNonZeroU32(params.challengeId, "challengeId");
+  if (
+    !Number.isInteger(params.expiresInMs) ||
+    params.expiresInMs < 1000 ||
+    params.expiresInMs > 60000
+  ) {
+    validationFail("expiresInMs", "must be an integer in [1000, 60000]");
+  }
   const nonce = parseHex(params.nonceHex, AUTH_NONCE_BYTES, "nonceHex");
-  if (typeof params.deviceId !== "string" || !DEVICE_ID_PATTERN.test(params.deviceId)) {
-    validationFail("deviceId", "must match the protocol deviceId pattern (8..64 chars)");
+  const signerFingerprint = parseHex(
+    params.signerFingerprintHex,
+    FINGERPRINT_BYTES,
+    "signerFingerprintHex",
+  );
+  const peerFingerprint = parseHex(
+    params.peerFingerprintHex,
+    FINGERPRINT_BYTES,
+    "peerFingerprintHex",
+  );
+  const signerEphemeral = parseHex(
+    params.signerEphemeralPublicKeyHex,
+    EPHEMERAL_PUBLIC_KEY_BYTES,
+    "signerEphemeralPublicKeyHex",
+  );
+  const peerEphemeral = parseHex(
+    params.peerEphemeralPublicKeyHex,
+    EPHEMERAL_PUBLIC_KEY_BYTES,
+    "peerEphemeralPublicKeyHex",
+  );
+  if (params.signerFingerprintHex === params.peerFingerprintHex) {
+    validationFail("peerFingerprintHex", "must differ from signerFingerprintHex");
+  }
+  if (params.signerEphemeralPublicKeyHex === params.peerEphemeralPublicKeyHex) {
+    validationFail(
+      "peerEphemeralPublicKeyHex",
+      "must differ from signerEphemeralPublicKeyHex",
+    );
   }
   return Buffer.concat([
     Buffer.from(AUTH_DOMAIN, "utf8"),
     u32be(params.sessionId),
     u32be(params.challengeId),
+    u32be(params.expiresInMs),
     nonce,
-    Buffer.from(params.deviceId, "utf8"),
+    signerFingerprint,
+    peerFingerprint,
+    signerEphemeral,
+    peerEphemeral,
   ]);
 }
 
@@ -478,7 +538,7 @@ export function signAuthChallenge(privateKey, params) {
 /**
  * Verify an auth response against the paired Ed25519 public key. Fail
  * closed: a malformed signature, a wrong key, or any transcript mismatch
- * (session, challenge, nonce, device) returns false. Malformed transcript
+ * (session, challenge, nonce, expiry, identities, ephemerals) returns false. Malformed transcript
  * parameters or a malformed paired public key throw ERR_SESSION_VALIDATION
  * (a local configuration error); callers must treat a throw during auth as
  * auth failure and end the session, exactly like a false return. Mutual
@@ -619,26 +679,70 @@ export function pairingCodesMatch(a, b) {
 /* ------------------------------------------------------ session sealing */
 
 /**
- * Additional authenticated data for one sealed payload:
- *   "lensmate-session-frame-v1" || sessionId(u32 BE)
- *     || directionCode(u8) || sequence(u32 BE)
- * Binding all three means a sealed payload cannot be replayed into another
- * session, reflected into the opposite direction, or renumbered, without
- * failing AES-GCM tag verification. Exported for test vectors / firmware
- * porting; seal()/open() build it internally.
- * @param {{sessionId: number, direction: string, sequence: number}} params
+ * Parse and strictly check an outer sealed_frame header (the exact 18
+ * bytes as transmitted). Anything else is refused before it can reach the
+ * AEAD: wrong magic, a non-version-2 frame, a non-sealed type, non-zero
+ * outer flags/reserved byte, or a payload length that cannot be a sealed
+ * payload. Returns the header fields seal()/open() cross-check.
+ */
+function parseSealedHeader(headerBytes) {
+  if (!(headerBytes instanceof Uint8Array) || headerBytes.length !== HEADER_BYTES) {
+    validationFail("headerBytes", `must be a Uint8Array of ${HEADER_BYTES} bytes`);
+  }
+  const view = new DataView(
+    headerBytes.buffer,
+    headerBytes.byteOffset,
+    headerBytes.byteLength,
+  );
+  if (view.getUint16(0, false) !== MAGIC) {
+    validationFail("headerBytes", "does not start with magic 0x4C4D");
+  }
+  if (headerBytes[2] !== PROTOCOL_VERSION) {
+    validationFail("headerBytes", `sealed frames must use protocol version ${PROTOCOL_VERSION}`);
+  }
+  if (headerBytes[3] !== MESSAGE_TYPES.sealed_frame) {
+    validationFail("headerBytes", "header type is not sealed_frame");
+  }
+  if (headerBytes[4] !== 0) {
+    validationFail("headerBytes", "sealed_frame outer flags must be 0");
+  }
+  if (headerBytes[5] !== 0) {
+    validationFail("headerBytes", "reserved header byte must be zero");
+  }
+  const sessionId = view.getUint32(6, false);
+  const sequence = view.getUint32(10, false);
+  const payloadLength = view.getUint32(14, false);
+  checkNonZeroU32(sessionId, "headerBytes.sessionId");
+  checkNonZeroU32(sequence, "headerBytes.sequence");
+  if (
+    payloadLength < GCM_TAG_BYTES + 1 ||
+    payloadLength > MAX_SEALED_PLAINTEXT_BYTES + GCM_TAG_BYTES
+  ) {
+    validationFail("headerBytes.payloadLength", "cannot be a sealed_frame payload length");
+  }
+  return { sessionId, sequence, payloadLength };
+}
+
+/**
+ * Additional authenticated data for one sealed frame:
+ *   "lensmate-session-frame-v2" || directionCode(u8) || outerHeader(18 bytes)
+ * The outer header is authenticated exactly as transmitted, so a sealed
+ * payload cannot be replayed into another session, reflected into the
+ * opposite direction, renumbered, retyped, or resized without failing
+ * AES-GCM tag verification. (The CRC trailer is deliberately not covered:
+ * it is recomputable corruption detection, not authentication.) Exported
+ * for test vectors / firmware porting; seal()/open() build it internally.
+ * @param {{direction: string, headerBytes: Uint8Array}} params
  * @returns {Buffer}
  */
 export function buildSessionAad(params) {
-  checkOptions(params, "aad", ["sessionId", "direction", "sequence"]);
-  checkNonZeroU32(params.sessionId, "sessionId");
+  checkOptions(params, "aad", ["direction", "headerBytes"]);
   checkDirection(params.direction);
-  checkNonZeroU32(params.sequence, "sequence");
+  parseSealedHeader(params.headerBytes);
   return Buffer.concat([
     Buffer.from(SESSION_AAD_DOMAIN, "utf8"),
-    u32be(params.sessionId),
     Buffer.from([DIRECTION_CODES[params.direction]]),
-    u32be(params.sequence),
+    Buffer.from(params.headerBytes),
   ]);
 }
 
@@ -719,16 +823,22 @@ export class SessionCrypto {
   }
 
   /**
-   * Seal one payload (a whole encoded frame or a frame payload; the
-   * transport binding decides) for the peer.
-   * @param {Uint8Array} plaintext 0..MAX_SEALED_PLAINTEXT_BYTES bytes.
+   * Seal one inner frame for the peer. `headerBytes` is the exact outer
+   * sealed_frame header that will be transmitted; it is authenticated as
+   * AAD and must already carry this session's id, the next send sequence,
+   * and payloadLength = plaintext length + tag length. wire.mjs
+   * sealInnerFrame() builds it; direct callers must do the same.
+   * @param {Uint8Array} plaintext The complete inner version 2 frame,
+   *   at most MAX_SEALED_PLAINTEXT_BYTES bytes.
+   * @param {Uint8Array} headerBytes Outer sealed_frame header (18 bytes).
    * @returns {{version: number, sessionId: number, direction: string,
    *   sequence: number, ciphertext: Buffer, authTag: Buffer}} Frozen
-   *   in-memory envelope, NOT a wire format (transport binding pending).
-   *   `sequence` is assigned by the internal counter, never by the caller,
-   *   which is what guarantees nonce uniqueness.
+   *   envelope; wire.mjs encodes it as the sealed_frame payload
+   *   (ciphertext followed by tag). `sequence` is assigned by the internal
+   *   counter, never by the caller, which guarantees nonce uniqueness; a
+   *   header naming any other sequence is refused without consuming it.
    */
-  seal(plaintext) {
+  seal(plaintext, headerBytes) {
     if (this.#closed) fail("ERR_SESSION_CLOSED", "session is closed; re-authenticate");
     if (!(plaintext instanceof Uint8Array)) {
       validationFail("plaintext", "must be a Uint8Array");
@@ -745,6 +855,22 @@ export class SessionCrypto {
         "session frame cap reached; tear down and re-authenticate into a fresh session",
       );
     }
+    const header = parseSealedHeader(headerBytes);
+    if (header.sessionId !== this.#sessionId) {
+      fail("ERR_SESSION_WRONG_SESSION", "outer header belongs to a different session");
+    }
+    if (header.sequence !== this.#nextSendSequence) {
+      validationFail(
+        "headerBytes.sequence",
+        "must equal the next send sequence; sequences are assigned by the session counter",
+      );
+    }
+    if (header.payloadLength !== plaintext.length + GCM_TAG_BYTES) {
+      validationFail(
+        "headerBytes.payloadLength",
+        "must equal plaintext length plus the tag length",
+      );
+    }
     const sequence = this.#nextSendSequence;
     const cipher = createCipheriv(
       AEAD_ALGORITHM,
@@ -753,7 +879,7 @@ export class SessionCrypto {
       { authTagLength: GCM_TAG_BYTES },
     );
     cipher.setAAD(
-      buildSessionAad({ sessionId: this.#sessionId, direction: this.#sendDirection, sequence }),
+      buildSessionAad({ direction: this.#sendDirection, headerBytes }),
     );
     const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
     const authTag = cipher.getAuthTag();
@@ -771,18 +897,21 @@ export class SessionCrypto {
   }
 
   /**
-   * Open one sealed envelope from the peer. Verification order matters:
-   * envelope shape, session and direction are checked, then the AES-GCM
-   * tag (which binds sessionId/direction/sequence via AAD), and only then
-   * is the replay window consulted and mutated. A forged frame therefore
-   * cannot burn sequence slots, and a replayed genuine frame decrypts but
-   * is rejected and its plaintext discarded. Rejected frames never mutate
-   * receive state, so a genuine frame can still be accepted afterwards.
+   * Open one sealed envelope from the peer. `headerBytes` is the exact
+   * outer sealed_frame header as received; it is authenticated as AAD and
+   * must agree with the envelope on session, sequence, and payload length.
+   * Verification order matters: shape, session, direction, and header are
+   * checked, then the AES-GCM tag, and only then is the replay window
+   * consulted and mutated. A forged frame therefore cannot burn sequence
+   * slots, and a replayed genuine frame decrypts but is rejected and its
+   * plaintext discarded. Rejected frames never mutate receive state, so a
+   * genuine frame can still be accepted afterwards.
    * @param {object} sealed Envelope as produced by the peer's seal().
-   * @returns {Buffer} Plaintext. Caller owns it; zeroize when done if it
-   *   holds sensitive media/audio.
+   * @param {Uint8Array} headerBytes Outer sealed_frame header (18 bytes).
+   * @returns {Buffer} Plaintext (the inner frame). Caller owns it; zeroize
+   *   when done if it holds sensitive media/audio.
    */
-  open(sealed) {
+  open(sealed, headerBytes) {
     if (this.#closed) fail("ERR_SESSION_CLOSED", "session is closed; re-authenticate");
     checkOptions(sealed, "sealed", [
       "version",
@@ -825,6 +954,19 @@ export class SessionCrypto {
     if (!(sealed.authTag instanceof Uint8Array) || sealed.authTag.length !== GCM_TAG_BYTES) {
       validationFail("sealed.authTag", `must be a Uint8Array of ${GCM_TAG_BYTES} bytes`);
     }
+    const header = parseSealedHeader(headerBytes);
+    if (header.sessionId !== sealed.sessionId) {
+      fail("ERR_SESSION_WRONG_SESSION", "outer header belongs to a different session");
+    }
+    if (header.sequence !== sealed.sequence) {
+      validationFail("headerBytes.sequence", "must equal the sealed sequence");
+    }
+    if (header.payloadLength !== sealed.ciphertext.length + GCM_TAG_BYTES) {
+      validationFail(
+        "headerBytes.payloadLength",
+        "must equal ciphertext length plus the tag length",
+      );
+    }
 
     const decipher = createDecipheriv(
       AEAD_ALGORITHM,
@@ -833,11 +975,7 @@ export class SessionCrypto {
       { authTagLength: GCM_TAG_BYTES },
     );
     decipher.setAAD(
-      buildSessionAad({
-        sessionId: sealed.sessionId,
-        direction: sealed.direction,
-        sequence: sealed.sequence,
-      }),
+      buildSessionAad({ direction: sealed.direction, headerBytes }),
     );
     decipher.setAuthTag(Buffer.from(sealed.authTag));
     let plaintext;
@@ -877,14 +1015,14 @@ export class SessionCrypto {
 /**
  * Derive the two directional keys. HKDF-SHA256 with:
  *   IKM  = X25519 shared secret (checked non-zero; zeroized after use)
- *   salt = SHA-256("lensmate-session-salt-v1" || sessionId(u32 BE)
+ *   salt = SHA-256("lensmate-session-salt-v2" || sessionId(u32 BE)
  *            || glassesFingerprint || phoneFingerprint
  *            || glassesEphemeralPublic || phoneEphemeralPublic)
- *   info = "lensmate-session-v1:" || direction
+ *   info = "lensmate-session-v2:" || direction
  * Binding salt to session, identities and ephemerals (fixed glasses-then-
  * phone order, so both sides derive identically) prevents cross-session
- * and unknown-key-share confusion. It does not authenticate the ephemeral
- * exchange by itself; see the module header.
+ * and unknown-key-share confusion. Authentication of the ephemeral
+ * exchange itself comes from the signed version 2 auth transcript.
  */
 function deriveDirectionalKeys({
   sessionId,
@@ -956,7 +1094,8 @@ function deriveDirectionalKeys({
  * exposed and cannot be reused. If this low-level form is used, drop the
  * private key reference immediately after the call and never reuse the
  * ephemeral pair. The peer ephemeral key must already be authenticated
- * (pairing code compared / bonded transport); see the module header.
+ * by a verified signed auth transcript (SessionHandshake enforces this;
+ * this low-level form cannot).
  * @param {{role: string, sessionId: number, localEphemeralPrivateKey: object,
  *   localEphemeralPublicKeyHex: string, peerEphemeralPublicKeyHex: string,
  *   localIdentityFingerprintHex: string, peerIdentityFingerprintHex: string,
@@ -1029,32 +1168,52 @@ export function establishSession(params) {
 const HANDSHAKE_TOKEN = Symbol("SessionHandshake construction token");
 
 /**
- * One session-establishment attempt with an internally generated ephemeral
- * key pair. The private key is never exposed, the attempt is single-use
- * (complete() or abort() discards it, success or failure), and a pairing
- * code derived for one peer ephemeral key binds complete() to that same
- * key, so the value the owner compared cannot be swapped afterwards.
- * Construct via beginSessionHandshake().
+ * One session-establishment attempt: an internally generated ephemeral key
+ * pair plus the mutual signed-ephemeral auth exchange. The ephemeral
+ * private key is never exposed, the attempt is single-use (complete() or
+ * abort() discards it, success or failure), and complete() refuses to
+ * derive session keys until BOTH directions of auth have succeeded:
+ * this side verified the peer's signature over both ephemeral keys, and
+ * this side answered the peer's challenge. The peer ephemeral key is
+ * pinned the first time it is seen (pairing code, challenge, or response)
+ * and any later change aborts the attempt, so the key that was
+ * authenticated is the key the session keys are derived from.
+ * Construct via beginSessionHandshake(). Frame encoding/decoding of the
+ * payloads exchanged here lives in ./wire.mjs.
  */
 export class SessionHandshake {
   #role;
   #sessionId;
+  #localIdentityPrivateKey;
   #localIdentityFingerprintHex;
+  #peerIdentityPublicKeyHex;
   #peerIdentityFingerprintHex;
   #ephemeralPrivateKey;
   #ephemeralPublicKeyHex;
-  #comparedPeerEphemeralPublicKeyHex = null;
+  #peerEphemeralPublicKeyHex = null;
+  #outstandingChallenge = null; // challenge this side issued, awaiting response
+  #respondedChallengeIds = new Set();
+  #peerAuthenticated = false;
+  #responded = false;
   #state = "pending"; // "pending" | "completed" | "aborted"
 
-  constructor(token, { role, sessionId, localIdentityFingerprintHex, peerIdentityFingerprintHex }) {
+  constructor(
+    token,
+    { role, sessionId, localIdentityPrivateKey, peerIdentityPublicKeyHex },
+  ) {
     if (token !== HANDSHAKE_TOKEN) {
       fail("ERR_SESSION_VALIDATION", "SessionHandshake must be created via beginSessionHandshake()");
     }
     const ephemeral = generateEphemeralKeyPair();
     this.#role = role;
     this.#sessionId = sessionId;
-    this.#localIdentityFingerprintHex = localIdentityFingerprintHex;
-    this.#peerIdentityFingerprintHex = peerIdentityFingerprintHex;
+    this.#localIdentityPrivateKey = localIdentityPrivateKey;
+    this.#localIdentityFingerprintHex = fingerprintHexForPublicKeyHex(
+      exportIdentityPublicKeyHex(createPublicKey(localIdentityPrivateKey)),
+    );
+    this.#peerIdentityPublicKeyHex = peerIdentityPublicKeyHex;
+    this.#peerIdentityFingerprintHex =
+      fingerprintHexForPublicKeyHex(peerIdentityPublicKeyHex);
     this.#ephemeralPrivateKey = ephemeral.privateKey;
     this.#ephemeralPublicKeyHex = ephemeral.publicKeyHex;
   }
@@ -1072,6 +1231,14 @@ export class SessionHandshake {
   get state() {
     return this.#state;
   }
+  /** True once the peer's signed auth response has verified. */
+  get peerAuthenticated() {
+    return this.#peerAuthenticated;
+  }
+  /** True once this side has answered the peer's challenge. */
+  get responded() {
+    return this.#responded;
+  }
 
   #requirePending(action) {
     if (this.#state !== "pending") {
@@ -1080,26 +1247,54 @@ export class SessionHandshake {
   }
 
   /**
+   * Pin the peer ephemeral key on first sight; a different key later is a
+   * substitution attempt and aborts the whole attempt (fail closed).
+   */
+  #pinPeerEphemeral(peerEphemeralPublicKeyHex) {
+    parseHex(peerEphemeralPublicKeyHex, EPHEMERAL_PUBLIC_KEY_BYTES, "peerEphemeralPublicKeyHex");
+    if (peerEphemeralPublicKeyHex === this.#ephemeralPublicKeyHex) {
+      this.abort();
+      fail(
+        "ERR_SESSION_KEY_AGREEMENT",
+        "peer ephemeral public key equals local (reflection?); handshake aborted",
+      );
+    }
+    if (this.#peerEphemeralPublicKeyHex === null) {
+      this.#peerEphemeralPublicKeyHex = peerEphemeralPublicKeyHex;
+    } else if (this.#peerEphemeralPublicKeyHex !== peerEphemeralPublicKeyHex) {
+      this.abort();
+      fail(
+        "ERR_SESSION_STATE",
+        "peer ephemeral key changed during the handshake; handshake aborted",
+      );
+    }
+    return this.#peerEphemeralPublicKeyHex;
+  }
+
+  /**
    * Pairing confirmation code for the peer ephemeral key received. Show it
-   * to the owner for comparison with the peer device BEFORE complete();
-   * abort on mismatch. Calling this binds complete() to the same peer
-   * ephemeral key: a different key afterwards is a state error.
-   * @param {string} peerEphemeralPublicKeyHex
+   * to the owner for comparison with the peer device during first pairing
+   * BEFORE complete(); abort on mismatch. Calling this pins the peer
+   * ephemeral key, so the value the owner compared cannot be swapped
+   * afterwards. The signed transcript authenticates the same keys without
+   * owner action once identities are paired; the code confirms the
+   * identity fingerprints themselves at first trust.
+   * @param {string} [peerEphemeralPublicKeyHex] Required unless a peer
+   *   ephemeral key has already been pinned by an auth message.
    * @returns {string} PAIRING_CODE_DIGITS decimal digits.
    */
   pairingConfirmationCode(peerEphemeralPublicKeyHex) {
     this.#requirePending("derive a pairing code");
-    parseHex(peerEphemeralPublicKeyHex, EPHEMERAL_PUBLIC_KEY_BYTES, "peerEphemeralPublicKeyHex");
-    if (
-      this.#comparedPeerEphemeralPublicKeyHex !== null &&
-      this.#comparedPeerEphemeralPublicKeyHex !== peerEphemeralPublicKeyHex
-    ) {
-      fail(
-        "ERR_SESSION_STATE",
-        "peer ephemeral key changed after pairing code derivation; abort and restart pairing",
+    const peerEphemeral =
+      peerEphemeralPublicKeyHex === undefined
+        ? this.#peerEphemeralPublicKeyHex
+        : this.#pinPeerEphemeral(peerEphemeralPublicKeyHex);
+    if (peerEphemeral === null) {
+      validationFail(
+        "peerEphemeralPublicKeyHex",
+        "required until a peer ephemeral key has been received",
       );
     }
-    this.#comparedPeerEphemeralPublicKeyHex = peerEphemeralPublicKeyHex;
     const glasses = this.#role === "glasses";
     return derivePairingConfirmationCode({
       glassesFingerprintHex: glasses
@@ -1110,35 +1305,168 @@ export class SessionHandshake {
         : this.#localIdentityFingerprintHex,
       glassesEphemeralPublicKeyHex: glasses
         ? this.#ephemeralPublicKeyHex
-        : peerEphemeralPublicKeyHex,
+        : peerEphemeral,
       phoneEphemeralPublicKeyHex: glasses
-        ? peerEphemeralPublicKeyHex
+        ? peerEphemeral
         : this.#ephemeralPublicKeyHex,
     });
   }
 
   /**
-   * Complete the handshake into an established session. Single-use: the
-   * ephemeral private key reference is discarded whether this succeeds or
-   * throws, and a failed attempt must restart with fresh ephemeral keys
-   * (and, for pairing, a fresh owner comparison).
-   * @param {string} peerEphemeralPublicKeyHex Authenticated peer ephemeral
-   *   public key (see module header); must match the key any pairing code
-   *   was derived for.
+   * Issue this side's auth challenge. Returns the auth_challenge payload
+   * (wire.mjs encodes the frame). One outstanding challenge per attempt:
+   * issuing a second before the first is answered is a state error, and a
+   * timed-out attempt must restart with a fresh sessionId and ephemeral
+   * keys rather than re-challenging inside the same attempt.
+   * @param {{expiresInMs?: number}} [options] 1000..60000.
+   * @returns {object} Frozen auth_challenge payload.
+   */
+  createChallenge(options = {}) {
+    this.#requirePending("create a challenge");
+    if (this.#outstandingChallenge !== null || this.#peerAuthenticated) {
+      fail(
+        "ERR_SESSION_STATE",
+        "a challenge is already outstanding or answered; start a new handshake to re-challenge",
+      );
+    }
+    const challenge = generateAuthChallenge(options);
+    this.#outstandingChallenge = challenge;
+    return Object.freeze({
+      challengeId: challenge.challengeId,
+      nonceHex: challenge.nonceHex,
+      expiresInMs: challenge.expiresInMs,
+      keyAlgorithm: KEY_ALGORITHM,
+      ephemeralPublicKeyHex: this.#ephemeralPublicKeyHex,
+      ephemeralKeyAlgorithm: EPHEMERAL_KEY_ALGORITHM,
+    });
+  }
+
+  /**
+   * Answer the peer's auth challenge. Validates the payload shape (codec
+   * rules), pins the challenger's ephemeral key, refuses reflected or
+   * replayed challenges, and signs the version 2 transcript with the
+   * local identity key. The caller must enforce expiresInMs from receipt
+   * and rate-limit attempts; this method enforces single-use per
+   * challengeId within the attempt.
+   * @param {object} challengePayload Decoded auth_challenge payload.
+   * @returns {object} Frozen auth_response payload.
+   */
+  respondToChallenge(challengePayload) {
+    this.#requirePending("respond to a challenge");
+    try {
+      validatePayload("auth_challenge", challengePayload);
+    } catch (error) {
+      this.abort();
+      throw error;
+    }
+    if (
+      this.#outstandingChallenge !== null &&
+      challengePayload.challengeId === this.#outstandingChallenge.challengeId &&
+      challengePayload.nonceHex === this.#outstandingChallenge.nonceHex
+    ) {
+      this.abort();
+      fail("ERR_SESSION_AUTH_FAILED", "reflected auth challenge; handshake aborted");
+    }
+    if (this.#respondedChallengeIds.has(challengePayload.challengeId)) {
+      this.abort();
+      fail("ERR_SESSION_AUTH_FAILED", "replayed auth challenge; handshake aborted");
+    }
+    const peerEphemeral = this.#pinPeerEphemeral(
+      challengePayload.ephemeralPublicKeyHex,
+    );
+    const signatureHex = signAuthChallenge(this.#localIdentityPrivateKey, {
+      sessionId: this.#sessionId,
+      challengeId: challengePayload.challengeId,
+      nonceHex: challengePayload.nonceHex,
+      expiresInMs: challengePayload.expiresInMs,
+      signerFingerprintHex: this.#localIdentityFingerprintHex,
+      peerFingerprintHex: this.#peerIdentityFingerprintHex,
+      signerEphemeralPublicKeyHex: this.#ephemeralPublicKeyHex,
+      peerEphemeralPublicKeyHex: peerEphemeral,
+    });
+    this.#respondedChallengeIds.add(challengePayload.challengeId);
+    this.#responded = true;
+    return Object.freeze({
+      challengeId: challengePayload.challengeId,
+      signatureHex,
+      keyAlgorithm: KEY_ALGORITHM,
+      ephemeralPublicKeyHex: this.#ephemeralPublicKeyHex,
+      ephemeralKeyAlgorithm: EPHEMERAL_KEY_ALGORITHM,
+    });
+  }
+
+  /**
+   * Verify the peer's auth response to this side's outstanding challenge.
+   * The signature must verify against the paired peer identity key over
+   * the transcript binding both ephemeral keys; the response ephemeral
+   * key must match the pinned one. Single-use: the challenge is consumed
+   * whether verification passes or fails, and any failure aborts the
+   * whole attempt (fresh sessionId + ephemeral keys to retry). The caller
+   * must enforce the challenge expiry before calling this.
+   * @param {object} responsePayload Decoded auth_response payload.
+   * @returns {true}
+   */
+  verifyResponse(responsePayload) {
+    this.#requirePending("verify a response");
+    if (this.#outstandingChallenge === null) {
+      fail("ERR_SESSION_STATE", "no outstanding challenge to verify a response against");
+    }
+    const challenge = this.#outstandingChallenge;
+    this.#outstandingChallenge = null; // single-use, pass or fail
+    try {
+      validatePayload("auth_response", responsePayload);
+      if (responsePayload.challengeId !== challenge.challengeId) {
+        fail("ERR_SESSION_AUTH_FAILED", "auth response does not match the outstanding challenge");
+      }
+      const peerEphemeral = this.#pinPeerEphemeral(
+        responsePayload.ephemeralPublicKeyHex,
+      );
+      const verified = verifyAuthResponse(
+        this.#peerIdentityPublicKeyHex,
+        {
+          sessionId: this.#sessionId,
+          challengeId: challenge.challengeId,
+          nonceHex: challenge.nonceHex,
+          expiresInMs: challenge.expiresInMs,
+          signerFingerprintHex: this.#peerIdentityFingerprintHex,
+          peerFingerprintHex: this.#localIdentityFingerprintHex,
+          signerEphemeralPublicKeyHex: peerEphemeral,
+          peerEphemeralPublicKeyHex: this.#ephemeralPublicKeyHex,
+        },
+        responsePayload.signatureHex,
+      );
+      if (!verified) {
+        fail(
+          "ERR_SESSION_AUTH_FAILED",
+          "auth response signature did not verify for the paired identity and ephemeral keys",
+        );
+      }
+    } catch (error) {
+      this.abort();
+      throw error;
+    }
+    this.#peerAuthenticated = true;
+    return true;
+  }
+
+  /**
+   * Complete the handshake into an established session. Requires mutual
+   * auth: verifyResponse() succeeded for the peer AND
+   * respondToChallenge() answered the peer. Single-use: the ephemeral
+   * private key reference is discarded whether this succeeds or throws,
+   * and a failed attempt must restart with fresh ephemeral keys (and, for
+   * pairing, a fresh owner comparison).
    * @param {{maxFramesPerDirection?: number}} [options]
    * @returns {SessionCrypto}
    */
-  complete(peerEphemeralPublicKeyHex, options = {}) {
+  complete(options = {}) {
     this.#requirePending("complete");
     checkOptions(options, "complete", [], ["maxFramesPerDirection"]);
     try {
-      if (
-        this.#comparedPeerEphemeralPublicKeyHex !== null &&
-        this.#comparedPeerEphemeralPublicKeyHex !== peerEphemeralPublicKeyHex
-      ) {
+      if (!this.#peerAuthenticated || !this.#responded) {
         fail(
           "ERR_SESSION_STATE",
-          "peer ephemeral key differs from the one the pairing code was derived for",
+          "mutual signed-ephemeral auth has not completed; refusing to derive session keys",
         );
       }
       const session = establishSession({
@@ -1146,7 +1474,7 @@ export class SessionHandshake {
         sessionId: this.#sessionId,
         localEphemeralPrivateKey: this.#ephemeralPrivateKey,
         localEphemeralPublicKeyHex: this.#ephemeralPublicKeyHex,
-        peerEphemeralPublicKeyHex,
+        peerEphemeralPublicKeyHex: this.#peerEphemeralPublicKeyHex,
         localIdentityFingerprintHex: this.#localIdentityFingerprintHex,
         peerIdentityFingerprintHex: this.#peerIdentityFingerprintHex,
         maxFramesPerDirection: options.maxFramesPerDirection,
@@ -1158,15 +1486,18 @@ export class SessionHandshake {
       throw error;
     } finally {
       // Best-effort: KeyObjects cannot be wiped, so drop the only
-      // reference this module holds. See zeroization note in the header.
+      // references this module holds. See zeroization note in the header.
       this.#ephemeralPrivateKey = null;
+      this.#localIdentityPrivateKey = null;
     }
   }
 
-  /** Abort the attempt and discard the ephemeral private key. Idempotent. */
+  /** Abort the attempt and discard key references. Idempotent. */
   abort() {
     if (this.#state === "pending") this.#state = "aborted";
     this.#ephemeralPrivateKey = null;
+    this.#localIdentityPrivateKey = null;
+    this.#outstandingChallenge = null;
   }
 
   [Symbol.dispose]() {
@@ -1176,29 +1507,53 @@ export class SessionHandshake {
 
 /**
  * Begin one session-establishment attempt (preferred over the low-level
- * generateEphemeralKeyPair() + establishSession() pair).
+ * generateEphemeralKeyPair() + establishSession() pair). The local
+ * identity private key signs auth responses; the peer identity public key
+ * verifies them. Fingerprints are derived from the keys themselves, never
+ * trusted from caller-supplied strings; when the caller also knows the
+ * expected peer fingerprint (from pairing), pass it and a mismatch is
+ * refused before any auth traffic.
  * @param {{role: string, sessionId: number,
- *   localIdentityFingerprintHex: string,
- *   peerIdentityFingerprintHex: string}} params Fingerprints of the two
- *   paired Ed25519 identity keys; they must differ.
- * @returns {SessionHandshake} Send `ephemeralPublicKeyHex` to the peer,
- *   compare pairingConfirmationCode(peerHex) with the peer device, then
- *   complete(peerHex). Transport encoding of the ephemeral key is pending
- *   a spec revision; do not add it to v1 JSON payloads ad hoc.
+ *   localIdentityPrivateKey: object, peerIdentityPublicKeyHex: string,
+ *   peerIdentityFingerprintHex?: string}} params
+ * @returns {SessionHandshake} Exchange createChallenge() /
+ *   respondToChallenge() / verifyResponse() payloads with the peer (see
+ *   wire.mjs for frame encoding), compare pairingConfirmationCode() on
+ *   first pairing, then complete().
  */
 export function beginSessionHandshake(params) {
-  checkOptions(params, "handshake", [
-    "role",
-    "sessionId",
-    "localIdentityFingerprintHex",
-    "peerIdentityFingerprintHex",
-  ]);
+  checkOptions(
+    params,
+    "handshake",
+    ["role", "sessionId", "localIdentityPrivateKey", "peerIdentityPublicKeyHex"],
+    ["peerIdentityFingerprintHex"],
+  );
   checkRole(params.role);
   checkNonZeroU32(params.sessionId, "sessionId");
-  parseHex(params.localIdentityFingerprintHex, FINGERPRINT_BYTES, "localIdentityFingerprintHex");
-  parseHex(params.peerIdentityFingerprintHex, FINGERPRINT_BYTES, "peerIdentityFingerprintHex");
-  if (params.localIdentityFingerprintHex === params.peerIdentityFingerprintHex) {
-    validationFail("peerIdentityFingerprintHex", "must differ from local identity fingerprint");
+  checkKeyObject(params.localIdentityPrivateKey, {
+    type: "private",
+    algorithm: KEY_ALGORITHM,
+    field: "localIdentityPrivateKey",
+  });
+  // Shape-check the peer public key and derive its fingerprint.
+  importIdentityPublicKeyHex(params.peerIdentityPublicKeyHex);
+  const peerFingerprint = fingerprintHexForPublicKeyHex(
+    params.peerIdentityPublicKeyHex,
+  );
+  if (params.peerIdentityFingerprintHex !== undefined) {
+    parseHex(params.peerIdentityFingerprintHex, FINGERPRINT_BYTES, "peerIdentityFingerprintHex");
+    if (params.peerIdentityFingerprintHex !== peerFingerprint) {
+      validationFail(
+        "peerIdentityFingerprintHex",
+        "does not match peerIdentityPublicKeyHex; abort pairing",
+      );
+    }
+  }
+  const localFingerprint = fingerprintHexForPublicKeyHex(
+    exportIdentityPublicKeyHex(createPublicKey(params.localIdentityPrivateKey)),
+  );
+  if (localFingerprint === peerFingerprint) {
+    validationFail("peerIdentityPublicKeyHex", "must differ from the local identity key");
   }
   return new SessionHandshake(HANDSHAKE_TOKEN, params);
 }

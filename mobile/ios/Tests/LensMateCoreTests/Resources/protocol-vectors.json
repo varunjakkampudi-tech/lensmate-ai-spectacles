@@ -1,0 +1,302 @@
+{
+  "$comment": "Shared protocol test vectors for the iOS companion. Mirrors protocol/constants.json + protocol/src/codec.mjs + protocol/src/session.mjs constants (read-only sources). Frame hex was generated with the JS encodeFrame; regenerate, do not hand-edit hex. If this file and protocol/ disagree, protocol/ wins and this fixture is the bug.",
+  "codec": {
+    "protocolVersion": 2,
+    "bootstrapProtocolVersion": 1,
+    "supportedProtocolVersions": [
+      1,
+      2
+    ],
+    "magic": "0x4C4D",
+    "magicBytes": [
+      76,
+      77
+    ],
+    "headerBytes": 18,
+    "crcBytes": 4,
+    "frameOverheadBytes": 22,
+    "flags": {
+      "ackRequested": 1,
+      "retransmit": 2
+    },
+    "limits": {
+      "maxChunkDataBytes": 8192,
+      "maxChunksPerTransfer": 8192,
+      "maxControlPayloadBytes": 4096,
+      "maxDurationMs": 600000,
+      "maxFrameBytes": 16384,
+      "maxMediaBytes": 67108864,
+      "maxMediaBytesByKind": {
+        "audio": 16777216,
+        "photo": 33554432,
+        "video": 67108864
+      },
+      "maxResumeBitmapBytes": 1024,
+      "maxSealedPlaintextBytes": 16346,
+      "minSealedPlaintextBytes": 23,
+      "sealedFrameOverheadBytes": 38
+    },
+    "messageTypes": {
+      "ack": 14,
+      "auth_challenge": 5,
+      "auth_response": 6,
+      "cancel": 16,
+      "capture_state": 11,
+      "control_event": 10,
+      "device_status": 9,
+      "disconnect": 18,
+      "error": 17,
+      "heartbeat": 8,
+      "hello_request": 1,
+      "hello_response": 2,
+      "media_chunk": 13,
+      "media_metadata": 12,
+      "nack": 15,
+      "pairing_request": 3,
+      "pairing_response": 4,
+      "sealed_frame": 19,
+      "session_ready": 7
+    },
+    "binaryPayloadTypes": [
+      "media_chunk",
+      "sealed_frame"
+    ],
+    "bootstrapTypes": [
+      "hello_request",
+      "hello_response",
+      "pairing_request",
+      "pairing_response"
+    ],
+    "authTypes": [
+      "auth_challenge",
+      "auth_response"
+    ],
+    "preSessionTypes": [
+      "hello_request",
+      "hello_response",
+      "pairing_request",
+      "pairing_response",
+      "error",
+      "disconnect"
+    ],
+    "sealedInnerTypes": [
+      "session_ready",
+      "heartbeat",
+      "device_status",
+      "control_event",
+      "capture_state",
+      "media_metadata",
+      "media_chunk",
+      "ack",
+      "nack",
+      "cancel",
+      "error",
+      "disconnect"
+    ],
+    "enums": {
+      "ackStatus": [
+        "ok",
+        "complete"
+      ],
+      "authMethod": [
+        "paired_key_signature",
+        "transport_bonded_plus_signature",
+        "signed_ephemeral_x25519"
+      ],
+      "cancelReason": [
+        "user_cancelled",
+        "timeout",
+        "disconnect",
+        "muted",
+        "superseded",
+        "error"
+      ],
+      "cancelTarget": [
+        "transfer",
+        "request",
+        "capture",
+        "playback",
+        "session"
+      ],
+      "captureState": [
+        "idle",
+        "listening",
+        "capturing_photo",
+        "recording_video",
+        "recording_audio",
+        "processing",
+        "playing_answer",
+        "error"
+      ],
+      "controlEvent": [
+        "ask",
+        "photo",
+        "video_start",
+        "video_stop",
+        "cancel",
+        "stop_speech",
+        "remember"
+      ],
+      "disconnectReason": [
+        "user_requested",
+        "session_expired",
+        "auth_failed",
+        "protocol_error",
+        "low_battery",
+        "shutdown",
+        "transport_lost"
+      ],
+      "ephemeralKeyAlgorithm": [
+        "x25519"
+      ],
+      "errorCode": [
+        "unsupported_version",
+        "invalid_frame",
+        "crc_mismatch",
+        "replay_detected",
+        "unauthenticated",
+        "pairing_rejected",
+        "muted",
+        "busy",
+        "capture_failed",
+        "transfer_failed",
+        "hash_mismatch",
+        "resource_limit",
+        "protocol_violation",
+        "internal_error"
+      ],
+      "keyAlgorithm": [
+        "ed25519",
+        "ecdsa_p256_sha256"
+      ],
+      "mediaKind": [
+        "photo",
+        "video",
+        "audio"
+      ],
+      "mimeType": [
+        "image/jpeg",
+        "image/png",
+        "video/mp4",
+        "audio/wav",
+        "audio/opus"
+      ],
+      "muteState": [
+        "muted",
+        "unmuted"
+      ],
+      "nackReason": [
+        "missing_chunk",
+        "hash_mismatch",
+        "busy",
+        "unsupported",
+        "invalid_payload",
+        "expired",
+        "resource_limit"
+      ],
+      "pairingMethod": [
+        "ble_oob",
+        "qr_code",
+        "numeric_comparison"
+      ],
+      "pairingRejectReason": [
+        "user_rejected",
+        "timeout",
+        "unsupported_key",
+        "already_paired",
+        "internal_error"
+      ]
+    }
+  },
+  "session": {
+    "sessionCryptoVersion": 2,
+    "keyAlgorithm": "ed25519",
+    "ephemeralKeyAlgorithm": "x25519",
+    "aeadAlgorithm": "aes-256-gcm",
+    "authDomain": "lensmate-auth-v2",
+    "pairingCodeDomain": "lensmate-pairing-code-v1",
+    "sessionAadDomain": "lensmate-session-frame-v2",
+    "hkdfInfoPrefix": "lensmate-session-v2",
+    "identityPublicKeyBytes": 32,
+    "signatureBytes": 64,
+    "authNonceBytes": 32,
+    "fingerprintBytes": 32,
+    "ephemeralPublicKeyBytes": 32,
+    "sessionKeyBytes": 32,
+    "gcmNonceBytes": 12,
+    "gcmTagBytes": 16,
+    "pairingCodeDigits": 8,
+    "roles": [
+      "glasses",
+      "phone"
+    ],
+    "directions": [
+      "glasses_to_phone",
+      "phone_to_glasses"
+    ],
+    "directionCodes": {
+      "glasses_to_phone": 1,
+      "phone_to_glasses": 2
+    },
+    "maxSealedPlaintextBytes": 16346,
+    "maxSessionFramesPerDirection": 1048576
+  },
+  "frames": [
+    {
+      "name": "heartbeat",
+      "type": "heartbeat",
+      "typeCode": 8,
+      "sessionId": 305419896,
+      "sequence": 1,
+      "flags": 0,
+      "payloadJSON": "{\"uptimeMs\":123456}",
+      "mediaDataHex": null,
+      "transferId": null,
+      "chunkIndex": null,
+      "frameHex": "4c4d020800001234567800000001000000137b22757074696d654d73223a3132333435367d9015c07c",
+      "crc32Hex": "9015c07c"
+    },
+    {
+      "name": "device_status_muted",
+      "type": "device_status",
+      "typeCode": 9,
+      "sessionId": 305419896,
+      "sequence": 2,
+      "flags": 1,
+      "payloadJSON": "{\"batteryPercent\":80,\"charging\":false,\"muteState\":\"muted\",\"captureState\":\"idle\",\"storageFreeBytes\":1048576}",
+      "mediaDataHex": null,
+      "transferId": null,
+      "chunkIndex": null,
+      "frameHex": "4c4d0209010012345678000000020000006b7b226261747465727950657263656e74223a38302c226368617267696e67223a66616c73652c226d7574655374617465223a226d75746564222c22636170747572655374617465223a2269646c65222c2273746f72616765467265654279746573223a313034383537367d7054b86a",
+      "crc32Hex": "7054b86a"
+    },
+    {
+      "name": "control_event_stop_speech",
+      "type": "control_event",
+      "typeCode": 10,
+      "sessionId": 305419896,
+      "sequence": 3,
+      "flags": 0,
+      "payloadJSON": "{\"event\":\"stop_speech\",\"requestId\":42,\"uptimeMs\":123999}",
+      "mediaDataHex": null,
+      "transferId": null,
+      "chunkIndex": null,
+      "frameHex": "4c4d020a00001234567800000003000000387b226576656e74223a2273746f705f737065656368222c22726571756573744964223a34322c22757074696d654d73223a3132333939397d4e4d8c9c",
+      "crc32Hex": "4e4d8c9c"
+    },
+    {
+      "name": "media_chunk",
+      "type": "media_chunk",
+      "typeCode": 13,
+      "sessionId": 305419896,
+      "sequence": 4,
+      "flags": 2,
+      "payloadJSON": null,
+      "mediaDataHex": "ffd8ffe00010",
+      "transferId": 7,
+      "chunkIndex": 0,
+      "frameHex": "4c4d020d020012345678000000040000000e0000000700000000ffd8ffe000100b72dae4",
+      "crc32Hex": "0b72dae4"
+    }
+  ]
+}

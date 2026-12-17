@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  AUTH_TYPES,
+  BOOTSTRAP_PROTOCOL_VERSION,
+  BOOTSTRAP_TYPES,
   ENUMS,
   FLAGS,
   FrameDecoder,
@@ -9,14 +12,21 @@ import {
   MAX_CHUNK_DATA_BYTES,
   MAX_CONTROL_PAYLOAD_BYTES,
   MAX_FRAME_BYTES,
+  MAX_SEALED_PLAINTEXT_BYTES,
   MESSAGE_TYPES,
+  MIN_SEALED_PLAINTEXT_BYTES,
   PROTOCOL_VERSION,
   ProtocolError,
+  SEALED_FRAME_OVERHEAD_BYTES,
+  SEALED_INNER_TYPES,
+  SEALED_TAG_BYTES,
+  SUPPORTED_PROTOCOL_VERSIONS,
   crc32,
   decodeFrame,
   decodeResumeBitmap,
   encodeFrame,
   encodeResumeBitmap,
+  negotiateSessionVersion,
   negotiateVersion,
   validatePayload,
 } from "./codec.mjs";
@@ -30,7 +40,7 @@ const FIXTURES = {
     sessionId: 0,
     payload: {
       deviceId: "device-0001",
-      supportedVersions: [1],
+      supportedVersions: [1, 2],
       capabilities: ["photo", "video", "audio_request"],
       firmwareVersion: "0.1.0",
       hardwareRevision: "bench-1",
@@ -39,7 +49,7 @@ const FIXTURES = {
   hello_response: {
     sessionId: 0,
     payload: {
-      selectedVersion: 1,
+      selectedVersion: 2,
       appVersion: "0.1.0",
       capabilities: ["photo", "remember"],
       pairingRequired: true,
@@ -70,11 +80,24 @@ const FIXTURES = {
   },
   auth_challenge: {
     sessionId: SESSION,
-    payload: { challengeId: 7, nonceHex: HEX64, expiresInMs: 30000, keyAlgorithm: "ed25519" },
+    payload: {
+      challengeId: 7,
+      nonceHex: HEX64,
+      expiresInMs: 30000,
+      keyAlgorithm: "ed25519",
+      ephemeralPublicKeyHex: "ef".repeat(32),
+      ephemeralKeyAlgorithm: "x25519",
+    },
   },
   auth_response: {
     sessionId: SESSION,
-    payload: { challengeId: 7, signatureHex: "cd".repeat(64), keyAlgorithm: "ed25519" },
+    payload: {
+      challengeId: 7,
+      signatureHex: "cd".repeat(64),
+      keyAlgorithm: "ed25519",
+      ephemeralPublicKeyHex: "ef".repeat(32),
+      ephemeralKeyAlgorithm: "x25519",
+    },
   },
   session_ready: {
     sessionId: SESSION,
@@ -82,7 +105,7 @@ const FIXTURES = {
       heartbeatIntervalMs: 5000,
       maxFrameBytes: 16384,
       maxChunkBytes: 8192,
-      authMethod: "paired_key_signature",
+      authMethod: "signed_ephemeral_x25519",
     },
   },
   heartbeat: { sessionId: SESSION, payload: { uptimeMs: 123456 } },
@@ -163,6 +186,13 @@ const FIXTURES = {
     sessionId: SESSION,
     payload: { reason: "user_requested", willReconnect: true, retryAfterMs: 5000 },
   },
+  sealed_frame: {
+    sessionId: SESSION,
+    payload: {
+      ciphertext: new Uint8Array(MIN_SEALED_PLAINTEXT_BYTES).fill(0xaa),
+      authTag: new Uint8Array(SEALED_TAG_BYTES).fill(0xbb),
+    },
+  },
 };
 
 function expectProtocolError(fn, code) {
@@ -211,7 +241,11 @@ test("every message type round-trips", () => {
     sequence += 1;
     const frame = encodeFrame({ type, sessionId, sequence, payload });
     const decoded = decodeFrame(frame);
-    assert.equal(decoded.version, PROTOCOL_VERSION, type);
+    assert.equal(
+      decoded.version,
+      BOOTSTRAP_TYPES.includes(type) ? BOOTSTRAP_PROTOCOL_VERSION : PROTOCOL_VERSION,
+      type,
+    );
     assert.equal(decoded.type, type);
     assert.equal(decoded.typeCode, MESSAGE_TYPES[type]);
     assert.equal(decoded.sessionId, sessionId, type);
@@ -232,7 +266,7 @@ test("wire layout is exact for a known frame", () => {
   const payload = new TextEncoder().encode('{"uptimeMs":1}');
   assert.equal(frame.length, HEADER_BYTES + payload.length + 4);
   assert.deepEqual([...frame.subarray(0, 18)], [
-    0x4c, 0x4d, 1, MESSAGE_TYPES.heartbeat, 1, 0,
+    0x4c, 0x4d, 2, MESSAGE_TYPES.heartbeat, 1, 0,
     0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
     0, 0, 0, payload.length,
   ]);
@@ -301,8 +335,45 @@ test("bad magic, version, type, flags, and reserved byte are rejected", () => {
   const badMagic = buildRaw();
   badMagic[0] = 0x00;
   expectProtocolError(() => decodeFrame(badMagic), "ERR_BAD_MAGIC");
-  expectProtocolError(() => decodeFrame(buildRaw({ version: 2 })), "ERR_UNSUPPORTED_VERSION");
+  expectProtocolError(() => decodeFrame(buildRaw({ version: 3 })), "ERR_UNSUPPORTED_VERSION");
   expectProtocolError(() => decodeFrame(buildRaw({ version: 0 })), "ERR_UNSUPPORTED_VERSION");
+  // Downgrade: a version 1 session frame is never accepted.
+  expectProtocolError(() => decodeFrame(buildRaw({ version: 1 })), "ERR_UNSUPPORTED_VERSION");
+  // Bootstrap in version 2 framing is equally invalid.
+  expectProtocolError(
+    () =>
+      decodeFrame(
+        buildRaw({
+          version: 2,
+          typeCode: MESSAGE_TYPES.hello_request,
+          sessionId: 0,
+          payloadBytes: new TextEncoder().encode(JSON.stringify(FIXTURES.hello_request.payload)),
+        }),
+      ),
+    "ERR_UNSUPPORTED_VERSION",
+  );
+  // Encoding refuses the wrong version for a type, too.
+  expectProtocolError(
+    () =>
+      encodeFrame({
+        type: "heartbeat", version: 1, sessionId: SESSION, sequence: 1, payload: { uptimeMs: 1 },
+      }),
+    "ERR_UNSUPPORTED_VERSION",
+  );
+  expectProtocolError(
+    () =>
+      encodeFrame({
+        type: "hello_request", version: 2, sessionId: 0, sequence: 1,
+        payload: FIXTURES.hello_request.payload,
+      }),
+    "ERR_UNSUPPORTED_VERSION",
+  );
+  // Pre-session error/disconnect may still use version 1 framing.
+  const v1Error = encodeFrame({
+    type: "error", version: 1, sessionId: 0, sequence: 1,
+    payload: { code: "unsupported_version", message: "no common version", retryable: false },
+  });
+  assert.equal(decodeFrame(v1Error).version, 1);
   expectProtocolError(() => decodeFrame(buildRaw({ typeCode: 200 })), "ERR_UNKNOWN_TYPE");
   expectProtocolError(() => decodeFrame(buildRaw({ typeCode: 0 })), "ERR_UNKNOWN_TYPE");
   expectProtocolError(() => decodeFrame(buildRaw({ flags: 0x80 })), "ERR_UNKNOWN_FLAGS");
@@ -477,9 +548,19 @@ test("cross-field rules are enforced", () => {
     ["nack", { nackedSequence: 1, reason: "missing_chunk", missingChunks: [1] }],
     // Disconnect retry only when reconnecting.
     ["disconnect", { reason: "shutdown", willReconnect: false, retryAfterMs: 100 }],
-    // Negotiated limits must fit together.
+    // Negotiated limits must fit together, sealed overhead included:
+    // 8192 chunk + 8 sub-header + 22 inner + 38 sealed = 8260 minimum.
     ["hello_response", { ...FIXTURES.hello_response.payload, maxFrameBytes: 1024, maxChunkBytes: 8192 }],
+    ["hello_response", { ...FIXTURES.hello_response.payload, maxFrameBytes: 8259, maxChunkBytes: 8192 }],
     ["session_ready", { ...FIXTURES.session_ready.payload, maxFrameBytes: 8192, maxChunkBytes: 8192 }],
+    // No downgrade selection, no retired auth method, no other primitives.
+    ["hello_response", { ...FIXTURES.hello_response.payload, selectedVersion: 1 }],
+    ["session_ready", { ...FIXTURES.session_ready.payload, authMethod: "paired_key_signature" }],
+    ["auth_challenge", { ...FIXTURES.auth_challenge.payload, keyAlgorithm: "ecdsa_p256_sha256" }],
+    ["auth_challenge", { ...FIXTURES.auth_challenge.payload, ephemeralKeyAlgorithm: "secp256r1" }],
+    ["auth_challenge", { challengeId: 7, nonceHex: HEX64, expiresInMs: 30000, keyAlgorithm: "ed25519" }],
+    ["auth_response", { ...FIXTURES.auth_response.payload, signatureHex: "cd".repeat(32) }],
+    ["auth_response", { ...FIXTURES.auth_response.payload, ephemeralPublicKeyHex: HEX64.toUpperCase() }],
   ];
   for (const [type, payload] of bad) {
     expectProtocolError(() => validatePayload(type, payload), "ERR_VALIDATION");
@@ -488,12 +569,21 @@ test("cross-field rules are enforced", () => {
   validatePayload("pairing_response", { accepted: false, sessionId: 0, reason: "user_rejected" });
   validatePayload("cancel", { target: "session", reason: "timeout" });
   validatePayload("capture_state", { state: "idle", requestId: 0, muteState: "muted" });
+  // Exactly-fitting negotiated sizes pass.
+  validatePayload("hello_response", {
+    ...FIXTURES.hello_response.payload, maxFrameBytes: 8260, maxChunkBytes: 8192,
+  });
 });
 
 test("version negotiation picks the highest common version or null", () => {
   assert.equal(negotiateVersion([1, 2, 3], [1, 2]), 2);
   assert.equal(negotiateVersion([1], [1]), 1);
   assert.equal(negotiateVersion([2], [1]), null);
+  // Session selection fails closed: shared version 1 is not a session.
+  assert.equal(negotiateSessionVersion([1, 2], [1, 2]), 2);
+  assert.equal(negotiateSessionVersion([1, 2], [1]), null);
+  assert.equal(negotiateSessionVersion([1], [1]), null);
+  assert.equal(negotiateSessionVersion([2], [1, 2]), 2);
   expectProtocolError(() => negotiateVersion([], [1]), "ERR_VALIDATION");
   expectProtocolError(() => negotiateVersion([1, 1], [1]), "ERR_VALIDATION");
 });
@@ -557,6 +647,20 @@ test("FrameDecoder fails fast on oversize and poisons until reset", () => {
 test("constants.json and codec constants cannot drift", () => {
   const constants = JSON.parse(readFileSync(new URL("../constants.json", import.meta.url), "utf8"));
   assert.equal(constants.protocolVersion, PROTOCOL_VERSION);
+  assert.equal(constants.bootstrapProtocolVersion, BOOTSTRAP_PROTOCOL_VERSION);
+  assert.deepEqual(constants.supportedProtocolVersions, [...SUPPORTED_PROTOCOL_VERSIONS]);
+  assert.deepEqual(constants.bootstrapTypes, [...BOOTSTRAP_TYPES]);
+  assert.deepEqual(constants.authTypes, [...AUTH_TYPES]);
+  assert.deepEqual(constants.sealedInnerTypes, [...SEALED_INNER_TYPES]);
+  assert.deepEqual(constants.binaryPayloadTypes, ["media_chunk", "sealed_frame"]);
+  assert.equal(constants.limits.maxSealedPlaintextBytes, MAX_SEALED_PLAINTEXT_BYTES);
+  assert.equal(constants.limits.minSealedPlaintextBytes, MIN_SEALED_PLAINTEXT_BYTES);
+  assert.equal(constants.limits.sealedFrameOverheadBytes, SEALED_FRAME_OVERHEAD_BYTES);
+  assert.equal(constants.crypto.gcmTagBytes, SEALED_TAG_BYTES);
+  assert.equal(
+    MAX_SEALED_PLAINTEXT_BYTES + SEALED_FRAME_OVERHEAD_BYTES,
+    MAX_FRAME_BYTES,
+  );
   assert.deepEqual(constants.messageTypes, { ...MESSAGE_TYPES });
   assert.deepEqual(constants.flags, { ...FLAGS });
   assert.equal(constants.limits.maxFrameBytes, MAX_FRAME_BYTES);
@@ -578,16 +682,111 @@ test("schema.json covers every type with strict objects and session rules", () =
   const preSession = new Set(["hello_request", "hello_response", "pairing_request", "pairing_response"]);
   for (const variant of schema.oneOf) {
     assert.equal(variant.additionalProperties, false, variant.title);
-    assert.equal(variant.properties.version.const, PROTOCOL_VERSION, variant.title);
     if (preSession.has(variant.title)) {
+      assert.equal(variant.properties.version.const, BOOTSTRAP_PROTOCOL_VERSION, variant.title);
       assert.equal(variant.properties.sessionId.const, 0, variant.title);
+    } else if (variant.title === "error" || variant.title === "disconnect") {
+      assert.deepEqual(variant.properties.version.enum, [1, 2], variant.title);
+    } else {
+      assert.equal(variant.properties.version.const, PROTOCOL_VERSION, variant.title);
     }
   }
+  // Auth payloads must carry the ephemeral key; sealed flags are pinned.
+  for (const name of ["auth_challenge", "auth_response"]) {
+    assert.ok(schema.$defs[name].required.includes("ephemeralPublicKeyHex"), name);
+    assert.ok(schema.$defs[name].required.includes("ephemeralKeyAlgorithm"), name);
+    assert.equal(schema.$defs[name].properties.keyAlgorithm.const, "ed25519", name);
+    assert.equal(schema.$defs[name].properties.ephemeralKeyAlgorithm.const, "x25519", name);
+  }
+  assert.equal(schema.$defs.session_ready.properties.authMethod.const, "signed_ephemeral_x25519");
+  assert.equal(schema.$defs.hello_response.properties.selectedVersion.const, PROTOCOL_VERSION);
+  const sealedVariant = schema.oneOf.find((v) => v.title === "sealed_frame");
+  assert.equal(sealedVariant.properties.flags.const, 0);
 });
 
 test("no capture-light, person-id, lie-detection, or secret fields exist", () => {
-  for (const file of ["../schema.json", "../constants.json", "./codec.mjs"]) {
+  for (const file of ["../schema.json", "../constants.json", "./codec.mjs", "./wire.mjs"]) {
     const text = readFileSync(new URL(file, import.meta.url), "utf8");
     assert.doesNotMatch(text, /captureLight|faceId|personId|voiceId|lieDetect|privateKeyHex|password/i, file);
   }
+});
+
+test("sealed_frame payload is ciphertext followed by the 16-byte tag", () => {
+  const ciphertext = new Uint8Array(40).map((_, i) => i);
+  const authTag = new Uint8Array(SEALED_TAG_BYTES).map((_, i) => 0xf0 + i);
+  const frame = encodeFrame({
+    type: "sealed_frame",
+    sessionId: SESSION,
+    sequence: 3,
+    payload: { ciphertext, authTag },
+  });
+  assert.equal(frame[2], PROTOCOL_VERSION);
+  assert.equal(frame[3], MESSAGE_TYPES.sealed_frame);
+  assert.equal(frame[4], 0); // outer flags always zero
+  assert.deepEqual(frame.subarray(HEADER_BYTES, HEADER_BYTES + 40), ciphertext);
+  assert.deepEqual(
+    frame.subarray(HEADER_BYTES + 40, HEADER_BYTES + 40 + SEALED_TAG_BYTES),
+    authTag,
+  );
+  const decoded = decodeFrame(frame);
+  assert.deepEqual(decoded.payload.ciphertext, ciphertext);
+  assert.deepEqual(decoded.payload.authTag, authTag);
+
+  // Decoded copies survive wiping a Buffer receive buffer (Buffer.slice
+  // is a view; the codec must not hand out views).
+  const bufferFrame = Buffer.from(frame);
+  const fromBuffer = decodeFrame(bufferFrame);
+  bufferFrame.fill(0);
+  assert.deepEqual(fromBuffer.payload.ciphertext, ciphertext);
+  assert.deepEqual(fromBuffer.payload.authTag, authTag);
+  const chunkFrame = Buffer.from(
+    encodeFrame({
+      type: "media_chunk",
+      sessionId: SESSION,
+      sequence: 1,
+      payload: { transferId: 1, chunkIndex: 0, data: new Uint8Array([1, 2, 3]) },
+    }),
+  );
+  const chunk = decodeFrame(chunkFrame);
+  chunkFrame.fill(0);
+  assert.deepEqual([...chunk.payload.data], [1, 2, 3]);
+});
+
+test("sealed_frame shape and outer flags are enforced", () => {
+  const good = FIXTURES.sealed_frame.payload;
+  expectProtocolError(
+    () =>
+      encodeFrame({
+        type: "sealed_frame", sessionId: SESSION, sequence: 1,
+        flags: FLAGS.ackRequested, payload: good,
+      }),
+    "ERR_UNKNOWN_FLAGS",
+  );
+  expectProtocolError(
+    () =>
+      encodeFrame({
+        type: "sealed_frame", sessionId: 0, sequence: 1, payload: good,
+      }),
+    "ERR_INVALID_SESSION",
+  );
+  for (const payload of [
+    { ciphertext: new Uint8Array(MIN_SEALED_PLAINTEXT_BYTES - 1), authTag: good.authTag },
+    { ciphertext: new Uint8Array(MAX_SEALED_PLAINTEXT_BYTES + 1), authTag: good.authTag },
+    { ciphertext: good.ciphertext, authTag: new Uint8Array(SEALED_TAG_BYTES - 1) },
+    { ciphertext: "not-bytes", authTag: good.authTag },
+    { ...good, extra: true },
+  ]) {
+    expectProtocolError(() => validatePayload("sealed_frame", payload), "ERR_VALIDATION");
+  }
+  // A truncated sealed payload on the wire fails before any crypto.
+  expectProtocolError(
+    () =>
+      decodeFrame(
+        buildRaw({
+          typeCode: MESSAGE_TYPES.sealed_frame,
+          payloadBytes: new Uint8Array(20),
+        }),
+      ),
+    "ERR_TRUNCATED",
+  );
 });

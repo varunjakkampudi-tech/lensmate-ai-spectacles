@@ -64,6 +64,53 @@ let deferredInstall = null;
 
 // ---------------------------------------------------------------- utilities
 
+// Focus must never be dropped to <body> when the focused control hides,
+// disables, or is removed by a re-render (pair -> cancel -> disconnect,
+// pause -> resume, delete a memory, ...). Remember the last focused
+// element; after a render, if focus was lost because that element is now
+// gone/hidden/disabled, move to the logical successor instead.
+let lastFocused = null;
+document.addEventListener("focusin", (event) => {
+  lastFocused = event.target;
+});
+const FOCUS_SUCCESSORS = {
+  pairButton: ["cancelPairButton", "disconnectButton", "statusText"],
+  cancelPairButton: ["disconnectButton", "pairButton", "statusText"],
+  disconnectButton: ["reconnectButton", "statusText"],
+  reconnectButton: ["disconnectButton", "statusText"],
+  forgetButton: ["pairButton", "statusText"],
+  askButton: ["cancelAskButton", "answerHeading", "statusText"],
+  cancelAskButton: ["askButton", "statusText"],
+  pauseButton: ["resumeButton", "answerHeading", "statusText"],
+  resumeButton: ["pauseButton", "answerHeading", "statusText"],
+  stopButton: ["answerHeading", "statusText"],
+};
+function isFocusableNow(el) {
+  return Boolean(
+    el && el.isConnected && !el.disabled && !el.hidden && el.getClientRects().length > 0,
+  );
+}
+function restoreFocusIfLost() {
+  if (document.activeElement !== document.body || !lastFocused) return;
+  if (isFocusableNow(lastFocused)) return; // user clicked empty space; leave focus alone
+  const candidates = [...(FOCUS_SUCCESSORS[lastFocused.id] || [])];
+  if (lastFocused.dataset?.memoryAction) candidates.push("memoryCount");
+  for (const id of candidates) {
+    const target = $(id);
+    if (isFocusableNow(target)) {
+      target.focus();
+      return;
+    }
+  }
+}
+
+// Result live regions exist from page load (visually hidden while empty) so
+// screen readers announce the change; revealing is just dropping the class.
+function showResult(el, text) {
+  el.textContent = text;
+  el.classList.remove("visually-hidden");
+}
+
 function log(category, message) {
   logEntries = appendLog(logEntries, category, message);
   renderLog();
@@ -85,6 +132,7 @@ function setState(next, { focusAnswer = false } = {}) {
   renderAnswer();
   syncPlaybackTimer();
   if (focusAnswer && state.answer) $("answerHeading").focus();
+  else restoreFocusIfLost();
 }
 
 function showErrors(errors) {
@@ -133,7 +181,9 @@ function downloadJson(filename, value) {
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
+  document.body.append(link); // some browsers ignore clicks on detached links
   link.click();
+  link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
@@ -540,9 +590,7 @@ $("busForm").addEventListener("submit", (event) => {
   // No live route-data source exists in this prototype, so dataTimestamp is
   // null and evaluateBusCheck refuses. That refusal is the product rule.
   const result = evaluateBusCheck({ ...inputs, dataTimestamp: null });
-  const resultEl = $("busResult");
-  resultEl.hidden = false;
-  resultEl.textContent = result.message;
+  showResult($("busResult"), result.message);
   log("ask", `Bus check decision: ${result.decision}`);
   setState({ ...state, status: result.message });
 });
@@ -584,9 +632,7 @@ $("claimForm").addEventListener("submit", async (event) => {
   $("claimConsent").checked = false; // consent consumed either way
   if (!result) return;
   const formatted = formatClaimAnswer(`Verdict: ${result.verdict}.\n${result.answer}`, sources);
-  const resultEl = $("claimResult");
-  resultEl.hidden = false;
-  resultEl.textContent = formatted.text;
+  showResult($("claimResult"), formatted.text);
   log("ask", formatted.valid ? "Claim check completed" : "Claim check completed with banned-language warning");
   setState(completeAsk(state, formatted.text, "broker claim check"), { focusAnswer: true });
 });
@@ -621,8 +667,7 @@ $("healthButton").addEventListener("click", async () => {
   }
   persistBrokerUrl();
   const resultEl = $("healthResult");
-  resultEl.hidden = false;
-  resultEl.textContent = "Checking broker health…";
+  showResult(resultEl, "Checking broker health…");
   try {
     brokerHealth = await checkBrokerHealth({ url: validated.url });
     resultEl.textContent = `Broker is reachable. Provider mode: ${brokerHealth.providerMode}. Model configured: ${brokerHealth.modelConfigured ? "yes" : "no"}. No token, photo, or question was sent for this check.`;
@@ -769,18 +814,33 @@ function memoryItemElement(record) {
 
   const row = document.createElement("div");
   row.className = "button-row";
+  const memoryName = record.title || (record.kind === "photo" ? "Saved photo" : "Saved memory");
   const editButton = document.createElement("button");
   editButton.type = "button";
   editButton.textContent = "Edit";
-  editButton.addEventListener("click", () => article.append(editFormElement(record, article)));
+  editButton.setAttribute("aria-label", `Edit memory: ${memoryName}`);
+  editButton.dataset.memoryAction = "edit";
+  editButton.dataset.memoryId = record.id;
+  editButton.addEventListener("click", () => {
+    if (article.querySelector(".memory-edit")) return; // one edit form per memory
+    const form = editFormElement(record, article);
+    article.append(form);
+    form.querySelector("input, textarea")?.focus(); // focus only works once attached
+  });
   const exportButton = document.createElement("button");
   exportButton.type = "button";
   exportButton.textContent = "Export";
+  exportButton.setAttribute("aria-label", `Export memory: ${memoryName}`);
+  exportButton.dataset.memoryAction = "export";
+  exportButton.dataset.memoryId = record.id;
   exportButton.addEventListener("click", () => exportMemories([record]));
   const deleteButton = document.createElement("button");
   deleteButton.type = "button";
   deleteButton.className = "danger";
   deleteButton.textContent = "Delete";
+  deleteButton.setAttribute("aria-label", `Delete memory: ${memoryName}`);
+  deleteButton.dataset.memoryAction = "delete";
+  deleteButton.dataset.memoryId = record.id;
   deleteButton.addEventListener("click", () => deleteMemory(record.id).catch(reportUnexpected));
   row.append(editButton, exportButton, deleteButton);
   article.append(row);
@@ -803,6 +863,7 @@ function editFormElement(record, article) {
     const input = name === "note" ? document.createElement("textarea") : document.createElement("input");
     if (name !== "note") input.type = "text";
     input.value = value;
+    input.setAttribute("aria-label", `${label} for memory: ${record.title || "Saved memory"}`);
     labelEl.append(span, input);
     form.append(labelEl);
     fields[name] = input;
@@ -816,7 +877,10 @@ function editFormElement(record, article) {
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.textContent = "Cancel";
-  cancel.addEventListener("click", () => form.remove());
+  cancel.addEventListener("click", () => {
+    form.remove();
+    article.querySelector('[data-memory-action="edit"]')?.focus();
+  });
   row.append(save, cancel);
   form.append(row);
   form.addEventListener("submit", async (event) => {
@@ -833,11 +897,11 @@ function editFormElement(record, article) {
       log("memory", "Memory edited and re-encrypted");
       setState({ ...state, status: "Memory updated and re-encrypted." });
       await refreshMemories();
+      restoreFocusIfLost();
     } catch {
       failWith("Memory could not be saved. Storage may be full; export or delete memories, then retry.");
     }
   });
-  fields.title.focus();
   return form;
 }
 
@@ -854,6 +918,7 @@ function renderMemories() {
         (undecryptable.length ? `; ${undecryptable.length} could not be decrypted.` : ".");
   const list = $("memoryList");
   list.replaceChildren(...filtered.map(memoryItemElement));
+  restoreFocusIfLost();
   for (const envelope of undecryptable) {
     const article = document.createElement("article");
     article.className = "memory-item";
@@ -1020,9 +1085,13 @@ function registerServiceWorker() {
       });
     })
     .catch(() => log("system", "Service worker registration failed; offline mode unavailable"));
+  // Reload only for a genuine update. On first install the worker claims
+  // this page, which also fires controllerchange; reloading then would
+  // yank focus and any half-typed input away on the very first visit.
+  const hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (reloading) return;
+    if (!hadController || reloading) return;
     reloading = true;
     window.location.reload();
   });

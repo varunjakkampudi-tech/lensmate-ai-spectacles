@@ -5,34 +5,44 @@
  * Board configuration: Seeed Studio XIAO ESP32S3 Sense bench prototype.
  *
  * Pin assignments D0-D10 come from hardware/bom.md "Proposed bench pin plan"
- * and are the agreed plan. Camera / onboard-mic / LED pin numbers below are
- * from memory of the XIAO ESP32S3 Sense design and common esp32-camera
- * examples. They are NOT verified against the Seeed schematic in this repo.
+ * and are the agreed plan.
  *
- * TODO(bench): verify every LM_CAM_* / LM_ONBOARD_* pin against the official
- * Seeed XIAO ESP32S3 Sense schematic and the actual delivered board revision
- * (OV2640 vs OV3660 camera variant) BEFORE first flash with camera enabled.
- * Wrong camera pins can at best fail init and at worst fight another output.
+ * Camera / onboard-PDM-mic / LED pins verified 2026-12-17 against Seeed's
+ * official wiki (pin tables + camera-slot circuit table + mic page), not
+ * the schematic PDF and not a physical board:
+ *   https://wiki.seeedstudio.com/xiao_esp32s3_pin_multiplexing/
+ *   https://wiki.seeedstudio.com/xiao_esp32s3_camera_usage/
+ *   https://wiki.seeedstudio.com/xiao_esp32s3_sense_mic/
+ *   https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/
+ * Every value below matched the wiki exactly; no pin changed. Still
+ * unproven: the delivered board revision and sensor variant. Seeed states
+ * OV2640 is discontinued, boards shipped with OV3660, and current Sense
+ * boards ship OV5640 (fixed-focus on the expansion board); during the
+ * transition either OV3660 or OV5640 may arrive. All three are enabled in
+ * sdkconfig.defaults and esp32-camera auto-detects the sensor.
+ * TODO(bench): on delivery, record the actual sensor/board revision and
+ * confirm the expansion board is seated before first camera flash.
  */
 
 /* ---- Product invariants (compile-time, host-tested) -------------------- */
 
 /* No capture light is fitted or driven. Ever. There is no state, output, or
- * config option for one. The XIAO board has an onboard user LED (believed
- * GPIO21, TODO(bench) verify); firmware must never configure or drive it,
- * because a lit LED during capture would be a capture light in effect. */
+ * config option for one. The XIAO board has an onboard user LED on GPIO21
+ * (Seeed wiki; the same GPIO is the expansion board's microSD chip-select).
+ * Firmware must never configure or drive it, because a lit LED during
+ * capture would be a capture light in effect. */
 #define LM_CAPTURE_LIGHT_PRESENT 0
-#define LM_ONBOARD_LED_GPIO 21 /* TODO(bench): verify; never drive this pin */
+#define LM_ONBOARD_LED_GPIO 21 /* Seeed wiki; never drive this pin */
 
 /* The Sense expansion board has an onboard PDM microphone that is always
  * powered when the expansion board is attached. It must NEVER be
  * initialised: the only microphone is the external INMP441 whose VDD the
  * physical mute switch interrupts. The wearable revision must remove or
  * electrically disable any always-powered microphone (see hardware/bom.md).
- * Believed PDM pins: clock GPIO42, data GPIO41. TODO(bench): verify. */
+ * PDM pins (Seeed wiki): clock GPIO42, data GPIO41. Never initialised. */
 #define LM_ONBOARD_PDM_MIC_ENABLED 0
-#define LM_ONBOARD_PDM_MIC_CLK_GPIO 42 /* TODO(bench): verify; never use */
-#define LM_ONBOARD_PDM_MIC_DATA_GPIO 41 /* TODO(bench): verify; never use */
+#define LM_ONBOARD_PDM_MIC_CLK_GPIO 42 /* Seeed wiki; never use */
+#define LM_ONBOARD_PDM_MIC_DATA_GPIO 41 /* Seeed wiki; never use */
 
 /* No unencrypted media persistence on the glasses. Saved media belongs in
  * encrypted phone storage. The microSD slot stays unused in Version 1. */
@@ -67,28 +77,28 @@ _Static_assert(LM_LOCAL_MEDIA_STORAGE_ENABLED == 0, "no local media storage in v
 /* Button is wired to GND with the internal pull-up, so pressed == low. */
 #define LM_BUTTON_PRESSED_LEVEL 0
 
-/* ---- Camera pins: MUST VERIFY against Seeed schematic ------------------ */
-/* TODO(bench): all of the following are unverified from-memory values for
- * the XIAO ESP32S3 Sense camera expansion board. Do not flash camera code
- * on real hardware until checked pin-by-pin against the schematic for the
- * delivered board revision. -1 means "not connected / handled by board". */
-#define LM_CAM_PIN_XCLK 10  /* TODO(bench): verify */
-#define LM_CAM_PIN_SIOD 40  /* TODO(bench): verify (SCCB SDA) */
-#define LM_CAM_PIN_SIOC 39  /* TODO(bench): verify (SCCB SCL) */
-#define LM_CAM_PIN_VSYNC 38 /* TODO(bench): verify */
-#define LM_CAM_PIN_HREF 47  /* TODO(bench): verify */
-#define LM_CAM_PIN_PCLK 13  /* TODO(bench): verify */
-#define LM_CAM_PIN_D7 48    /* TODO(bench): verify (Y9) */
-#define LM_CAM_PIN_D6 11    /* TODO(bench): verify (Y8) */
-#define LM_CAM_PIN_D5 12    /* TODO(bench): verify (Y7) */
-#define LM_CAM_PIN_D4 14    /* TODO(bench): verify (Y6) */
-#define LM_CAM_PIN_D3 16    /* TODO(bench): verify (Y5) */
-#define LM_CAM_PIN_D2 18    /* TODO(bench): verify (Y4) */
-#define LM_CAM_PIN_D1 17    /* TODO(bench): verify (Y3) */
-#define LM_CAM_PIN_D0 15    /* TODO(bench): verify (Y2) */
-#define LM_CAM_PIN_PWDN (-1)  /* TODO(bench): verify board handling */
-#define LM_CAM_PIN_RESET (-1) /* TODO(bench): verify board handling */
-#define LM_CAM_XCLK_FREQ_HZ 20000000 /* TODO(bench): verify sensor requirement */
+/* ---- Camera pins: verified against Seeed wiki 2026-12-17 --------------- */
+/* Sense expansion-board camera slot (Seeed camera-usage + pin-multiplexing
+ * pages): XMCLK 10, DVP_Y9..Y2 = 48/11/12/14/16/18/17/15, VSYNC 38,
+ * HREF 47, PCLK 13, CAM_SDA 40, CAM_SCL 39. PWDN/RESET are -1 (not wired)
+ * and XCLK 20 MHz in Seeed's own camera example config. */
+#define LM_CAM_PIN_XCLK 10  /* XMCLK */
+#define LM_CAM_PIN_SIOD 40  /* SCCB SDA */
+#define LM_CAM_PIN_SIOC 39  /* SCCB SCL */
+#define LM_CAM_PIN_VSYNC 38
+#define LM_CAM_PIN_HREF 47
+#define LM_CAM_PIN_PCLK 13
+#define LM_CAM_PIN_D7 48 /* Y9 */
+#define LM_CAM_PIN_D6 11 /* Y8 */
+#define LM_CAM_PIN_D5 12 /* Y7 */
+#define LM_CAM_PIN_D4 14 /* Y6 */
+#define LM_CAM_PIN_D3 16 /* Y5 */
+#define LM_CAM_PIN_D2 18 /* Y4 */
+#define LM_CAM_PIN_D1 17 /* Y3 */
+#define LM_CAM_PIN_D0 15 /* Y2 */
+#define LM_CAM_PIN_PWDN (-1)  /* not connected on Sense expansion board */
+#define LM_CAM_PIN_RESET (-1) /* not connected; software reset by driver */
+#define LM_CAM_XCLK_FREQ_HZ 20000000 /* Seeed example value */
 
 /* ---- Audio defaults ----------------------------------------------------- */
 /* One I2S port, full duplex: INMP441 (RX) and MAX98357A (TX) share BCLK/WS.

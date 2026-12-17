@@ -1,9 +1,35 @@
 {
-  "$comment": "Single source of truth for wire constants shared by phone and firmware. protocol/src/codec.mjs mirrors these values and protocol/src/codec.test.mjs fails if they drift. Firmware must generate its header from this file (or be checked against it) rather than copying numbers by hand. Type codes and field meanings are never reused; incompatible changes get a new protocol version.",
+  "$comment": "Single source of truth for wire constants shared by phone and firmware. protocol/src/codec.mjs mirrors these values and protocol/src/codec.test.mjs fails if they drift. Firmware must generate its header from this file (or be checked against it) rather than copying numbers by hand. Type codes and field meanings are never reused; incompatible changes get a new protocol version. Version 2: version 1 framing is retained only for bootstrap (hello/pairing, plus pre-session error/disconnect); there is no version 1 session fallback. Session traffic travels only inside sealed_frame (AES-256-GCM ciphertext followed by the 16-byte tag; plaintext is the complete inner version 2 frame).",
+  "authTypes": [
+    "auth_challenge",
+    "auth_response"
+  ],
   "binaryPayloadTypes": [
-    "media_chunk"
+    "media_chunk",
+    "sealed_frame"
+  ],
+  "bootstrapProtocolVersion": 1,
+  "bootstrapTypes": [
+    "hello_request",
+    "hello_response",
+    "pairing_request",
+    "pairing_response"
   ],
   "crcBytes": 4,
+  "crypto": {
+    "aeadAlgorithm": "aes-256-gcm",
+    "authNonceBytes": 32,
+    "ephemeralKeyAlgorithm": "x25519",
+    "ephemeralPublicKeyBytes": 32,
+    "fingerprintBytes": 32,
+    "gcmNonceBytes": 12,
+    "gcmTagBytes": 16,
+    "identityKeyAlgorithm": "ed25519",
+    "identityPublicKeyBytes": 32,
+    "maxSessionFramesPerDirection": 1048576,
+    "sessionKeyBytes": 32,
+    "signatureBytes": 64
+  },
   "enums": {
     "ackStatus": [
       "ok",
@@ -11,7 +37,8 @@
     ],
     "authMethod": [
       "paired_key_signature",
-      "transport_bonded_plus_signature"
+      "transport_bonded_plus_signature",
+      "signed_ephemeral_x25519"
     ],
     "cancelReason": [
       "user_cancelled",
@@ -55,6 +82,9 @@
       "low_battery",
       "shutdown",
       "transport_lost"
+    ],
+    "ephemeralKeyAlgorithm": [
+      "x25519"
     ],
     "errorCode": [
       "unsupported_version",
@@ -132,7 +162,10 @@
       "photo": 33554432,
       "video": 67108864
     },
-    "maxResumeBitmapBytes": 1024
+    "maxResumeBitmapBytes": 1024,
+    "maxSealedPlaintextBytes": 16346,
+    "minSealedPlaintextBytes": 23,
+    "sealedFrameOverheadBytes": 38
   },
   "magic": "0x4C4D",
   "magicBytes": [
@@ -157,6 +190,7 @@
     "nack": 15,
     "pairing_request": 3,
     "pairing_response": 4,
+    "sealed_frame": 19,
     "session_ready": 7
   },
   "preSessionTypes": [
@@ -167,5 +201,23 @@
     "error",
     "disconnect"
   ],
-  "protocolVersion": 1
+  "protocolVersion": 2,
+  "sealedInnerTypes": [
+    "session_ready",
+    "heartbeat",
+    "device_status",
+    "control_event",
+    "capture_state",
+    "media_metadata",
+    "media_chunk",
+    "ack",
+    "nack",
+    "cancel",
+    "error",
+    "disconnect"
+  ],
+  "supportedProtocolVersions": [
+    1,
+    2
+  ]
 }

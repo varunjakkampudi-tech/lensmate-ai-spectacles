@@ -30,3 +30,9 @@ Responsibilities (production native companion):
 iOS is the first native platform; Android mirrors the core later. The PWA does not prove native
 background Bluetooth, verified private-audio routing, or production key storage. Do not build a
 large feature surface beyond the simple tasks in `../docs/product.md`.
+
+PWA testing: `node --test mobile/prototype-pwa/*.test.mjs` runs the pure-logic tests, a static
+accessibility/PWA audit, and a real-browser E2E (installed Chromium/Chrome driven over CDP with
+no installed dependencies; it skips with a stated reason when no browser binary exists). See
+[`prototype-pwa/README.md`](prototype-pwa/README.md) for exactly what each layer verifies and
+what it does not (screen-reader speech, iOS Safari/Android Chrome, install prompt).

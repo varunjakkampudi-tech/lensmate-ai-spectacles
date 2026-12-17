@@ -5,10 +5,11 @@
 // worker only activates (skipWaiting) after that user action, then the page
 // reloads once on controllerchange. Old caches are deleted on activate.
 //
-// Only same-origin GET requests are cached. Broker traffic (cross-origin or
-// POST) always goes to the network and is never stored.
+// Only same-origin GET requests are cached. Broker traffic always goes to
+// the network and is never stored: cross-origin, non-GET, and the broker
+// paths (/health, /v1/...) even when the broker is served same-origin.
 
-const CACHE_VERSION = "v2";
+const CACHE_VERSION = "v3";
 const CACHE = `lensmate-prototype-${CACHE_VERSION}`;
 const ASSETS = [
   "./",
@@ -50,16 +51,20 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
+  if (request.cache === "only-if-cached" && request.mode !== "same-origin") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return; // broker: network only
+  if (url.pathname.endsWith("/health") || url.pathname.includes("/v1/")) return;
 
   if (request.mode === "navigate") {
     // Fresh shell when online, cached shell when offline.
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put("index.html", copy));
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE).then((cache) => cache.put("index.html", copy));
+          }
           return response;
         })
         .catch(() => caches.match("index.html")),

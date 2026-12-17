@@ -18,7 +18,9 @@ idf_component_register(
         "src/state_machine.c"
         "src/storage_none.c"
     INCLUDE_DIRS "include"
-    # TODO(bench): confirm component names on first ESP-IDF build.
-    # espressif__esp32-camera comes from idf_component.yml in this folder.
-    REQUIRES driver esp_event esp_netif nvs_flash espressif__esp32-camera
+    # Standard ESP-IDF 5.x component names; espressif__esp32-camera is the
+    # managed component from idf_component.yml in this folder. First real
+    # idf.py build (scripts/build-idf.sh) is what proves these resolve.
+    REQUIRES driver esp_common esp_event esp_netif nvs_flash
+             espressif__esp32-camera
 )

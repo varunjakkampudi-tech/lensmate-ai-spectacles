@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://lensmate.tech/protocol/v1/schema.json",
-  "title": "LensMate glasses-to-phone protocol v1 control-plane messages",
-  "description": "JSON representation of one protocol frame envelope {version,type,flags,sessionId,sequence,payload}. On the wire the envelope is the 18-byte binary header plus CRC-32 trailer in README.md, control payloads are UTF-8 JSON, and media_chunk payload is binary (dataBase64 here is a tooling representation only). The codec in src/codec.mjs enforces everything here plus arithmetic/cross-field rules JSON Schema cannot express (chunkCount arithmetic, resume-field pairing, bitmap padding, duplicate JSON keys). Unknown fields are rejected everywhere. No capture-light, person-identification, lie-detection, or secret fields exist by design.",
+  "$id": "https://lensmate.tech/protocol/v2/schema.json",
+  "title": "LensMate glasses-to-phone protocol v2 messages",
+  "description": "JSON representation of one protocol frame envelope {version,type,flags,sessionId,sequence,payload}. On the wire the envelope is the 18-byte binary header plus CRC-32 trailer in README.md, control payloads are UTF-8 JSON, media_chunk payload is binary (dataBase64 here is a tooling representation only), and sealed_frame payload is binary AES-256-GCM ciphertext followed by the 16-byte tag (ciphertextBase64/authTagBase64 here are tooling representations only; the plaintext is the complete inner version 2 frame). Bootstrap types (hello/pairing) use version 1 framing; auth, sealed, and inner session types use version 2; error/disconnect may be version 1 or 2 before a session exists and version 2 as sealed inner frames afterwards. There is no version 1 session fallback. The codec in src/codec.mjs enforces everything here plus arithmetic/cross-field rules JSON Schema cannot express (chunkCount arithmetic, resume-field pairing, bitmap padding, duplicate JSON keys, negotiated sealed-size fit, version-in-context). Unknown fields are rejected everywhere. No capture-light, person-identification, lie-detection, or secret fields exist by design.",
   "oneOf": [
     {
       "title": "hello_request",
@@ -18,7 +18,8 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 1,
+          "description": "Bootstrap framing is always version 1."
         },
         "type": {
           "const": "hello_request"
@@ -60,7 +61,8 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 1,
+          "description": "Bootstrap framing is always version 1."
         },
         "type": {
           "const": "hello_response"
@@ -102,7 +104,8 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 1,
+          "description": "Bootstrap framing is always version 1."
         },
         "type": {
           "const": "pairing_request"
@@ -144,7 +147,8 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 1,
+          "description": "Bootstrap framing is always version 1."
         },
         "type": {
           "const": "pairing_response"
@@ -186,7 +190,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "auth_challenge"
@@ -230,7 +234,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "auth_response"
@@ -274,7 +278,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "session_ready"
@@ -318,7 +322,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "heartbeat"
@@ -362,7 +366,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "device_status"
@@ -406,7 +410,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "control_event"
@@ -450,7 +454,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "capture_state"
@@ -494,7 +498,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "media_metadata"
@@ -538,7 +542,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "media_chunk"
@@ -582,7 +586,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "ack"
@@ -626,7 +630,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "nack"
@@ -670,7 +674,7 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "const": 2
         },
         "type": {
           "const": "cancel"
@@ -714,7 +718,12 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ],
+          "description": "Version 1 or 2 before a session exists; version 2 as a sealed inner frame afterwards (codec/wire-enforced context)."
         },
         "type": {
           "const": "error"
@@ -758,7 +767,12 @@
       ],
       "properties": {
         "version": {
-          "const": 1
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ],
+          "description": "Version 1 or 2 before a session exists; version 2 as a sealed inner frame afterwards (codec/wire-enforced context)."
         },
         "type": {
           "const": "disconnect"
@@ -785,6 +799,44 @@
         },
         "payload": {
           "$ref": "#/$defs/disconnect"
+        }
+      }
+    },
+    {
+      "title": "sealed_frame",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 2
+        },
+        "type": {
+          "const": "sealed_frame"
+        },
+        "flags": {
+          "const": 0,
+          "description": "Outer flags must be 0; ackRequested/retransmit live on the inner frame."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/sealed_frame"
         }
       }
     }
@@ -817,7 +869,7 @@
             "minimum": 1,
             "maximum": 255
           },
-          "description": "Unique and ascending (codec-enforced)."
+          "description": "Unique and ascending (codec-enforced). Must include 2 to establish a session; version 1 alone gets error/unsupported_version."
         },
         "capabilities": {
           "type": "array",
@@ -855,9 +907,8 @@
       ],
       "properties": {
         "selectedVersion": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 255
+          "const": 2,
+          "description": "Session version selected. Version 1 has no session fallback; no common version 2 means error/unsupported_version, never selectedVersion 1."
         },
         "appVersion": {
           "type": "string",
@@ -880,7 +931,8 @@
         "maxFrameBytes": {
           "type": "integer",
           "minimum": 1024,
-          "maximum": 16384
+          "maximum": 16384,
+          "description": "Outer sealed wire frame maximum. Chunk plus inner and sealed framing must fit (codec-enforced)."
         },
         "maxChunkBytes": {
           "type": "integer",
@@ -1077,7 +1129,9 @@
         "challengeId",
         "nonceHex",
         "expiresInMs",
-        "keyAlgorithm"
+        "keyAlgorithm",
+        "ephemeralPublicKeyHex",
+        "ephemeralKeyAlgorithm"
       ],
       "properties": {
         "challengeId": {
@@ -1098,11 +1152,17 @@
           "maximum": 60000
         },
         "keyAlgorithm": {
+          "const": "ed25519"
+        },
+        "ephemeralPublicKeyHex": {
           "type": "string",
-          "enum": [
-            "ed25519",
-            "ecdsa_p256_sha256"
-          ]
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Challenger raw X25519 ephemeral public key (32 bytes). Authenticated by the responder's signature over the version 2 transcript binding both ephemeral keys."
+        },
+        "ephemeralKeyAlgorithm": {
+          "const": "x25519"
         }
       }
     },
@@ -1112,7 +1172,9 @@
       "required": [
         "challengeId",
         "signatureHex",
-        "keyAlgorithm"
+        "keyAlgorithm",
+        "ephemeralPublicKeyHex",
+        "ephemeralKeyAlgorithm"
       ],
       "properties": {
         "challengeId": {
@@ -1123,16 +1185,22 @@
         "signatureHex": {
           "type": "string",
           "minLength": 128,
-          "maxLength": 1024,
+          "maxLength": 128,
           "pattern": "^[0-9a-f]+$",
-          "description": "Signature over the challenge, produced and verified by the crypto layer; the codec only checks shape."
+          "description": "Ed25519 signature over the version 2 auth transcript (session, challenge, expiry, nonce, both identity fingerprints, both ephemeral public keys). Verified by the crypto layer; the codec only checks shape."
         },
         "keyAlgorithm": {
+          "const": "ed25519"
+        },
+        "ephemeralPublicKeyHex": {
           "type": "string",
-          "enum": [
-            "ed25519",
-            "ecdsa_p256_sha256"
-          ]
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Responder raw X25519 ephemeral public key (32 bytes), authenticated by signatureHex."
+        },
+        "ephemeralKeyAlgorithm": {
+          "const": "x25519"
         }
       }
     },
@@ -1154,7 +1222,8 @@
         "maxFrameBytes": {
           "type": "integer",
           "minimum": 1024,
-          "maximum": 16384
+          "maximum": 16384,
+          "description": "Outer sealed wire frame maximum. Chunk plus inner and sealed framing must fit (codec-enforced)."
         },
         "maxChunkBytes": {
           "type": "integer",
@@ -1162,11 +1231,8 @@
           "maximum": 8192
         },
         "authMethod": {
-          "type": "string",
-          "enum": [
-            "paired_key_signature",
-            "transport_bonded_plus_signature"
-          ]
+          "const": "signed_ephemeral_x25519",
+          "description": "Retired version 1 authMethod values must never be reused; version 2 requires signed-ephemeral auth. session_ready is the inner plaintext of the first phone-to-glasses sealed_frame, never sent unsealed."
         }
       }
     },
@@ -1948,6 +2014,30 @@
           }
         }
       ]
+    },
+    "sealed_frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ciphertextBase64",
+        "authTagBase64"
+      ],
+      "properties": {
+        "ciphertextBase64": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 21796,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+          "description": "TOOLING REPRESENTATION ONLY. On the wire the sealed_frame payload is ciphertext bytes (23..16346, the complete inner version 2 frame encrypted with AES-256-GCM) followed by the 16-byte tag. Decoded length bounds are codec-enforced."
+        },
+        "authTagBase64": {
+          "type": "string",
+          "minLength": 24,
+          "maxLength": 24,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+          "description": "TOOLING REPRESENTATION ONLY. The 16-byte AES-256-GCM tag, carried as the last 16 payload bytes on the wire. AAD is the direction code plus the exact outer header bytes."
+        }
+      }
     }
   }
 }

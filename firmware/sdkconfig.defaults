@@ -7,14 +7,15 @@
 # Target
 CONFIG_IDF_TARGET="esp32s3"
 
-# Flash: 8 MB on the Sense board. TODO(bench): confirm delivered board.
+# Flash: 8 MB on the XIAO ESP32S3 Sense (Seeed wiki specification table;
+# the 16 MB figure is the Plus variant, which this is not).
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
-# PSRAM: ESP32-S3R8 has 8 MB octal PSRAM; camera frame buffers need it.
-# TODO(bench): verify PSRAM mode/speed on the delivered board; wrong mode
-# can fail boot. If boot loops, drop to 40 MHz / quad and re-check.
+# PSRAM: ESP32-S3R8 has 8 MB octal (OPI) PSRAM; camera frame buffers need
+# it. Octal mode per Seeed wiki; 80 MHz per espressif/esp32-camera install
+# instructions (flash + PSRAM at 80 MHz). Not yet boot-verified.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
@@ -35,11 +36,13 @@ CONFIG_BT_BLUEDROID_ENABLED=n
 # measurement decides whether Wi-Fi stays enabled in v1.
 CONFIG_ESP_WIFI_ENABLED=y
 
-# Camera (espressif/esp32-camera component options).
-# TODO(bench): option names/values depend on component version and sensor
-# variant (OV2640 vs OV3660); verify in menuconfig on first build.
-CONFIG_CAMERA_OV2640_SUPPORT=y
-CONFIG_CAMERA_OV3660_SUPPORT=y
+# Camera (espressif/esp32-camera Kconfig; names have NO "CAMERA_" prefix --
+# the previous CONFIG_CAMERA_OV*_SUPPORT lines matched nothing and would
+# have been silently dropped). All three sensors Seeed has shipped on the
+# Sense expansion board are enabled; the driver auto-detects at init.
+CONFIG_OV2640_SUPPORT=y
+CONFIG_OV3660_SUPPORT=y
+CONFIG_OV5640_SUPPORT=y
 
 # I2S: driver defaults are fine for the skeleton.
 # TODO(bench): DMA buffer tuning from latency/underrun measurements.

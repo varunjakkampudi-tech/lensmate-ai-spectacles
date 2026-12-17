@@ -9,17 +9,21 @@ Pin plan source: [`../hardware/bom.md`](../hardware/bom.md).
 
 - **Host-tested:** the pure logic (state machine, button debounce,
   battery thresholds, CRC32, chunk planner, pin-plan invariants) compiles
-  with plain gcc/clang and passes `host-tests/` (216 checks at time of
+  with plain gcc/clang and passes `host-tests/` (226 checks at time of
   writing). Run it yourself; do not trust this number.
-- **Not compiled with ESP-IDF.** ESP-IDF was not available in the
-  environment where this skeleton was written, so the ESP-IDF build,
-  `sdkconfig.defaults`, component names, and every `#ifdef ESP_PLATFORM`
-  code path are **unverified**. First `idf.py build` will likely need
-  small fixes (config option names, component version pins).
+- **Not compiled with ESP-IDF.** ESP-IDF is not available in this
+  environment, so every `#ifdef ESP_PLATFORM` code path is still
+  **compile-unverified**. `scripts/build-idf.sh` is the one-command check
+  (locally or in CI; see `ci-workflow-proposal.yml`), and it fails on
+  unknown Kconfig options instead of letting them drop silently — the
+  camera sensor options in `sdkconfig.defaults` were exactly that bug
+  (`CONFIG_CAMERA_OV*_SUPPORT` matched nothing; correct names are
+  `CONFIG_OV*_SUPPORT`, fixed 2026-12-17).
 - **Not run on hardware.** No bench parts have been purchased yet.
   Nothing here proves camera, audio, radio, battery, heat, or comfort
-  behaviour. Camera GPIO numbers in particular are from memory and
-  **must be verified against the Seeed schematic before flashing**.
+  behaviour. Camera/PDM-mic/LED GPIO numbers are now verified against
+  Seeed's official wiki (below), but that is paper verification of the
+  pin table, not proof on a physical board.
 - **Radio protocol not implemented.** Pairing, authenticated sessions,
   replay protection, and frame encoding wait on the canonical definition
   in [`../protocol/`](../protocol/). Send paths fail closed until then.
@@ -46,6 +50,11 @@ firmware/
   host-tests/
     test_main.c             plain-assert tests, no framework
     Makefile / CMakeLists.txt
+  scripts/
+    build-idf.sh            ESP-IDF configure+build, CI-ready, no flashing
+    check-invariants.sh     static safety checks (no ESP-IDF needed)
+  ci-workflow-proposal.yml  proposed ESP-IDF CI job; owner merges into
+                            .github/workflows/ci.yml, then deletes this
 ```
 
 Modules: `board` (pin table + invariants), `state_machine`, `button`
@@ -81,12 +90,21 @@ From `hardware/bom.md` (agreed plan):
 One I2S peripheral runs full duplex because mic and amp share BCLK/WS;
 two peripherals must never both drive those pins (`audio_bus.c`).
 
-**Unverified, verify against the Seeed schematic before flashing:**
-camera pins (XCLK 10, SIOD 40, SIOC 39, VSYNC 38, HREF 47, PCLK 13,
-D7–D0 = 48/11/12/14/16/18/17/15), onboard PDM mic pins (believed
-CLK 42 / DATA 41), onboard LED pin (believed GPIO21). See
-`board_config.h`. Sensor variant (OV2640 vs OV3660) depends on the
-delivered board; the BOM listing names OV3660.
+**Verified against Seeed's official wiki on 2026-12-17** (pin-multiplexing,
+camera-usage, mic, and getting-started pages; URLs in `board_config.h`):
+camera XCLK 10, SIOD 40, SIOC 39, VSYNC 38, HREF 47, PCLK 13,
+D7–D0 = 48/11/12/14/16/18/17/15, PWDN/RESET not wired (-1), XCLK 20 MHz;
+onboard PDM mic CLK 42 / DATA 41; onboard LED GPIO21 (also microSD CS).
+Every value already in `board_config.h` matched — no pin changed — and
+host tests now pin these exact values. Flash 8 MB / PSRAM 8 MB octal also
+confirmed from the wiki spec table (16 MB flash is the Plus variant).
+Sensor variant still depends on delivery: Seeed states OV2640 is
+discontinued, boards shipped with OV3660, and current Sense boards ship
+OV5640 (fixed-focus on the expansion board); either OV3660 or OV5640 may
+arrive during the transition. All three are enabled in
+`sdkconfig.defaults`; esp32-camera auto-detects. Record the delivered
+sensor at bring-up. This is wiki-table verification, not schematic-PDF
+or physical-board proof.
 
 ## Safety invariants
 
@@ -179,24 +197,33 @@ cmake --build /tmp/lm-host
 ctest --test-dir /tmp/lm-host --output-on-failure
 ```
 
-### ESP-IDF build (not yet verified)
+### ESP-IDF build (script ready, not yet run — no ESP-IDF here)
 
-Install ESP-IDF 5.x per Espressif's guide, then:
+Install ESP-IDF 5.x per Espressif's guide, then one command:
 
 ```sh
 . "$HOME/esp/esp-idf/export.sh"        # path depends on your install
-cd firmware
-idf.py set-target esp32s3
-idf.py build                           # first build downloads esp32-camera
-idf.py -p /dev/ttyACM0 flash monitor   # port depends on OS/board
+firmware/scripts/build-idf.sh          # invariants + set-target + build
+LM_IDF_CLEAN=1 firmware/scripts/build-idf.sh   # fullclean first
 ```
 
-Expect first-build fixes: `sdkconfig.defaults` option names, the
-`espressif/esp32-camera` version pin in
-`components/lm_core/idf_component.yml`, and component `REQUIRES` names.
-Check the build log for unknown-config warnings instead of ignoring them.
-Do not flash camera-enabled firmware until camera pins are verified
-against the schematic (above).
+The script locates `idf.py` (PATH, `$IDF_PATH`, `~/esp/esp-idf`, or
+`/opt/esp/idf` in the `espressif/idf` Docker image), runs
+`scripts/check-invariants.sh`, configures `esp32s3` only when no
+`sdkconfig` exists (local menuconfig edits survive), builds, and fails
+on unknown-Kconfig warnings or a missing binary. First build downloads
+`espressif/esp32-camera` (pinned `^2.1.0`; registry latest 2.1.8 checked
+2026-12-17, supports ESP32-S3 + OV2640/OV3660/OV5640) and writes
+`firmware/dependencies.lock` — commit that lockfile after the first
+green build. A green build proves compilation only.
+
+CI: `firmware/ci-workflow-proposal.yml` contains a ready job
+(`espressif/idf:v5.3` container running the same script) for the owner
+to merge into `.github/workflows/ci.yml`; workflow files cannot be
+changed from here. Delete the proposal file once merged.
+
+Flashing (bench only, after bring-up step 1):
+`idf.py -p /dev/ttyACM0 flash monitor` from `firmware/` (port varies).
 
 Bench-only escape hatch: building with `-DLM_BENCH_UNSAFE_FORCE_CONNECTED`
 forces the connected state so mic/camera/speaker paths can be exercised
@@ -209,9 +236,11 @@ Do not skip ahead; each step gates the next. Record results against
 [`../docs/acceptance.md`](../docs/acceptance.md) — bench results are
 development evidence, not acceptance proof.
 
-1. **Paper checks first.** Verify camera/PDM-mic/LED pins against the
-   Seeed schematic for the delivered board revision; confirm sensor
-   variant, flash/PSRAM size, antenna/heatsink package contents.
+1. **Paper checks first.** Camera/PDM-mic/LED pins, 8 MB flash, and
+   octal PSRAM are verified against the Seeed wiki (above); on delivery
+   still record the actual board revision + sensor variant (OV5640 vs
+   OV3660), confirm the expansion board is seated, and check
+   antenna/heatsink package contents.
 2. **Mute continuity (multimeter, unpowered).** Slide switch interrupts
    INMP441 VDD in the mute position and only there; check sense-pin
    wiring and polarity against `LM_MUTE_SENSE_ACTIVE_LEVEL`; confirm a
@@ -239,12 +268,14 @@ development evidence, not acceptance proof.
 
 ## Known unknowns
 
-- Camera pinout + sensor variant (schematic verification pending).
+- Delivered sensor variant (OV5640 vs OV3660) + board revision; pinout
+  itself is wiki-verified, physical-board proof is still pending.
 - Mute sense polarity/pull, INMP441 slot wiring, MAX98357A gain/SD_MODE.
 - Battery-sense pin/divider, threshold calibration, charge time, runtime.
 - Temperature sensing (none in BOM) and overheat threshold.
-- ESP-IDF version, esp32-camera version, sdkconfig option names,
-  PSRAM mode/speed on the delivered board.
+- First ESP-IDF compile (script + CI proposal ready, never run);
+  esp32-camera exact resolved version until `dependencies.lock` is
+  committed; PSRAM boot behaviour on the delivered board.
 - Protocol reconciliation with `protocol/constants`; pairing/auth design;
   BLE vs Wi-Fi transfer decision; answer-audio format/resampling.
 - Video feasibility/quality on ESP32-S3 (main technical risk; not

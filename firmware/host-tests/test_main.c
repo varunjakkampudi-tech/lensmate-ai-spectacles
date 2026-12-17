@@ -470,6 +470,22 @@ static void test_pin_plan_invariants(void)
     CHECK(LM_PIN_I2S_BCLK == 1 && LM_PIN_I2S_WS == 2 && LM_PIN_MIC_SD == 4);
     CHECK(LM_PIN_SPK_DIN == 5 && LM_PIN_BUTTON == 6);
     CHECK(LM_PIN_MUTE_SENSE == 43 && LM_PIN_SPARE_D7 == 44);
+    /* Camera/PDM/LED pins verified against Seeed wiki 2026-12-17
+     * (board_config.h cites the pages). Pin these values so a careless
+     * edit cannot silently move a camera or forbidden pin. */
+    CHECK(LM_CAM_PIN_XCLK == 10 && LM_CAM_PIN_SIOD == 40 &&
+          LM_CAM_PIN_SIOC == 39);
+    CHECK(LM_CAM_PIN_VSYNC == 38 && LM_CAM_PIN_HREF == 47 &&
+          LM_CAM_PIN_PCLK == 13);
+    CHECK(LM_CAM_PIN_D7 == 48 && LM_CAM_PIN_D6 == 11 && LM_CAM_PIN_D5 == 12 &&
+          LM_CAM_PIN_D4 == 14);
+    CHECK(LM_CAM_PIN_D3 == 16 && LM_CAM_PIN_D2 == 18 && LM_CAM_PIN_D1 == 17 &&
+          LM_CAM_PIN_D0 == 15);
+    CHECK(LM_CAM_PIN_PWDN == -1 && LM_CAM_PIN_RESET == -1);
+    CHECK(LM_CAM_XCLK_FREQ_HZ == 20000000);
+    CHECK(LM_ONBOARD_PDM_MIC_CLK_GPIO == 42 &&
+          LM_ONBOARD_PDM_MIC_DATA_GPIO == 41);
+    CHECK(LM_ONBOARD_LED_GPIO == 21);
     size_t count = 0;
     const lm_pin_assignment_t *table = lm_board_pin_table(&count);
     CHECK(count > 0);

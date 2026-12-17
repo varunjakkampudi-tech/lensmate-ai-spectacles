@@ -20,9 +20,14 @@ Glasses  --(1) wireless link-->  Phone  --(2) HTTPS-->  Broker  --(3) HTTPS-->  
 
 1. **Glasses to phone.** Untrusted radio environment. Anyone in range can transmit, replay, jam, or
    attempt to pair. The link must authenticate both ends, encrypt payloads, reject replays, and bound
-   every message size. The protocol codec enforces framing, bounds, integrity (CRC per frame, SHA-256
-   per media object), and replay windows; the pairing ceremony and session-key establishment are
-   transport responsibilities that must be implemented and reviewed before the link carries real media.
+   every message size. Protocol version 2 provides this at the protocol layer, host-implemented and
+   tested: version 1 framing only for bootstrap (hello/pairing), mutual signed-ephemeral auth
+   (Ed25519 identity signatures binding both X25519 ephemeral keys), and all session traffic inside
+   AES-256-GCM `sealed_frame`s with header-bound AAD and replay windows. There is no version 1
+   plaintext session fallback; a peer without version 2 is refused. The codec enforces framing,
+   bounds, and integrity (CRC per frame, SHA-256 per media object). Still missing before the link
+   carries real media: BLE/Wi-Fi transport binding, firmware implementation, on-device key storage,
+   auth rate limiting/expiry timing, and physical proof.
 2. **Phone to broker.** Internet-facing. The broker authenticates a per-device token, requires
    explicit per-request cloud consent, bounds body/question/image size, and enforces quota and spend
    caps. TLS terminates at the reverse proxy; the broker itself binds to localhost only.
@@ -42,7 +47,7 @@ Glasses  --(1) wireless link-->  Phone  --(2) HTTPS-->  Broker  --(3) HTTPS-->  
 | Answer audio leaks to people nearby | Playback only through glasses/private route; disconnect or missing route fails closed to text; phone-speaker fallback is forbidden in code and tests | Implemented in prototype logic; real route proof pending hardware/native app |
 | Stolen or lost phone exposes memories | Saved media/notes encrypted at rest (AES-GCM); production keys in platform secure storage (Keychain/Keystore), never in app storage; export is explicit and warned | Prototype encryption implemented; production key storage requires native app |
 | Stolen glasses expose media | Glasses hold no saved media library and no provider credentials; unsaved captures are transient and discarded on cancel/disconnect/timeout; no unencrypted microSD in Version 1 | Required in firmware; pending hardware |
-| Fake glasses or replayed frames inject media/commands | Pairing with owner confirmation, authenticated encrypted session, monotonic sequence replay window, per-object SHA-256, strict message validation and bounds | Codec + session crypto host-implemented/tested; transport binding and device proof pending |
+| Fake glasses or replayed frames inject media/commands | Pairing with owner confirmation, mutual signed-ephemeral auth (ephemeral substitution fails signature verification), AES-256-GCM sealed session frames with header-bound AAD, monotonic sequence replay window, per-object SHA-256, strict message validation and bounds, no plaintext-session downgrade | Protocol v2 host-implemented/tested end to end over wire frames; transport binding, firmware, key storage, and device proof pending |
 | Fake phone or network attacker calls the broker | Per-device bearer tokens (long, random, revocable, compared as digests in constant time), HTTPS only, strict CORS, rate limits, spend cap | Implemented in broker; deployment pending |
 | Runaway cost from a bug or abuse | Provider key monthly cap, broker per-token daily/minute quota, durable spend accounting with reserve/settle, resized cloud image copies | Implemented in broker/PWA; provider cap set by owner |
 | Provider or broker logs retain private content | Broker stores no image/question/answer; structured logs carry only request id, route, status, duration, model, token id, and cost; provider zero-data-retention setting kept on | Implemented in broker; log review is a release check |
@@ -71,14 +76,19 @@ Glasses  --(1) wireless link-->  Phone  --(2) HTTPS-->  Broker  --(3) HTTPS-->  
 - Device tokens: generated long and random, one per device, stored on the broker as digests,
   revocable by id, rotated on suspicion of leak. The phone holds its token in platform secure
   storage in production; the PWA prototype keeps it session-only.
-- Pairing keys: generated on-device, private keys never leave the device; fingerprints are what the
-  owner compares during pairing.
+- Pairing keys: Ed25519 identity keys generated on-device, private keys never leave the device;
+  fingerprints are what the owner compares during pairing. Per-session X25519 ephemeral keys are
+  authenticated by identity signatures over both ephemeral public keys, used once, and discarded;
+  session keys are HKDF-derived per direction and never transmitted.
 - Memory encryption keys: platform secure storage in production. The PWA prototype's browser-local
   key exists only to test the flow and must never hold real memories.
 
 ## What is not yet proven
 
-- Wireless transport binding of the host-tested session crypto, replay behaviour on a real radio, and jamming behaviour. The auth transcript does not yet cover ephemeral keys.
+- Wireless transport binding of the host-tested protocol v2 session crypto, firmware implementation,
+  on-device key storage, auth rate limiting/expiry timing, replay behaviour on a real radio, and
+  jamming behaviour. (The v2 auth transcript does cover both ephemeral keys; that part is
+  host-implemented and tested, not yet proven on hardware.)
 - Physical mute cutting microphone power, speaker leakage, and private-route behaviour on real calls
   and disconnects.
 - Native secure storage, background Bluetooth behaviour, and OS audio-route pinning.
