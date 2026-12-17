@@ -22,7 +22,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Set up Chromium for PWA E2E
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
       - name: Run full software check
+        env:
+          CHROME_BIN: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: npm run check
 
   firmware-host:
@@ -33,3 +38,19 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and run host tests
         run: make -C firmware/host-tests
+
+  firmware-idf:
+    name: Firmware ESP-IDF build (compile only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: espressif/idf:v5.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build firmware with ESP-IDF
+        run: firmware/scripts/build-idf.sh
+      - name: Upload firmware binary (inspection only, do not flash blind)
+        uses: actions/upload-artifact@v4
+        with:
+          name: lensmate-firmware-bin
+          path: firmware/build/lensmate_firmware.bin
+          if-no-files-found: error
