@@ -17,7 +17,8 @@
 
 - [ ] Assemble camera, microphone, speaker, button, mute, battery, and charging.
 - [x] Firmware skeleton: state machine, pin config, module boundaries, host tests (ESP-IDF build/flash pending hardware).
-- [x] Protocol codec: framing, validation, replay window, chunk reassembly (transport pairing/crypto pending).
+- [x] Protocol codec: framing, validation, replay window, chunk reassembly.
+- [x] Pairing/session crypto host implementation: Ed25519 identity/auth, pairing code, X25519/HKDF AES-256-GCM sessions (transport/wire binding pending).
 - [ ] Return a private spoken answer through the glasses speaker.
 - [ ] Prove disconnect cannot leak audio to the phone speaker.
 - [ ] Prove “remember this” survives restart and can be recalled and deleted.
@@ -29,7 +30,9 @@
 - [x] Hardened authenticated broker: multi-token auth, consent, durable quota/spend accounting, claim check, deployment artifacts.
 - [ ] Deploy broker over HTTPS with durable quota/spend accounting and OpenRouter key.
 - [x] Sign/page reading verified once against real OpenRouter; uncertainty handling in prompt and flows.
-- [x] Bus refusal logic and claim check against owner-supplied cited sources; live transit data source still pending.
+- [x] Bus refusal logic, provider-agnostic transit adapter with synthetic fixtures, and claim check against owner-supplied cited sources; live transit data source still pending.
+- [x] iOS-first native companion scaffold: core state machine, audio fail-closed policy, BLE boundary, Keychain store (not compiled/device-verified yet).
+- [x] Broker operations: quota backup/restore tooling, load/chaos tests, observability/runbook docs.
 
 ## Phase 3 — Wearable spectacles
 

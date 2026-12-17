@@ -42,7 +42,7 @@ Glasses  --(1) wireless link-->  Phone  --(2) HTTPS-->  Broker  --(3) HTTPS-->  
 | Answer audio leaks to people nearby | Playback only through glasses/private route; disconnect or missing route fails closed to text; phone-speaker fallback is forbidden in code and tests | Implemented in prototype logic; real route proof pending hardware/native app |
 | Stolen or lost phone exposes memories | Saved media/notes encrypted at rest (AES-GCM); production keys in platform secure storage (Keychain/Keystore), never in app storage; export is explicit and warned | Prototype encryption implemented; production key storage requires native app |
 | Stolen glasses expose media | Glasses hold no saved media library and no provider credentials; unsaved captures are transient and discarded on cancel/disconnect/timeout; no unencrypted microSD in Version 1 | Required in firmware; pending hardware |
-| Fake glasses or replayed frames inject media/commands | Pairing with owner confirmation, authenticated encrypted session, monotonic sequence replay window, per-object SHA-256, strict message validation and bounds | Codec implemented; pairing/session crypto pending transport implementation |
+| Fake glasses or replayed frames inject media/commands | Pairing with owner confirmation, authenticated encrypted session, monotonic sequence replay window, per-object SHA-256, strict message validation and bounds | Codec + session crypto host-implemented/tested; transport binding and device proof pending |
 | Fake phone or network attacker calls the broker | Per-device bearer tokens (long, random, revocable, compared as digests in constant time), HTTPS only, strict CORS, rate limits, spend cap | Implemented in broker; deployment pending |
 | Runaway cost from a bug or abuse | Provider key monthly cap, broker per-token daily/minute quota, durable spend accounting with reserve/settle, resized cloud image copies | Implemented in broker/PWA; provider cap set by owner |
 | Provider or broker logs retain private content | Broker stores no image/question/answer; structured logs carry only request id, route, status, duration, model, token id, and cost; provider zero-data-retention setting kept on | Implemented in broker; log review is a release check |
@@ -78,7 +78,7 @@ Glasses  --(1) wireless link-->  Phone  --(2) HTTPS-->  Broker  --(3) HTTPS-->  
 
 ## What is not yet proven
 
-- Wireless pairing/session cryptography, replay behaviour on a real radio, and jamming behaviour.
+- Wireless transport binding of the host-tested session crypto, replay behaviour on a real radio, and jamming behaviour. The auth transcript does not yet cover ephemeral keys.
 - Physical mute cutting microphone power, speaker leakage, and private-route behaviour on real calls
   and disconnects.
 - Native secure storage, background Bluetooth behaviour, and OS audio-route pinning.

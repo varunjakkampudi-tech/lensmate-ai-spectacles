@@ -11,6 +11,7 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 COPY src ./src
+COPY scripts ./scripts
 
 # Quota/spend state lives on a volume; everything else is read-only friendly.
 RUN mkdir -p /data && chown node:node /data

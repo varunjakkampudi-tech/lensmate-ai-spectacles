@@ -10,7 +10,9 @@ each layer is allowed to claim.
 | --- | --- | --- | --- |
 | Foundation + repo checks | `npm run check:repo` | Required docs exist, product rules present, no secret-shaped strings, formatting hygiene | Behaviour |
 | Software prototype | `node --test prototype/` | Deliberate capture, mute refusal, private-audio fail-closed, encrypted remember/recall/delete in simulation | Camera, mic, speaker, radio, battery, fit |
-| Protocol codec | `node --test protocol/` | Framing, bounds, CRC, validation, replay window, chunk reassembly integrity/resume | Radio behaviour, pairing ceremony, session crypto |
+| Protocol codec + session crypto | `node --test protocol/` | Framing, bounds, CRC, validation, replay window, chunk reassembly, Ed25519 auth, pairing code, X25519/HKDF AES-GCM seal/open, tamper/replay rejection | Radio behaviour, transport binding, key storage on device |
+| Transit adapter | `node --test mobile/transit/` | Normalization, freshness, proximity, confirm/refuse decisions on synthetic fixtures | Live transit data accuracy |
+| iOS companion core | `swift test` in `mobile/ios/` (Mac only) | Device state machine, mute refusal, audio fail-closed policy | BLE, Keychain, audio routing on a real iPhone |
 | Broker | `node --test broker/` | Auth, consent, quota/spend persistence, provider error mapping, headers, log redaction with stub provider | Real provider behaviour, deployed TLS/host hardening |
 | Phone PWA logic | `node --test mobile/` | Device state machine, memory records/search/edit/export shape, bus refusal, claim formatting, broker client errors | Native BLE, OS audio routing, secure key storage |
 | Firmware host tests | `make -C firmware/host-tests` (see firmware README) | State-machine invariants, debounce, battery thresholds on the host compiler | ESP-IDF build, pin behaviour, peripherals, power, heat |

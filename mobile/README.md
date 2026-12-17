@@ -3,8 +3,10 @@
 A runnable phone-first PWA prototype lives in [`prototype-pwa/`](prototype-pwa/). It models the
 full companion flow — pairing state machine, deliberate ask, bus/claim flows, encrypted
 remember/recall/search/edit/export/import/delete, broker settings/health, diagnostics, and
-offline install — before hardware is bought. The production native companion will also live here
-after the platform/framework decision.
+offline install — before hardware is bought. The production native companion is iOS-first: a Swift package scaffold lives in [`ios/`](ios/)
+(core state machine, audio fail-closed policy, BLE boundary, Keychain store; not yet
+compiled/device-verified). A provider-agnostic transit adapter with synthetic fixtures lives
+in [`transit/`](transit/); no live transit source is connected.
 
 **Honest boundary:** the glasses link, physical mic mute, battery, firmware, and private-audio
 playback in the PWA are **simulated and labelled simulated in the UI and docs**. Real in the PWA:
@@ -25,6 +27,6 @@ Responsibilities (production native companion):
 - Stop speech or switch to text if the private audio route disconnects; never fall back to the
   phone speaker.
 
-Production framework and platform priority are open decisions. The PWA does not prove native
+iOS is the first native platform; Android mirrors the core later. The PWA does not prove native
 background Bluetooth, verified private-audio routing, or production key storage. Do not build a
 large feature surface beyond the simple tasks in `../docs/product.md`.

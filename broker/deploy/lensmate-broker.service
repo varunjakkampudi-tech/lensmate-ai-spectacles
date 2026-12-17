@@ -2,7 +2,7 @@
 #
 # Install:
 #   sudo mkdir -p /opt/lensmate-broker /etc/lensmate-broker
-#   sudo cp -r broker/src /opt/lensmate-broker/
+#   sudo cp -r broker/src broker/scripts /opt/lensmate-broker/
 #   sudo cp broker/.env.example /etc/lensmate-broker/broker.env  # then edit
 #   sudo chmod 600 /etc/lensmate-broker/broker.env
 #   sudo cp broker/deploy/lensmate-broker.service /etc/systemd/system/

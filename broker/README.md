@@ -178,10 +178,16 @@ terminates HTTPS and the broker binds `127.0.0.1:8787` only. Artifacts live in [
 
 ### Operations
 
-- **Backups:** back up the quota state regularly — Docker volume `lensmate-broker-data` or
-  `/var/lib/lensmate-broker/quota-state.json`. Losing it resets daily/spend accounting. It contains
-  no secrets, but treat it as operational data. Example cron:
-  `0 3 * * * docker run --rm -v lensmate-broker-data:/data -v /root/backups:/backup alpine cp /data/quota-state.json /backup/quota-state-$(date +\%F).json`
+Full observability, alert thresholds, backup/restore procedures and the incident runbook:
+[`docs/operations.md`](docs/operations.md).
+
+- **Backups:** back up the quota state regularly with
+  [`scripts/backup-quota.mjs`](scripts/backup-quota.mjs) (validated, SHA-256-checksummed,
+  atomic, refuses to overwrite without `--force`) and restore with
+  [`scripts/restore-quota.mjs`](scripts/restore-quota.mjs) (`--verify-only` checks a backup
+  without writing; stop the broker before restoring). Losing the state resets daily/spend
+  accounting. It contains no secrets, but treat it as operational data. Scheduled-backup
+  examples for both Docker and systemd are in the operations doc.
 - **Log rotation:** Docker path is configured in compose (10 MB × 5). systemd path uses journald.
   Caddy/nginx access logs rotate per their configs. Broker logs contain no personal data by design.
 - **Token rotation:** add the new token under a new id (`phone2:...`) alongside the old, update the

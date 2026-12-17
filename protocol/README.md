@@ -5,7 +5,8 @@ sessions with replay protection, deliberate control events, capture/mute/battery
 resumable, integrity-checked media transfer (photo, video, voice-request audio, answer audio).
 
 **Status:** host-side reference implementation and tests only. There is no transport (BLE/Wi-Fi), no
-firmware implementation, and no pairing/auth cryptography yet — see
+firmware implementation, and pairing/session cryptography is host-implemented in `src/session.mjs`
+(Ed25519 identity, X25519 + HKDF-SHA256, AES-256-GCM) but its transport/wire binding is pending — see
 [Security responsibilities](#security-responsibilities-not-implemented-here). Nothing in this
 directory should be described as a working secure link until those parts exist and pass the physical
 acceptance checks in [`../docs/acceptance.md`](../docs/acceptance.md).
@@ -19,6 +20,7 @@ acceptance checks in [`../docs/acceptance.md`](../docs/acceptance.md).
 | `src/codec.mjs` | Dependency-free framing, CRC-32, strict payload validation, version negotiation, resume bitmaps, streaming decoder. No Node-specific APIs, so it ports line-for-line to C firmware. |
 | `src/replay.mjs` | Monotonic sequence-window replay protection. |
 | `src/reassembly.mjs` | Bounded chunk reassembly with SHA-256 verification (Node-side; uses `node:crypto`). |
+| `src/session.mjs` | Pairing/session crypto: Ed25519 identity + auth transcript, pairing confirmation code, X25519/HKDF directional AES-256-GCM sealing with replay rejection. In-memory envelope only; wire binding pending spec revision. |
 | `src/index.mjs` | Public entry point re-exporting the above. |
 | `src/*.test.mjs` | Host tests: `node --test protocol/src/*.test.mjs` |
 
@@ -259,7 +261,7 @@ codec.
 ## Remaining gaps
 
 - No transport binding (BLE GATT characteristics / Wi-Fi framing, MTU negotiation, flow control).
-- No pairing/auth cryptography, key storage, or secure-element decision (see above).
+- Session crypto is host-implemented and tested, but has no wire format yet: v1 schema has no ephemeral/ciphertext/tag fields, so a spec revision is required before transport integration. Key storage and secure-element decision remain open. The auth transcript does not cover ephemeral keys; pairing-code comparison or a signed-ephemeral revision must authenticate the exchange.
 - No C firmware implementation or shared test-vector run on device; JSON parsing bounds on
   ESP32-S3 are unmeasured.
 - No congestion/throughput tuning: chunk size, ack cadence, and heartbeat interval defaults are

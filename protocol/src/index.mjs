@@ -5,3 +5,4 @@
 export * from "./codec.mjs";
 export { SequenceWindow } from "./replay.mjs";
 export { ChunkReassembler } from "./reassembly.mjs";
+export * from "./session.mjs";

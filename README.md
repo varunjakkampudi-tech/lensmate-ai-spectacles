@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml)
 ![Status](https://img.shields.io/badge/status-software%20foundation%20complete-blue)
-![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-38%25-orange)
+![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-43%25-orange)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
 Wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something matters, say “remember this” and ask for the photo or note later.
@@ -71,24 +71,24 @@ flowchart TD
 
 ## Verified status
 
-**Deployment readiness: 38%.** Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
+**Deployment readiness: 43%.** Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
 
 | Area | Status |
 | --- | --- |
 | Product, privacy rules, architecture, BOM | Complete |
-| Glasses-to-phone protocol | Implemented and fuzz-tested |
-| AI broker | Implemented, hardened, deployment artifacts ready |
+| Glasses-to-phone protocol | Codec + pairing/session crypto host-implemented and tested; transport binding pending |
+| AI broker | Implemented, hardened, ops tooling + deployment artifacts ready |
 | Real OpenRouter vision answer | Verified with `openai/gpt-4o-mini` |
-| Phone companion | PWA implemented; glasses link simulated |
+| Phone companion | PWA implemented; iOS native scaffold + transit adapter added; glasses link simulated |
 | Firmware | ESP32-S3 structure and host tests; not flashed |
 | Physical spectacles | Not built yet |
 | Broker deployment | Not deployed yet |
-| Native companion | Not built yet |
+| Native companion | iOS Swift package scaffold; not compiled/device-verified yet |
 | Physical acceptance | Pending hardware |
 
 Verification at the current software milestone:
 
-- 143/143 JavaScript tests pass.
+- 207/207 JavaScript tests pass (protocol/session crypto, broker ops, transit adapter included).
 - 218/218 firmware host checks pass.
 - Repository secret/format, syntax and protocol-drift checks pass.
 - GitHub CI software and firmware jobs pass.
