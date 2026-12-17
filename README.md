@@ -43,10 +43,10 @@ saves, or sends to the cloud.
 
 ## Current status
 
-Clean restart. The software prototype proves deliberate capture, mute refusal, private-audio fail-closed
-behaviour, and encrypted remember/recall/delete. No physical glasses, firmware, mobile app, broker, or
-wireless link exists yet. Hardware purchase is deferred until the prototype gate and delivered total are
-approved.
+Clean restart. The software prototype and phone-app PWA prototype prove deliberate capture, mute
+refusal, private-audio fail-closed behaviour, and encrypted remember/recall/delete in simulation.
+No physical glasses, firmware, production mobile app, broker, or wireless link exists yet. Hardware
+purchase is deferred until the delivered total is confirmed and approved.
 
 Start with [`docs/product.md`](docs/product.md), then
 [`docs/prototype-before-hardware.md`](docs/prototype-before-hardware.md) and

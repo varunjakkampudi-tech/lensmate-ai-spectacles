@@ -9,6 +9,8 @@
 - [x] Accept the exact parts list; defer payment until the software prototype gate passes.
 - [x] Build the software prototype for deliberate capture, mute, private-audio fail-closed behaviour,
       and encrypted remember/recall/delete.
+- [x] Build phone-app PWA prototype for deliberate ask, mute, private-audio fail-closed behaviour,
+      and encrypted remember/recall/delete.
 - [ ] Confirm delivered hardware total and delivery destination, then approve payment.
 
 ## Phase 1 — Bench proof

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1020" />
+    <title>LensMate Prototype</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app">
+      <header>
+        <div>
+          <p class="eyebrow">Phone companion prototype</p>
+          <h1>LensMate</h1>
+        </div>
+        <div class="battery" aria-label="Simulated glasses battery">82%</div>
+      </header>
+
+      <section class="card status-card" aria-live="polite">
+        <div>
+          <span class="label">Status</span>
+          <strong id="status">Ready</strong>
+        </div>
+        <span id="connectionPill" class="pill ok">Glasses connected</span>
+      </section>
+
+      <section class="card">
+        <h2>Ask about what you see</h2>
+        <label class="photo-box" for="photoInput">
+          <img id="photoPreview" alt="Captured preview" hidden />
+          <span id="photoPlaceholder">Tap to capture or choose a photo</span>
+        </label>
+        <input id="photoInput" type="file" accept="image/*" capture="environment" hidden />
+
+        <label class="field">
+          <span>Question</span>
+          <textarea id="question" rows="3" placeholder="What does that sign say?"></textarea>
+        </label>
+
+        <div class="quick-row">
+          <button type="button" data-question="What does that sign say?">Read sign</button>
+          <button type="button" data-question="Explain this page">Explain page</button>
+          <button type="button" data-question="Is that my bus?">Bus check</button>
+        </div>
+
+        <button id="askButton" class="primary" type="button">Ask LensMate</button>
+        <div id="answerBox" class="answer" hidden>
+          <span class="label">Answer</span>
+          <p id="answer"></p>
+          <small id="delivery"></small>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Privacy controls</h2>
+        <label class="switch-row">
+          <span>
+            <strong>Physical mic mute</strong>
+            <small>Simulates the glasses mute switch cutting mic power.</small>
+          </span>
+          <input id="muteToggle" type="checkbox" />
+        </label>
+        <label class="switch-row">
+          <span>
+            <strong>Private audio connected</strong>
+            <small>Off means text only. Phone speaker is never used.</small>
+          </span>
+          <input id="privateAudioToggle" type="checkbox" checked />
+        </label>
+        <p class="note">No capture light. Deliberate capture only. No always-on recording.</p>
+      </section>
+
+      <section class="card">
+        <h2>Remember this</h2>
+        <label class="field">
+          <span>Note</span>
+          <textarea id="memoryNote" rows="2" placeholder="Add a note to save with the photo"></textarea>
+        </label>
+        <button id="rememberButton" class="secondary" type="button">Save encrypted memory</button>
+        <div id="memoryList" class="memory-list"></div>
+      </section>
+
+      <section class="card">
+        <h2>Prototype event log</h2>
+        <ol id="eventLog" class="event-log"></ol>
+      </section>
+
+      <p class="footer">Prototype only: AI, glasses radio, and private audio route are simulated. Saved memories use browser encryption for testing, not production key storage.</p>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
