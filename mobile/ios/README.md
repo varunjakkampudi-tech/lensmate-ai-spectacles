@@ -16,7 +16,7 @@ build and device acceptance runs (`../../docs/acceptance.md`).
 | --- | --- | --- |
 | `LensMateCore` | Device/link state machine, mute-refusal, encrypted-memory record + store boundary, protocol constants mirror + frame-header/CRC parsing | Pure logic + XCTest, pinned to shared vectors |
 | `LensMateAudio` | Private-audio fail-closed playback policy (never phone speaker) | Pure logic + XCTest |
-| `LensMateBLE` | `GlassesLink` transport protocol + pairing security requirements | Interface only; CoreBluetooth implementation pending hardware |
+| `LensMateBLE` | `GlassesLink` transport protocol, GATT profile + fragment layer mirror (`GATTProfile.swift`), CoreBluetooth central structure (`CoreBluetoothGlassesLink.swift`); design in `../../docs/ble-gatt.md` | Pure fragment logic + XCTest; central not compiled/device-verified, session handshake injected and not implemented on iOS, pair/reconnect fail closed without it |
 | `LensMateBroker` | Broker client boundary: per-send consent gate, mute/device refusal before token or network, HTTPS-only `URLSession` skeleton, typed secret-free errors | Skeleton + XCTest with stub transport; endpoint/JSON contract confirmed against `broker/src/`; not compiled or run live |
 | `LensMateSecurity` | Keychain store for memory key, pairing private key, broker token; CryptoKit AES-GCM memory cipher (ciphertext-only records, record-ID-bound) + Keychain key/token providers | Implemented against Security/CryptoKit; not device-verified |
 

@@ -8,9 +8,10 @@ Pin plan source: [`../hardware/bom.md`](../hardware/bom.md).
 ## Status — read this first
 
 - **Host-tested:** the pure logic (state machine, button debounce,
-  battery thresholds, CRC32, chunk planner, pin-plan invariants) compiles
-  with plain gcc/clang and passes `host-tests/` (226 checks at time of
-  writing). Run it yourself; do not trust this number.
+  battery thresholds, CRC32, chunk planner, pin-plan invariants, protocol
+  v2 codec, session crypto constructions) compiles with plain gcc/clang
+  and passes `host-tests/`. Run it yourself; do not trust any number
+  quoted here.
 - **Not compiled with ESP-IDF.** ESP-IDF is not available in this
   environment, so every `#ifdef ESP_PLATFORM` code path is still
   **compile-unverified**. `scripts/build-idf.sh` is the one-command check
@@ -24,13 +25,27 @@ Pin plan source: [`../hardware/bom.md`](../hardware/bom.md).
   behaviour. Camera/PDM-mic/LED GPIO numbers are now verified against
   Seeed's official wiki (below), but that is paper verification of the
   pin table, not proof on a physical board.
-- **Radio protocol not implemented.** Pairing, authenticated sessions,
-  replay protection, and frame encoding wait on the canonical definition
-  in [`../protocol/`](../protocol/). Send paths fail closed until then.
-  C constants in `protocol_consts.h` were copied from
-  `protocol/constants.json` (the single source of truth) and **must be
-  generated from it or CI-checked against it** — if they ever disagree,
-  `protocol/constants.json` wins.
+- **Protocol v2 codec + session crypto boundary implemented, transport
+  not.** `lm_codec` (framing, CRC, bounds, version-in-context/downgrade
+  rejection, replay window, streaming decoder, resume bitmaps) and
+  `lm_session_crypto` (signed-ephemeral auth transcript, handshake state
+  machine, X25519/HKDF/AES-256-GCM sealed envelope) mirror
+  [`../protocol/`](../protocol/) and are byte-pinned to the JS
+  implementation by `host-tests/vectors/` (generated fixtures; drift
+  check runs in `make -C firmware/host-tests`). Seal/open/sign/verify
+  byte equality is proven on host through a **test-only OpenSSL
+  backend** in `host-tests/test_crypto_openssl.c` — never linked into
+  firmware. On device, primitives bind to ESP-IDF/mbedTLS PSA Crypto
+  under `#ifdef ESP_PLATFORM` (compile-unverified, see above), except
+  Ed25519, which mbedTLS does not provide: those ops fail closed with
+  `LM_ERR_NOT_SUPPORTED` until a vetted Ed25519 component is chosen, so
+  the handshake cannot complete on device yet. Still missing: BLE/Wi-Fi
+  transport binding, per-type JSON field encode/validation (the codec
+  checks framing + flat-JSON structure only), identity key storage, and
+  radio send paths, which fail closed until then. C constants in
+  `protocol_consts.h` are generated from `protocol/constants.json` (the
+  single source of truth) and CI-checked; if they ever disagree, the
+  JSON wins.
 
 ## Layout
 
@@ -49,6 +64,9 @@ firmware/
     CMakeLists.txt
   host-tests/
     test_main.c             plain-assert tests, no framework
+    test_protocol.c         protocol v2 codec/session-construction tests
+    test_crypto_openssl.c   TEST-ONLY OpenSSL backend + JS vector proof
+    vectors/                JS-generated cross-language fixtures
     Makefile / CMakeLists.txt
   scripts/
     build-idf.sh            ESP-IDF configure+build, CI-ready, no flashing
@@ -61,7 +79,9 @@ Modules: `board` (pin table + invariants), `state_machine`, `button`
 (debounce/classification), `mute`, `camera`, `audio_bus` (shared I2S),
 `mic`, `speaker`, `radio` (BLE control + Wi-Fi burst abstraction),
 `power` (battery/overheat), `storage_none` (deliberate absence of local
-media storage), `protocol_consts`, `lm_crc`, `lm_chunk`.
+media storage), `protocol_consts`, `lm_crc`, `lm_chunk`, `lm_codec`
+(protocol v2 framing/replay/streaming), `lm_session_crypto` (auth
+handshake + sealed envelope over a platform-primitive vtable).
 
 Hardware-facing functions return `LM_ERR_NOT_SUPPORTED` on host and are
 guarded by `#ifdef ESP_PLATFORM`. Every unverified hardware point carries
@@ -276,8 +296,10 @@ development evidence, not acceptance proof.
 - First ESP-IDF compile (script + CI proposal ready, never run);
   esp32-camera exact resolved version until `dependencies.lock` is
   committed; PSRAM boot behaviour on the delivered board.
-- Protocol reconciliation with `protocol/constants`; pairing/auth design;
-  BLE vs Wi-Fi transfer decision; answer-audio format/resampling.
+- Ed25519 component for device (mbedTLS has none; handshake fails closed
+  until chosen), identity key storage, JSON field layer, transport
+  binding; BLE vs Wi-Fi transfer decision; answer-audio
+  format/resampling.
 - Video feasibility/quality on ESP32-S3 (main technical risk; not
   implemented beyond state-machine plumbing).
 - Button thresholds and mapping vs real accidental-press behaviour.

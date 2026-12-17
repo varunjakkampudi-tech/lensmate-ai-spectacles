@@ -1,0 +1,10 @@
+# Build context is broker/ (see deploy/docker-compose.yml). The real env
+# file holds the provider key and device tokens: it must never enter the
+# build context, even though the Dockerfile only COPYs src/ and scripts/.
+.env
+.env.*
+!.env.example
+data/
+*.log
+*.pem
+*.key

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml)
 ![Status](https://img.shields.io/badge/status-software%20foundation%20complete-blue)
-![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-46%25-orange)
+![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-49%25-orange)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
 Wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something matters, say “remember this” and ask for the photo or note later.
@@ -71,16 +71,16 @@ flowchart TD
 
 ## Verified status
 
-**Deployment readiness: 46%.** Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
+**Deployment readiness: 49%.** Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
 
 | Area | Status |
 | --- | --- |
 | Product, privacy rules, architecture, BOM | Complete |
-| Glasses-to-phone protocol | Protocol v2: signed-ephemeral auth + sealed-frame envelope transportable and tested; BLE/Wi-Fi binding pending |
-| AI broker | Implemented, hardened, ops tooling + deployment artifacts ready |
+| Glasses-to-phone protocol | Protocol v2 in JS and C: signed-ephemeral auth + sealed envelope, cross-language vectors byte-equal; BLE GATT designed, binding bench-pending |
+| AI broker | Implemented, hardened, ops tooling, TLS runbook, local mock dry-run verified; container build not yet verified |
 | Real OpenRouter vision answer | Verified with `openai/gpt-4o-mini` |
-| Phone companion | PWA real-browser E2E/a11y tested; iOS scaffold + transit adapter; glasses link simulated |
-| Firmware | ESP32-S3 structure, Seeed-verified camera pins, ESP-IDF build script; not compiled with ESP-IDF or flashed yet |
+| Phone companion | PWA real-browser E2E/a11y tested; iOS scaffold incl. CoreBluetooth central structure + transit adapter; not device-verified |
+| Firmware | ESP-IDF compile verified in CI (262 KB artifact); C codec/session-crypto boundary, NimBLE radio + audio pipeline structured; not flashed, Ed25519 component pending |
 | Physical spectacles | Not built yet |
 | Broker deployment | Not deployed yet |
 | Native companion | iOS Swift package scaffold; not compiled/device-verified yet |
@@ -89,9 +89,9 @@ flowchart TD
 Verification at the current software milestone:
 
 - 231/231 JavaScript tests pass (protocol v2 wire, broker ops, transit, PWA E2E/a11y included).
-- 226/226 firmware host checks pass.
+- 7,056 firmware host checks + 379 protocol checks + 100 OpenSSL crypto-vector checks pass, 0 failures.
 - Repository secret/format, syntax and protocol-drift checks pass.
-- GitHub CI software and firmware jobs pass.
+- GitHub CI software, firmware host and ESP-IDF compile jobs pass (required checks on `main`).
 
 ## Run checks
 
@@ -108,6 +108,8 @@ npm run test:firmware
 - [Security](docs/security.md)
 - [Testing](docs/testing.md)
 - [Acceptance](docs/acceptance.md)
+- [BLE GATT](docs/ble-gatt.md)
+- [Audio pipeline](docs/audio-pipeline.md)
 - [Roadmap](docs/roadmap.md)
 - [Release checklist](docs/release-checklist.md)
 

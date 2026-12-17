@@ -24,7 +24,7 @@ let package = Package(
         .target(name: "LensMateAudio", dependencies: ["LensMateCore"]),
         .testTarget(
             name: "LensMateCoreTests",
-            dependencies: ["LensMateCore", "LensMateAudio", "LensMateBroker", "LensMateSecurity"],
+            dependencies: ["LensMateCore", "LensMateAudio", "LensMateBLE", "LensMateBroker", "LensMateSecurity"],
             resources: [.copy("Resources/protocol-vectors.json")]
         ),
     ]

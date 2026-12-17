@@ -103,18 +103,58 @@ _Static_assert(LM_LOCAL_MEDIA_STORAGE_ENABLED == 0, "no local media storage in v
 /* ---- Audio defaults ----------------------------------------------------- */
 /* One I2S port, full duplex: INMP441 (RX) and MAX98357A (TX) share BCLK/WS.
  * Two separate I2S peripherals must NOT both drive the shared BCLK/WS pins.
- * 16 kHz mono 16-bit suits speech; TODO(bench): measure intelligibility,
- * answer-audio sample rate from the phone, and resampling need. */
+ * Design: docs/audio-pipeline.md.
+ *
+ * Internal format is 16 kHz mono 16-bit PCM in both directions (one clock
+ * domain; the phone resamples answer audio to 16 kHz, not the glasses).
+ * The I2S wire format is NOT 16-bit mono: the INMP441 datasheet requires
+ * 64 SCK cycles per frame (24-bit word in a 32-bit slot, two slots), so
+ * the bus runs 32-bit stereo slots at BCLK = 64 * 16 kHz = 1.024 MHz and
+ * audio_frame.c converts at the boundary. A 16-bit-slot config would give
+ * 32 BCLK/frame and violate the microphone's timing. The MAX98357A accepts
+ * 32-bit words with BCLK = 64 x LRCLK. Paper-verified against datasheets
+ * 2026-12-18; TODO(bench): scope BCLK/WS, confirm slot and intelligibility,
+ * measure answer-audio quality at 16 kHz vs a higher rate. */
 #define LM_AUDIO_SAMPLE_RATE_HZ 16000
-#define LM_AUDIO_BITS_PER_SAMPLE 16
-#define LM_AUDIO_CHANNELS 1
+#define LM_AUDIO_BITS_PER_SAMPLE 16 /* internal PCM, not the wire slot */
+#define LM_AUDIO_CHANNELS 1         /* internal PCM, not the wire slots */
+#define LM_AUDIO_SLOT_BITS 32       /* wire: bits per I2S slot */
+#define LM_AUDIO_SLOTS_PER_FRAME 2  /* wire: left + right, always */
+#define LM_AUDIO_BCLK_HZ \
+    (LM_AUDIO_SAMPLE_RATE_HZ * LM_AUDIO_SLOT_BITS * LM_AUDIO_SLOTS_PER_FRAME)
+
+/* Provisional DMA depth: 4 descriptors x 160 frames = 40 ms queued per
+ * direction (160 frames = 10 ms at 16 kHz). Deeper hides task jitter but
+ * adds latency and delays how fast a stop actually silences the speaker.
+ * TODO(bench): tune from underrun/overrun counters under radio+camera load. */
+#define LM_AUDIO_DMA_DESC_NUM 4
+#define LM_AUDIO_DMA_FRAME_NUM 160
 
 /* INMP441 L/R pin selects the I2S slot. Bench plan assumes L/R tied to GND
- * (left slot). TODO(bench): verify wiring; wrong slot = silence. */
+ * (left slot). The other slot is tri-stated by the mic; the datasheet asks
+ * for a 100 kohm pulldown on SD, which is not in the BOM yet.
+ * TODO(bench): verify L/R wiring (wrong slot = silence), check whether the
+ * delivered breakout already pulls SD down, add the pulldown if not. */
 #define LM_MIC_SLOT_IS_LEFT 1 /* TODO(bench): verify L/R wiring */
 
+/* INMP441 outputs zeros for the first 2^18 SCK cycles after power is
+ * applied (datasheet). At BCLK 1.024 MHz that is 256 ms. The mute switch
+ * cuts mic VDD, so every unmute is a power-up: a question started
+ * immediately can lose its first ~256 ms to zeros unless the start path
+ * primes/discards or the UX waits for ready. 13 frames = 260 ms covers it.
+ * TODO(bench): measure the actual zero run after unmute and after a
+ * clocks-stopped idle (VDD held), then set the real discard/ready rule;
+ * do not keep clocks running while idle just to hide this. */
+#define LM_MIC_STARTUP_ZERO_SCK_CYCLES 262144u /* 2^18, datasheet */
+#define LM_MIC_STARTUP_DISCARD_FRAMES 13u      /* provisional, see above */
+
 /* MAX98357A SD_MODE pin is not in the pin plan, so the amp cannot be shut
- * down by firmware as wired. TODO(bench): check pop noise, idle current and
- * whether a shutdown GPIO must be allocated from the D7 spare. */
+ * down by firmware as wired, and its channel select depends on module
+ * wiring (common breakouts default to (L+R)/2 at 9 dB gain, but the
+ * delivered module is unverified). Firmware duplicates mono into both
+ * slots so any channel-select setting plays the same signal.
+ * TODO(bench): confirm SD_MODE/GAIN wiring on the delivered module, check
+ * pop noise and idle current, decide whether a shutdown GPIO must be
+ * allocated from the D7 spare. */
 
 #endif /* LM_BOARD_CONFIG_H */

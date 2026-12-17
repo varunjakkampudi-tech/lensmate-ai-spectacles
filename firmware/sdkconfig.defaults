@@ -25,11 +25,16 @@ CONFIG_SPIRAM_USE_MALLOC=y
 # measurement may argue for 160 MHz in the wearable build.
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
-# BLE: NimBLE (lighter than Bluedroid). Pairing/auth not implemented yet;
-# see radio.c. TODO(security): bonding, MITM protection, key storage.
+# BLE: NimBLE (lighter than Bluedroid), peripheral only, one connection
+# (docs/ble-gatt.md). Bonding/encryption structure is in radio.c;
+# protocol auth above it is not implemented yet. Preferred MTU (512),
+# IO capability (NoInputNoOutput), and key distribution are set in code.
+# TODO(bench): verify option names + negotiated MTU/PHY on first build
+# and with the owner's iPhone. TODO(security): identity-key storage.
 CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 CONFIG_BT_BLUEDROID_ENABLED=n
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
 
 # Wi-Fi: STA burst transfer candidate. No credentials in firmware, ever;
 # provisioning design is TODO. TODO(bench): BLE-vs-Wi-Fi power/throughput

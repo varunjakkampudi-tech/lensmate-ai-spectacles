@@ -4,7 +4,8 @@
  *
  * Covers: state-machine safety invariants, button debounce/classification,
  * battery thresholds + hysteresis, CRC32, chunk planner, pin-plan
- * invariants, protocol constants, speaker gain cap, fail-closed stubs.
+ * invariants, protocol constants, speaker gain cap, audio frame/ring
+ * logic, BLE fragmentation, fail-closed stubs.
  * Hardware paths (ESP_PLATFORM) are not exercised here and are not claimed
  * to work; see firmware/README.md.
  */
@@ -12,10 +13,12 @@
 #include <string.h>
 
 #include "audio_bus.h"
+#include "audio_frame.h"
 #include "board.h"
 #include "board_config.h"
 #include "button.h"
 #include "camera.h"
+#include "lm_ble_frag.h"
 #include "lm_chunk.h"
 #include "lm_crc.h"
 #include "mic.h"
@@ -26,6 +29,7 @@
 #include "speaker.h"
 #include "state_machine.h"
 #include "storage_none.h"
+#include "test_protocol.h"
 
 static int g_checks = 0;
 static int g_failures = 0;
@@ -436,16 +440,18 @@ static void test_crc_and_chunks(void)
 
     /* Cross-language vectors from protocol/README.md: the C CRC over
      * header+payload must reproduce the JS codec's big-endian trailer. */
+    /* Inner version 2 frames (sealed on the wire); see test_protocol.c
+     * for full JS byte-equality vectors. */
     static const uint8_t heartbeat_frame[] = {
-        0x4c, 0x4d, 0x01, 0x08, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00,
+        0x4c, 0x4d, 0x02, 0x08, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00,
         0x00, 0x01, 0x00, 0x00, 0x00, 0x0e, 0x7b, 0x22, 0x75, 0x70, 0x74, 0x69,
-        0x6d, 0x65, 0x4d, 0x73, 0x22, 0x3a, 0x31, 0x7d, 0x5b, 0x9c, 0x5b, 0x07};
-    CHECK(lm_crc32(heartbeat_frame, sizeof(heartbeat_frame) - 4) == 0x5b9c5b07u);
+        0x6d, 0x65, 0x4d, 0x73, 0x22, 0x3a, 0x31, 0x7d, 0x1f, 0x3d, 0x7e, 0x1f};
+    CHECK(lm_crc32(heartbeat_frame, sizeof(heartbeat_frame) - 4) == 0x1f3d7e1fu);
     static const uint8_t chunk_frame[] = {
-        0x4c, 0x4d, 0x01, 0x0d, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00,
+        0x4c, 0x4d, 0x02, 0x0d, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00,
         0x00, 0x02, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x63, 0x00, 0x00,
-        0x00, 0x00, 0xde, 0xad, 0xbe, 0xef, 0xc0, 0x4c, 0xb6, 0xe0};
-    CHECK(lm_crc32(chunk_frame, sizeof(chunk_frame) - 4) == 0xc04cb6e0u);
+        0x00, 0x00, 0xde, 0xad, 0xbe, 0xef, 0xc2, 0x92, 0xb1, 0xc7};
+    CHECK(lm_crc32(chunk_frame, sizeof(chunk_frame) - 4) == 0xc292b1c7u);
 
     lm_chunk_plan_t plan;
     CHECK(lm_chunk_plan_init(&plan, 10000, 4096));
@@ -506,7 +512,8 @@ static void test_protocol_and_stubs_fail_closed(void)
     CHECK(lm_protocol_is_known_type(LM_MSG_CANCEL));
     CHECK(!lm_protocol_is_known_type(0x0000));
     CHECK(!lm_protocol_is_known_type(0xFFFF));
-    CHECK(!lm_protocol_is_known_type(19)); /* first unassigned code */
+    CHECK(lm_protocol_is_known_type(LM_MSG_SEALED_FRAME)); /* type 19, v2 */
+    CHECK(!lm_protocol_is_known_type(20)); /* first unassigned code */
 
     CHECK(!lm_storage_media_persistence_enabled());
     CHECK(lm_storage_save_media((const uint8_t *)"x", 1) ==
@@ -534,6 +541,350 @@ static void test_speaker_gain_cap(void)
     CHECK(quiet[0] == 0);
 }
 
+static void test_audio_format_and_bandwidth(void)
+{
+    /* Internal format vs wire format (docs/audio-pipeline.md). */
+    CHECK(LM_AUDIO_SAMPLE_RATE_HZ == 16000);
+    CHECK(LM_AUDIO_FRAME_MS == 20u);
+    CHECK(LM_AUDIO_FRAME_SAMPLES == 320u);
+    CHECK(LM_AUDIO_FRAME_BYTES == 640u);
+    /* INMP441 needs 64 SCK/frame: 32-bit stereo slots, BCLK 1.024 MHz.
+     * A 16-bit-slot config (32 BCLK/frame) must never come back. */
+    CHECK(LM_AUDIO_SLOT_BITS == 32);
+    CHECK(LM_AUDIO_SLOTS_PER_FRAME == 2);
+    CHECK(LM_AUDIO_BCLK_HZ == 1024000);
+    /* Startup zeros: 2^18 SCK at 1.024 MHz = 256 ms, covered by 13 frames. */
+    CHECK(LM_MIC_STARTUP_ZERO_SCK_CYCLES == 262144u);
+    CHECK(LM_MIC_STARTUP_DISCARD_FRAMES * LM_AUDIO_FRAME_MS >= 256u);
+    CHECK((LM_MIC_STARTUP_DISCARD_FRAMES - 1u) * LM_AUDIO_FRAME_MS < 256u);
+
+    /* PCM payload: 32 bytes/ms exact. 10 s question = 320,000 bytes. */
+    CHECK(lm_audio_pcm_bytes(20) == 640u);
+    CHECK(lm_audio_pcm_bytes(10000) == 320000u);
+    CHECK(lm_audio_pcm_bytes(30000) == 960000u); /* max question (watchdog) */
+    /* Opus payload estimate at the provisional 24 kbit/s: 60 B/frame,
+     * 30,000 B per 10 s -- 10.7x smaller than PCM before overhead. */
+    CHECK(LM_AUDIO_OPUS_BITRATE_BPS == 24000u);
+    CHECK(lm_audio_opus_payload_bytes(24000, 20) == 60u);
+    CHECK(lm_audio_opus_payload_bytes(24000, 10000) == 30000u);
+    CHECK(lm_audio_opus_payload_bytes(16000, 10000) == 20000u);
+    CHECK(lm_audio_opus_payload_bytes(32000, 10000) == 40000u);
+    CHECK(lm_audio_frame_count(0) == 0u);
+    CHECK(lm_audio_frame_count(1) == 1u);
+    CHECK(lm_audio_frame_count(10000) == 500u);
+}
+
+static void test_audio_slot_conversion(void)
+{
+    /* 24-bit MSB-aligned in 32-bit slot -> top 16 bits. */
+    CHECK(lm_audio_slot_to_sample(0) == 0);
+    CHECK(lm_audio_slot_to_sample(INT32_MAX) == 32767);
+    CHECK(lm_audio_slot_to_sample(INT32_MIN) == -32768);
+    CHECK(lm_audio_slot_to_sample(0x12345678) == 0x1234);
+    CHECK(lm_audio_slot_to_sample(-65536) == -1);
+    CHECK(lm_audio_slot_to_sample(-1) == -1); /* floor, not truncation */
+    CHECK(lm_audio_sample_to_slot(0) == 0);
+    CHECK(lm_audio_sample_to_slot(32767) == 32767 * 65536);
+    CHECK(lm_audio_sample_to_slot(-32768) == INT32_MIN);
+    /* Round trip is exact for every int16 value class. */
+    const int16_t vals[] = {-32768, -10000, -1, 0, 1, 10000, 32767};
+    for (size_t i = 0; i < sizeof(vals) / sizeof(vals[0]); i++) {
+        CHECK(lm_audio_slot_to_sample(lm_audio_sample_to_slot(vals[i])) ==
+              vals[i]);
+    }
+
+    /* Extract mic slot only; the tri-stated slot must not leak in. */
+    int32_t slots[6] = {lm_audio_sample_to_slot(1000), INT32_MAX,
+                        lm_audio_sample_to_slot(-2000), INT32_MAX,
+                        lm_audio_sample_to_slot(3000), INT32_MAX};
+    int16_t mono[3] = {0, 0, 0};
+    CHECK(lm_audio_extract_slot(slots, 3, 0, mono));
+    CHECK(mono[0] == 1000 && mono[1] == -2000 && mono[2] == 3000);
+    CHECK(lm_audio_extract_slot(slots, 3, 1, mono));
+    CHECK(mono[0] == 32767);
+    CHECK(!lm_audio_extract_slot(slots, 3, 2, mono));
+    CHECK(!lm_audio_extract_slot(NULL, 3, 0, mono));
+    CHECK(!lm_audio_extract_slot(slots, 3, 0, NULL));
+
+    /* Duplicate mono to both slots: any SD_MODE select plays the same. */
+    int16_t in[2] = {1234, -5678};
+    int32_t out[4] = {0, 0, 0, 0};
+    CHECK(lm_audio_duplicate_to_slots(in, 2, out));
+    CHECK(out[0] == out[1] && out[2] == out[3]);
+    CHECK(lm_audio_slot_to_sample(out[0]) == 1234);
+    CHECK(lm_audio_slot_to_sample(out[3]) == -5678);
+    CHECK(!lm_audio_duplicate_to_slots(NULL, 2, out));
+}
+
+static void fill_frame(int16_t *frame, int16_t value)
+{
+    for (size_t i = 0; i < LM_AUDIO_FRAME_SAMPLES; i++) {
+        frame[i] = value;
+    }
+}
+
+static void test_audio_ring(void)
+{
+    static int16_t storage[LM_AUDIO_FRAME_SAMPLES * 3];
+    static int16_t frame[LM_AUDIO_FRAME_SAMPLES];
+    static int16_t out[LM_AUDIO_FRAME_SAMPLES];
+    lm_audio_ring_t ring;
+
+    /* Bad capacities refused; storage zeroed on init. */
+    storage[0] = 999;
+    CHECK(!lm_audio_ring_init(&ring, storage, 0));
+    CHECK(!lm_audio_ring_init(&ring, storage, LM_AUDIO_FRAME_SAMPLES - 1));
+    CHECK(!lm_audio_ring_init(NULL, storage, sizeof(storage) / 2));
+    CHECK(!lm_audio_ring_init(&ring, NULL, LM_AUDIO_FRAME_SAMPLES));
+    CHECK(lm_audio_ring_init(&ring, storage,
+                             LM_AUDIO_FRAME_SAMPLES * 3));
+    CHECK(storage[0] == 0);
+    CHECK(lm_audio_ring_available_frames(&ring) == 0);
+    CHECK(lm_audio_ring_free_frames(&ring) == 3);
+
+    /* Empty pop: silence out, underrun counted, never stale audio. */
+    fill_frame(out, 777);
+    CHECK(!lm_audio_ring_pop_frame(&ring, out));
+    CHECK(out[0] == 0 && out[LM_AUDIO_FRAME_SAMPLES - 1] == 0);
+    CHECK(ring.underrun_frames == 1u);
+
+    /* FIFO order across the wrap boundary. */
+    for (int16_t v = 1; v <= 3; v++) {
+        fill_frame(frame, v);
+        CHECK(lm_audio_ring_push_frame(&ring, frame));
+    }
+    CHECK(ring.high_watermark_samples == LM_AUDIO_FRAME_SAMPLES * 3);
+    /* Full ring refuses and overwrites nothing. */
+    fill_frame(frame, 99);
+    CHECK(!lm_audio_ring_push_frame(&ring, frame));
+    CHECK(ring.overrun_frames == 1u);
+    CHECK(lm_audio_ring_pop_frame(&ring, out) && out[0] == 1);
+    /* Consumed region zeroed in storage. */
+    CHECK(storage[0] == 0);
+    fill_frame(frame, 4);
+    CHECK(lm_audio_ring_push_frame(&ring, frame)); /* wraps to offset 0 */
+    const int16_t expect[] = {2, 3, 4};
+    for (size_t i = 0; i < 3; i++) {
+        CHECK(lm_audio_ring_pop_frame(&ring, out));
+        CHECK(out[0] == expect[i] &&
+              out[LM_AUDIO_FRAME_SAMPLES - 1] == expect[i]);
+    }
+    CHECK(lm_audio_ring_available_frames(&ring) == 0);
+
+    /* Discard zeroizes everything and reports the drop (mute path). */
+    fill_frame(frame, 4242);
+    CHECK(lm_audio_ring_push_frame(&ring, frame));
+    CHECK(lm_audio_ring_push_frame(&ring, frame));
+    CHECK(lm_audio_ring_discard_zeroize(&ring) == 2u);
+    CHECK(ring.discarded_frames == 2u);
+    CHECK(lm_audio_ring_available_frames(&ring) == 0);
+    for (size_t i = 0; i < LM_AUDIO_FRAME_SAMPLES * 3; i++) {
+        CHECK(storage[i] == 0);
+    }
+    CHECK(lm_audio_ring_discard_zeroize(&ring) == 0u);
+    CHECK(!lm_audio_ring_push_frame(NULL, frame));
+    CHECK(!lm_audio_ring_pop_frame(&ring, NULL));
+}
+
+/* Build one ATT value (header + slice) for feeding the reassembler. */
+static size_t build_fragment(const lm_ble_frag_plan_t *plan, size_t index,
+                             const uint8_t *frame, uint8_t *att_out)
+{
+    size_t offset = 0, len = 0;
+    if (!lm_ble_frag_plan_get(plan, index, att_out, &offset, &len)) {
+        return 0;
+    }
+    memcpy(att_out + LM_BLE_FRAG_HEADER_BYTES, frame + offset, len);
+    return LM_BLE_FRAG_HEADER_BYTES + len;
+}
+
+static void test_ble_fragmentation(void)
+{
+    /* UUID byte order: NimBLE form is the canonical text form fully
+     * reversed. A slip here makes the service undiscoverable. */
+    static const uint8_t service_nimble[] = {
+        LM_BLE_SERVICE_UUID_NIMBLE_BYTES};
+    CHECK(sizeof(service_nimble) == 16);
+    CHECK(service_nimble[15] == 0x21 && service_nimble[14] == 0x2d &&
+          service_nimble[0] == 0x4b && service_nimble[1] == 0x08);
+    CHECK(strcmp(LM_BLE_SERVICE_UUID_TEXT,
+                 "212dbe3e-a9b0-4235-9ccc-4ee6e546084b") == 0);
+    CHECK(strcmp(LM_BLE_PHONE_TO_GLASSES_UUID_TEXT,
+                 "409f2979-8423-401f-9800-16d50333ce2e") == 0);
+    CHECK(strcmp(LM_BLE_GLASSES_TO_PHONE_UUID_TEXT,
+                 "366d8ddd-309a-4296-ba2d-d9f7d43deded") == 0);
+
+    /* MTU -> fragment payload capacity (ATT value minus header). */
+    CHECK(lm_ble_frag_payload_capacity(22) == 0);
+    CHECK(lm_ble_frag_payload_capacity(23) == 12);
+    CHECK(lm_ble_frag_payload_capacity(185) == 174);
+    CHECK(lm_ble_frag_payload_capacity(247) == 236);
+    CHECK(lm_ble_frag_payload_capacity(512) == 501);
+    CHECK(LM_BLE_RECOMMENDED_CHUNK_DATA_BYTES <=
+          LM_PROTOCOL_MAX_CHUNK_DATA_BYTES);
+
+    /* Largest real frame: sealed media_chunk at the chunk cap. */
+    const size_t sealed_chunk_frame = LM_PROTOCOL_MAX_CHUNK_DATA_BYTES + 8 +
+                                      LM_PROTOCOL_FRAME_OVERHEAD_BYTES + 38;
+    CHECK(sealed_chunk_frame == 8260);
+    lm_ble_frag_plan_t plan;
+    CHECK(lm_ble_frag_plan_init(&plan, LM_BLE_CHANNEL_BULK, 7,
+                                sealed_chunk_frame, 512));
+    CHECK(plan.fragment_count == 17);
+    CHECK(!lm_ble_frag_plan_init(&plan, LM_BLE_CHANNEL_BULK, 7, 0, 512));
+    CHECK(!lm_ble_frag_plan_init(&plan, LM_BLE_CHANNEL_BULK, 7,
+                                 LM_PROTOCOL_MAX_FRAME_BYTES + 1, 512));
+    CHECK(!lm_ble_frag_plan_init(&plan, (lm_ble_channel_t)2, 7, 100, 512));
+    CHECK(!lm_ble_frag_plan_init(&plan, LM_BLE_CHANNEL_CONTROL, 7, 100, 22));
+
+    /* Round trip a patterned frame at several MTUs, both channels. */
+    static uint8_t frame[LM_PROTOCOL_MAX_FRAME_BYTES];
+    static uint8_t rx_buf[LM_PROTOCOL_MAX_FRAME_BYTES];
+    for (size_t i = 0; i < sizeof(frame); i++) {
+        frame[i] = (uint8_t)(i * 31u + 7u);
+    }
+    const uint16_t mtus[] = {23, 185, 247, 512};
+    const size_t frame_lens[] = {1, 36, 501, 4164, 8260, 16384};
+    for (size_t m = 0; m < sizeof(mtus) / sizeof(mtus[0]); m++) {
+        for (size_t f = 0; f < sizeof(frame_lens) / sizeof(frame_lens[0]);
+             f++) {
+            lm_ble_channel_t channel =
+                (f % 2 == 0) ? LM_BLE_CHANNEL_CONTROL : LM_BLE_CHANNEL_BULK;
+            CHECK(lm_ble_frag_plan_init(&plan, channel, 0xBEEF,
+                                        frame_lens[f], mtus[m]));
+            lm_ble_rx_t rx;
+            CHECK(lm_ble_rx_init(&rx, channel, rx_buf, sizeof(rx_buf)));
+            uint8_t att[600];
+            lm_ble_rx_status_t status = LM_BLE_RX_IN_PROGRESS;
+            size_t got_len = 0;
+            for (size_t i = 0; i < plan.fragment_count; i++) {
+                size_t att_len = build_fragment(&plan, i, frame, att);
+                CHECK(att_len > LM_BLE_FRAG_HEADER_BYTES &&
+                      att_len <= (size_t)mtus[m] - 3u);
+                status = lm_ble_rx_feed(&rx, att, att_len, &got_len);
+                if (i + 1 < plan.fragment_count) {
+                    CHECK(status == LM_BLE_RX_IN_PROGRESS);
+                }
+            }
+            CHECK(status == LM_BLE_RX_COMPLETE);
+            CHECK(got_len == frame_lens[f]);
+            CHECK(memcmp(rx_buf, frame, frame_lens[f]) == 0);
+        }
+    }
+
+    /* Header layout pinned byte for byte (docs/ble-gatt.md). */
+    CHECK(lm_ble_frag_plan_init(&plan, LM_BLE_CHANNEL_BULK, 0x0102, 1000,
+                                512));
+    uint8_t header[LM_BLE_FRAG_HEADER_BYTES];
+    size_t offset = 0, len = 0;
+    CHECK(lm_ble_frag_plan_get(&plan, 0, header, &offset, &len));
+    CHECK(header[0] == 0x52); /* v1, bulk, FIRST */
+    CHECK(header[1] == 0 && header[2] == 0x01 && header[3] == 0x02);
+    CHECK(header[4] == 0 && header[5] == 0);
+    CHECK(header[6] == 0x03 && header[7] == 0xE8); /* 1000 */
+    CHECK(offset == 0 && len == 501);
+    CHECK(lm_ble_frag_plan_get(&plan, 1, header, &offset, &len));
+    CHECK(header[0] == 0x51); /* v1, bulk, LAST */
+    CHECK(offset == 501 && len == 499);
+    CHECK(!lm_ble_frag_plan_get(&plan, 2, header, &offset, &len));
+
+    /* Control interleaves between bulk fragments; both reassemble. */
+    lm_ble_frag_plan_t bulk_plan, control_plan;
+    CHECK(lm_ble_frag_plan_init(&bulk_plan, LM_BLE_CHANNEL_BULK, 10, 8260,
+                                247));
+    CHECK(lm_ble_frag_plan_init(&control_plan, LM_BLE_CHANNEL_CONTROL, 11,
+                                36, 247));
+    static uint8_t bulk_buf[LM_PROTOCOL_MAX_FRAME_BYTES];
+    uint8_t control_buf[256];
+    lm_ble_rx_t bulk_rx, control_rx;
+    CHECK(lm_ble_rx_init(&bulk_rx, LM_BLE_CHANNEL_BULK, bulk_buf,
+                         sizeof(bulk_buf)));
+    CHECK(lm_ble_rx_init(&control_rx, LM_BLE_CHANNEL_CONTROL, control_buf,
+                         sizeof(control_buf)));
+    uint8_t att[600];
+    size_t att_len = build_fragment(&bulk_plan, 0, frame, att);
+    CHECK(lm_ble_rx_feed(&bulk_rx, att, att_len, NULL) ==
+          LM_BLE_RX_IN_PROGRESS);
+    att_len = build_fragment(&control_plan, 0, frame, att);
+    size_t got_len = 0;
+    CHECK(lm_ble_rx_feed(&control_rx, att, att_len, &got_len) ==
+          LM_BLE_RX_COMPLETE);
+    CHECK(got_len == 36 && memcmp(control_buf, frame, 36) == 0);
+    lm_ble_rx_status_t status = LM_BLE_RX_IN_PROGRESS;
+    for (size_t i = 1; i < bulk_plan.fragment_count; i++) {
+        att_len = build_fragment(&bulk_plan, i, frame, att);
+        status = lm_ble_rx_feed(&bulk_rx, att, att_len, &got_len);
+    }
+    CHECK(status == LM_BLE_RX_COMPLETE && got_len == 8260);
+    CHECK(memcmp(bulk_buf, frame, 8260) == 0);
+
+    /* Duplicate fragment ignored; gap is an error and drops the frame. */
+    lm_ble_rx_t rx;
+    CHECK(lm_ble_rx_init(&rx, LM_BLE_CHANNEL_BULK, rx_buf, sizeof(rx_buf)));
+    CHECK(lm_ble_frag_plan_init(&plan, LM_BLE_CHANNEL_BULK, 20, 1000, 247));
+    att_len = build_fragment(&plan, 0, frame, att);
+    CHECK(lm_ble_rx_feed(&rx, att, att_len, NULL) == LM_BLE_RX_IN_PROGRESS);
+    CHECK(lm_ble_rx_feed(&rx, att, att_len, NULL) == LM_BLE_RX_DUPLICATE);
+    att_len = build_fragment(&plan, 2, frame, att); /* skip index 1 */
+    CHECK(lm_ble_rx_feed(&rx, att, att_len, NULL) == LM_BLE_RX_ERROR);
+    CHECK(rx.dropped_frames == 1);
+    CHECK(!rx.active);
+    /* Continuation after error: no resync, still an error. */
+    att_len = build_fragment(&plan, 1, frame, att);
+    CHECK(lm_ble_rx_feed(&rx, att, att_len, NULL) == LM_BLE_RX_ERROR);
+
+    /* FIRST of a new frame drops a partial and restarts cleanly. */
+    att_len = build_fragment(&plan, 0, frame, att);
+    CHECK(lm_ble_rx_feed(&rx, att, att_len, NULL) == LM_BLE_RX_IN_PROGRESS);
+    lm_ble_frag_plan_t plan2;
+    CHECK(lm_ble_frag_plan_init(&plan2, LM_BLE_CHANNEL_BULK, 21, 1000, 247));
+    att_len = build_fragment(&plan2, 0, frame, att);
+    CHECK(lm_ble_rx_feed(&rx, att, att_len, NULL) == LM_BLE_RX_RESTARTED);
+    CHECK(rx.dropped_frames == 2);
+
+    /* Violations: wrong channel, reserved bits, bad version, oversize
+     * declared length for the buffer, truncated ATT value. */
+    CHECK(lm_ble_rx_init(&rx, LM_BLE_CHANNEL_CONTROL, rx_buf, 128));
+    CHECK(lm_ble_frag_plan_init(&plan, LM_BLE_CHANNEL_BULK, 30, 100, 247));
+    att_len = build_fragment(&plan, 0, frame, att);
+    CHECK(lm_ble_rx_feed(&rx, att, att_len, NULL) == LM_BLE_RX_ERROR);
+    CHECK(lm_ble_frag_plan_init(&plan, LM_BLE_CHANNEL_CONTROL, 30, 1000,
+                                247));
+    att_len = build_fragment(&plan, 0, frame, att);
+    CHECK(lm_ble_rx_feed(&rx, att, att_len, NULL) ==
+          LM_BLE_RX_ERROR); /* 1000 > 128 buffer, never truncated */
+    CHECK(lm_ble_frag_plan_init(&plan, LM_BLE_CHANNEL_CONTROL, 30, 100,
+                                247));
+    att_len = build_fragment(&plan, 0, frame, att);
+    att[0] |= 0x04; /* reserved bit */
+    CHECK(lm_ble_rx_feed(&rx, att, att_len, NULL) == LM_BLE_RX_ERROR);
+    att_len = build_fragment(&plan, 0, frame, att);
+    att[0] = (uint8_t)((att[0] & 0x3Fu) | 0x80u); /* version 2 */
+    CHECK(lm_ble_rx_feed(&rx, att, att_len, NULL) == LM_BLE_RX_ERROR);
+    att_len = build_fragment(&plan, 0, frame, att);
+    att[1] = 1; /* reserved byte */
+    CHECK(lm_ble_rx_feed(&rx, att, att_len, NULL) == LM_BLE_RX_ERROR);
+    CHECK(lm_ble_rx_feed(&rx, att, LM_BLE_FRAG_HEADER_BYTES, NULL) ==
+          LM_BLE_RX_ERROR);
+    CHECK(!lm_ble_rx_init(&rx, LM_BLE_CHANNEL_CONTROL, NULL, 128));
+    CHECK(!lm_ble_rx_init(&rx, (lm_ble_channel_t)3, rx_buf, 128));
+
+    /* Radio stubs fail closed on host; session flag alone is not a
+     * connection without an encrypted link. */
+    CHECK(lm_radio_init() == LM_ERR_NOT_SUPPORTED);
+    CHECK(!lm_radio_link_encrypted());
+    CHECK(lm_radio_att_mtu() == 0);
+    lm_radio_set_session_ready(true);
+    CHECK(!lm_radio_is_connected());
+    lm_radio_set_session_ready(false);
+    CHECK(lm_radio_send_frame(LM_BLE_CHANNEL_CONTROL, frame, 36) ==
+          LM_ERR_NOT_SUPPORTED);
+    CHECK(lm_radio_set_advertising(LM_RADIO_ADV_PAIRING_WINDOW) ==
+          LM_ERR_NOT_SUPPORTED);
+    CHECK(lm_radio_forget_bonds() == LM_ERR_NOT_SUPPORTED);
+}
+
+
 int main(void)
 {
     test_boot_fail_closed();
@@ -551,6 +902,12 @@ int main(void)
     test_pin_plan_invariants();
     test_protocol_and_stubs_fail_closed();
     test_speaker_gain_cap();
+    test_audio_format_and_bandwidth();
+    test_audio_slot_conversion();
+    test_audio_ring();
+    test_ble_fragmentation();
+
+    g_failures += lm_test_protocol();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     if (g_failures == 0) {

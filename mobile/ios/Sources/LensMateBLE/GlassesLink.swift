@@ -2,10 +2,13 @@ import Foundation
 import LensMateCore
 
 // BLE transport boundary. CoreBluetooth types are deliberately kept behind
-// this protocol so LensMateCore stays testable without a radio. The real
-// implementation (CBCentralManager, LE Secure Connections bonding, GATT
-// characteristics for protocol frames, MTU negotiation, background restore)
-// is pending hardware and MUST be device-verified before any claim is made.
+// this protocol so LensMateCore stays testable without a radio. The GATT
+// profile and fragmentation are defined in docs/ble-gatt.md; the pure
+// fragment mirror is GATTProfile.swift and the CoreBluetooth central
+// structure is CoreBluetoothGlassesLink.swift. Neither is compiled in
+// this repository's Linux CI (no Swift toolchain) nor device-verified:
+// pairing, bonding, MTU, and background behaviour MUST be proven on an
+// iPhone with real glasses before any claim is made.
 //
 // Security requirements for the implementation (docs/security.md):
 // - Authenticated, encrypted link only; reject unpaired/replayed senders.
@@ -32,6 +35,12 @@ public enum GlassesLinkError: Error, Sendable, Equatable {
     case fingerprintMismatch
     case authenticationFailed
     case disconnected
+    case notPaired
+    case timeout
+    /// Protocol session layer (hello/pairing/auth/sealed frames) not
+    /// available, so pairing/reconnect fail closed instead of reporting
+    /// a bonded-but-unauthenticated link as paired.
+    case sessionLayerUnavailable
     case protocolViolation(String)
 }
 
@@ -49,10 +58,24 @@ public protocol GlassesLink: Sendable {
     func disconnect() async
     /// Forget bonding and delete pairing keys. Irreversible without re-pairing.
     func forget() async throws
-    /// Send one encoded protocol frame (protocol/ codec). Frames are
-    /// session-encrypted by the session layer before reaching the radio.
+    /// Send one encoded protocol frame (protocol/ codec) on the control
+    /// channel. Frames are session-encrypted by the session layer
+    /// before reaching the radio.
     func send(frame: Data) async throws
+    /// Send on a scheduling channel (docs/ble-gatt.md): sealed
+    /// media_chunk frames are bulk; everything else is control, so
+    /// cancel/stop_speech can overtake a fragmenting bulk frame.
+    func send(frame: Data, channel: BLEChannel) async throws
     /// Stream of decoded inbound frames. Ends on disconnect.
     var inboundFrames: AsyncStream<Data> { get }
     var state: DeviceState { get async }
+}
+
+extension GlassesLink {
+    public func send(frame: Data, channel: BLEChannel) async throws {
+        // Default for links without channel scheduling. The
+        // CoreBluetooth central overrides this with real channels.
+        _ = channel
+        try await send(frame: frame)
+    }
 }

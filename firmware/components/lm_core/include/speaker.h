@@ -14,6 +14,13 @@
  * software. TODO(bench): measure SPL/leakage at the ear, set a safe cap
  * from measurements, check amp pop and idle current (no SD_MODE control
  * pin in the current pin plan).
+ *
+ * Boundary: this module owns start/stop/gain-cap only. The playback ring,
+ * prebuffer, codec and transport live above it (audio_frame.h,
+ * docs/audio-pipeline.md); slot duplication lives below it (audio_bus).
+ * There is no other output device in firmware: stopping here is the
+ * whole fail-closed story on the glasses side, and the phone must never
+ * reroute answer speech to its own speaker (docs/audio-pipeline.md).
  */
 
 #define LM_SPEAKER_MAX_GAIN_PERCENT 70u /* TODO(bench): set from SPL data */

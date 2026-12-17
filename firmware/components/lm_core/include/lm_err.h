@@ -11,7 +11,8 @@ typedef enum {
     LM_ERR_DISCONNECTED = -4,  /* no authenticated phone link */
     LM_ERR_OVERHEATED = -5,    /* thermal placeholder input is asserted */
     LM_ERR_NOT_SUPPORTED = -6, /* not implemented / no hardware path yet */
-    LM_ERR_HW = -7             /* underlying driver reported a failure */
+    LM_ERR_HW = -7,            /* underlying driver reported a failure */
+    LM_ERR_AUTH_FAILED = -8    /* tag/signature verification failed */
 } lm_err_t;
 
 #endif /* LM_ERR_H */

@@ -4,10 +4,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* CRC-32 (IEEE 802.3, reflected, poly 0xEDB88320) for chunk integrity.
- * Pure logic, host-testable. protocol/constants.json specifies 4 CRC
- * bytes; TODO: verify the exact CRC variant/seed/final-xor against the
- * protocol codec test vectors before frames are exchanged for real. */
+/* CRC-32 (IEEE 802.3, reflected, poly 0xEDB88320, init/xorout
+ * 0xFFFFFFFF) -- the protocol frame trailer (protocol/README.md).
+ * Pure logic, host-testable; byte equality with the JS codec is pinned
+ * by firmware/host-tests/vectors/. CRC detects corruption only: it is
+ * not a MAC and gives no authenticity. */
 
 uint32_t lm_crc32(const uint8_t *data, size_t len);
 

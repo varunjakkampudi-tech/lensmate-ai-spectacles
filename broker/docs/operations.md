@@ -161,9 +161,10 @@ mkdir -p /root/backups
 
 ### Scheduled backup (Docker)
 
-The scripts are not copied into the broker image (it ships `src/` only), so
-run them from a host checkout of `broker/` in a throwaway Node container
-with the data volume mounted:
+The scripts are copied into the broker image (`src/` and `scripts/`), and
+the procedure below runs them from a host checkout of `broker/` in a
+throwaway Node container with the data volume mounted (this also works
+when the broker container itself is stopped or broken):
 
 ```bash
 0 3 * * * docker run --rm \
@@ -355,8 +356,9 @@ resetting daily/spend accounting is a deliberate, recorded decision.
   (no client error code, no latency split, no estimate flag).
 - Restore cannot detect a running broker (no lock file) and does not set
   file ownership for the broker user; both are manual runbook steps.
-- Backup/restore scripts are not inside the Docker image; the Docker path
-  runs them from a host checkout in a throwaway container.
+- Backup/restore on the Docker path runs from a host checkout in a
+  throwaway container (the scripts are also inside the image, but the
+  host-checkout form works even when the broker container is broken).
 - Single host, single process: host loss = downtime until restored
   elsewhere from backup + env secrets held by the owner. Per-minute limits
   reset on restart (daily/spend accounting is durable).

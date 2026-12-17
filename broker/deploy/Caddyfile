@@ -7,7 +7,9 @@ broker.example.com {
 	encode zstd gzip
 
 	request_body {
-		max_size 8MB
+		# 8MiB = 8388608 bytes, matching BROKER_MAX_BODY_BYTES. Plain 8MB
+		# would be 8000000 bytes and reject bodies the broker accepts.
+		max_size 8MiB
 	}
 
 	header {
