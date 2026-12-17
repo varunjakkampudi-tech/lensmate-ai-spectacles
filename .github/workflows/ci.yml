@@ -47,7 +47,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build firmware with ESP-IDF
-        run: firmware/scripts/build-idf.sh
+        run: |
+          chmod +x firmware/scripts/*.sh
+          firmware/scripts/build-idf.sh
       - name: Upload firmware binary (inspection only, do not flash blind)
         uses: actions/upload-artifact@v4
         with:
