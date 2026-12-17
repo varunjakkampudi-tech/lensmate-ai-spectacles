@@ -23,7 +23,7 @@ saves, or sends to the cloud.
 ## Privacy controls
 
 - Deliberate capture only.
-- Visible capture light whenever the camera or microphone is active.
+- No capture light.
 - Physical microphone mute.
 - Private glasses audio only; disconnect stops speech or switches to text, never the phone speaker.
 - Encrypted phone storage for saved photos, videos, and notes.

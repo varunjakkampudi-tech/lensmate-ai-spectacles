@@ -4,7 +4,7 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:
  * Software prototype of the LensMate interaction and privacy state machine.
  *
  * This deliberately models only behaviour that can be proven before buying
- * hardware: deliberate capture, capture-light ordering, physical-mute refusal,
+ * hardware: deliberate capture with no capture light, physical-mute refusal,
  * private-audio fail-closed playback, and encrypted remember/recall/delete.
  * It does not prove camera quality, microphone quality, radio reliability,
  * battery life, heat, or wearability.
@@ -97,7 +97,6 @@ export class LensMatePrototype {
     this.#privateAudio = privateAudio;
     this.#memory = memory;
     this.state = "idle";
-    this.captureLightOn = false;
     this.microphoneMuted = false;
     this.phoneSpeakerUsed = false;
   }
@@ -124,7 +123,6 @@ export class LensMatePrototype {
     }
 
     this.state = "capturing";
-    this.#setCaptureLight(true);
     this.#record("photo-captured");
     this.#record("question-recorded");
 
@@ -163,7 +161,6 @@ export class LensMatePrototype {
         phoneSpeakerUsed: false,
       };
     } finally {
-      this.#setCaptureLight(false);
       this.state = "idle";
     }
   }
@@ -188,11 +185,6 @@ export class LensMatePrototype {
 
   inspectEncryptedMemory(id) {
     return this.#memory.inspectEncryptedRecord(id);
-  }
-
-  #setCaptureLight(on) {
-    this.captureLightOn = on;
-    this.#record(on ? "capture-light-on" : "capture-light-off");
   }
 
   #record(event) {

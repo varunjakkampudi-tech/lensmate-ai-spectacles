@@ -4,7 +4,7 @@
 
 ```text
 Glasses
-  camera + microphone + speaker + controls + capture light + mic mute + battery
+  camera + microphone + speaker + controls + mic mute + battery
         |
         | authenticated wireless link
         v
@@ -26,7 +26,7 @@ AI provider
 - Camera for one-photo questions, photos, and short videos.
 - Microphone for deliberate questions and commands.
 - Speaker or bone-conduction output for private answers.
-- Visible capture light and physical microphone mute.
+- No capture light. Physical microphone mute.
 - Battery, USB-C charging, and battery-state reporting.
 - Authenticated wireless link for control, audio, and media transfer.
 
@@ -53,7 +53,7 @@ authentication, model allowlists, privacy rules, quotas, and spend limits. It is
 The glasses-to-phone protocol must support:
 
 - Pairing and authenticated sessions with replay protection.
-- Button/control events and capture-light state.
+- Button/control events and capture state.
 - Bounded voice request and answer audio.
 - Photo/video metadata and chunked transfer with integrity verification.
 - Acknowledgements, retry/resume, cancellation, and resource limits.

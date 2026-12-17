@@ -6,7 +6,7 @@
 - Do not add display, calls, messages, social posting, music controls, shopping, ambient listening, person
   recognition, or autonomous actions without explicit owner approval.
 - Deliberate capture only. No always-on recording or background camera use.
-- Capture light and physical microphone mute are product requirements, not optional features.
+- No capture light. Physical microphone mute is a product requirement, not an optional feature.
 - Never fall back from private glasses audio to the phone speaker.
 - Do not commit secrets, credentials, recordings, photos, videos, or personal data.
 - Do not claim hardware, battery, quality, latency, or comfort results without physical measurements.

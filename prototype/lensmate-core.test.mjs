@@ -20,7 +20,7 @@ function makePrototype({ connected = true, playback = { completed: true } } = {}
   return { prototype, privateAudio, played };
 }
 
-test("deliberate ask lights capture indicator before capture and plays privately", async () => {
+test("deliberate ask captures with no capture light and plays privately", async () => {
   const { prototype, played } = makePrototype();
 
   const result = await prototype.ask({
@@ -32,11 +32,7 @@ test("deliberate ask lights capture indicator before capture and plays privately
   assert.equal(result.delivery, "private-audio");
   assert.equal(result.phoneSpeakerUsed, false);
   assert.deepEqual(played, ["Answer to: What does that sign say?"]);
-  assert.ok(
-    prototype.events.indexOf("capture-light-on") <
-      prototype.events.indexOf("photo-captured"),
-  );
-  assert.equal(prototype.captureLightOn, false);
+  assert.equal(prototype.events.some((event) => event.includes("capture-light")), false);
   assert.equal(prototype.state, "idle");
 });
 
@@ -51,7 +47,6 @@ test("physical mute refuses the question before capture", async () => {
 
   assert.deepEqual(result, { ok: false, reason: "microphone-muted" });
   assert.equal(prototype.events.includes("photo-captured"), false);
-  assert.equal(prototype.captureLightOn, false);
 });
 
 test("missing private audio returns text and never uses phone speaker", async () => {

@@ -28,8 +28,6 @@ would stop the whole prototype.
 | 1 | [400 tie-point solderless breadboard](https://ashidhomestore.com/products/400-tie-points-solderless-breadboard) | Ashid Home Store | ₹46 ex-GST | Bench only; not part of wearable frame. |
 | 1 | [Dupont jumper combo, 20cm](https://ashidhomestore.com/products/20-cm-40-pin-dupont-cable-male-male-male-female-female-female-cable-combo) | Ashid Home Store | ₹190 ex-GST | M/M, M/F and F/F sets. |
 | 1 pack | [Tactile push buttons, 6×6×7mm, pack of 50](https://ashidhomestore.com/products/6x6x7mm-4-pin-micro-switch-push-button-pack-of-50) | Ashid Home Store | ₹85 ex-GST | Capture/ask button plus spares. |
-| 10 | [5mm red LED](https://ashidhomestore.com/products/5mm-led-red) | Ashid Home Store | ₹2.50 ex-GST each | Visible capture light plus spares. Final frame needs a brighter, outward-facing indicator. |
-| 1 pack | [220Ω 1/4W resistors](https://ashidhomestore.com/products/220-ohm-1-4-watt-resistor-pack-of-100) | Ashid Home Store | ₹50 ex-GST | Listing title/description disagree on pack quantity; either quantity is enough for the bench. |
 | 5 | [Mini SPDT slide switch](https://probots.co.in/mini-spdt-slide-switch-3-pin-pcb-mount.html) | Probots | ₹9 incl. GST each | Mic-power mute and spares. Do not use this small switch as the main battery switch without checking current rating and contact quality. |
 | 1 | [USB-A to USB-C data cable, 1m](https://probots.co.in/usb-a-to-usb-c-1-meter-type-c-cable-black.html) | Probots | ₹119 incl. GST | Flashing and charging. Skip if a known data cable is already available. |
 | 2m | [3mm heat-shrink tubing](https://probots.co.in/3-mm-heat-shrink-tube.html) | Probots | ₹20/m incl. GST | Insulate battery and speaker joints. |
@@ -50,8 +48,8 @@ would stop the whole prototype.
 Using two XIAO boards at the New India Innovations listed price and the quantities above:
 
 - Core electronics: ₹5,528.66 including GST where stated
-- Bench wiring and controls: ₹730.28 including Ashid GST at 18%
-- **Draft parts subtotal: ₹6,258.94 before shipping**
+- Bench wiring and controls: ₹641.78 including Ashid GST at 18%
+- **Draft parts subtotal: ₹6,170.44 before shipping**
 
 This is not a delivered total. Battery connector type, XIAO package contents, and shipping from each
 store still need final confirmation before payment.
@@ -68,7 +66,7 @@ Avoid D8–D10 initially because they share the microSD SPI bus.
 | D4 | GPIO5 | MAX98357A DIN data out |
 | D5 | GPIO6 | Capture/ask button to GND, internal pull-up |
 | D6 | GPIO43 | Mic-mute sense |
-| D7 | GPIO44 | Capture LED through 220Ω resistor |
+| D7 | GPIO44 | Spare |
 | D2 | GPIO3 | Spare; strapping pin, avoid during early bring-up |
 | D8–D10 | GPIO7–GPIO9 | Reserved for microSD SPI if later approved |
 
@@ -78,7 +76,7 @@ initialised; the wearable revision must remove or electrically disable any alway
 
 ## Bench pass condition
 
-One deliberate press lights the capture LED, captures one photo, records only the deliberate question,
+One deliberate press captures one photo with no capture light, records only the deliberate question,
 sends both to the phone, and plays the answer through the glasses speaker. Mute must produce no usable
 microphone audio. Disconnecting private audio must never leak speech through the phone speaker.
 “Remember this” must survive phone-app restart and support recall and deletion.

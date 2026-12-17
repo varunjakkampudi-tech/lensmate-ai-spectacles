@@ -13,7 +13,7 @@
 
 ## Phase 1 — Bench proof
 
-- [ ] Assemble camera, microphone, speaker, button, capture LED, mute, battery, and charging.
+- [ ] Assemble camera, microphone, speaker, button, mute, battery, and charging.
 - [ ] Implement minimal firmware for deliberate capture and controls.
 - [ ] Implement authenticated phone link for one photo and one voice question.
 - [ ] Return a private spoken answer through the glasses speaker.
@@ -31,7 +31,7 @@
 ## Phase 3 — Wearable spectacles
 
 - [ ] Move electronics into a wearable frame.
-- [ ] Tune camera position, speaker, microphone, controls, capture light, and mute.
+- [ ] Tune camera position, speaker, microphone, controls and mute.
 - [ ] Measure battery, heat, mass, fit, radio reliability, and extended wear.
 - [ ] Iterate frame and electronics until daily use is comfortable.
 

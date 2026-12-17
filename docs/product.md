@@ -27,8 +27,7 @@ speaker, and controls. The phone handles AI requests and encrypted storage.
 ## Privacy and safety
 
 - No always-on recording or background camera use.
-- Visible capture light whenever the camera or microphone is active. If the light cannot be confirmed,
-  capture is refused.
+- No capture light.
 - Physical microphone mute stops microphone input immediately.
 - The owner controls capture, saving, and cloud sending.
 - Unsaved media and request audio are not retained by default.
