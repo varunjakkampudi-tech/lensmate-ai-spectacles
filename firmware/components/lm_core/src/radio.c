@@ -93,9 +93,12 @@ lm_err_t lm_radio_forget_bonds(void) { return LM_ERR_NOT_SUPPORTED; }
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "nvs_flash.h"
-#include "store/config/ble_store_config.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+
+/* ESP-IDF provides ble_store_config_init() without a public header
+ * declaration; declare it here (same pattern as ESP-IDF examples). */
+void ble_store_config_init(void);
 
 static const char *TAG = "lm_radio";
 
