@@ -26,8 +26,11 @@ Glasses  --(1) wireless link-->  Phone  --(2) HTTPS-->  Broker  --(3) HTTPS-->  
    AES-256-GCM `sealed_frame`s with header-bound AAD and replay windows. There is no version 1
    plaintext session fallback; a peer without version 2 is refused. The codec enforces framing,
    bounds, and integrity (CRC per frame, SHA-256 per media object). Still missing before the link
-   carries real media: BLE/Wi-Fi transport binding, firmware implementation, on-device key storage,
-   auth rate limiting/expiry timing, and physical proof.
+   carries real media: BLE/Wi-Fi transport binding, on-device key storage,
+   auth rate limiting/expiry timing, and physical proof. On-device Ed25519 binds to the
+   pinned `espressif/libsodium` component (mbedTLS has none; `ed25519-decision.md`) and
+   fails closed with `LM_ERR_NOT_SUPPORTED` if that component is absent from the build;
+   it is wired but not yet ESP-IDF-compile- or hardware-proven.
 2. **Phone to broker.** Internet-facing. The broker authenticates a per-device token, requires
    explicit per-request cloud consent, bounds body/question/image size, and enforces quota and spend
    caps. TLS terminates at the reverse proxy; the broker itself binds to localhost only.
@@ -54,7 +57,7 @@ Glasses  --(1) wireless link-->  Phone  --(2) HTTPS-->  Broker  --(3) HTTPS-->  
 | Model identifies people or claims lie detection | System prompt forbids both; product rules forbid person-recognition features; claim checks require consent and cited sources and state uncertainty | Implemented in prompt/product rules; model behaviour sampled in tests, not guaranteed |
 | Bus answer sends owner to the wrong bus | Confirm only when visible route, location, and current route data agree; refuse on stale/missing/conflicting data | Logic implemented; live transit data source not yet integrated |
 | Secrets committed to the public repo | `.gitignore` for env/key material, repo check script scans for key-shaped strings, review rule: no secrets, captures, recordings, or personal data in source control | Implemented; scan is a safety net, not proof |
-| Supply-chain compromise of dependencies | Broker, protocol, PWA, and prototype use zero runtime npm dependencies; firmware uses ESP-IDF components only; CI runs the same checks as local | Implemented by construction; re-audit when dependencies are added |
+| Supply-chain compromise of dependencies | Broker, protocol, PWA, and prototype use zero runtime npm dependencies; firmware uses ESP-IDF/registry components only, crypto pinned exactly (`espressif/libsodium ==1.0.21`, `ed25519-decision.md`); CI runs the same checks as local | Implemented by construction; commit `dependencies.lock` after first IDF build and re-audit on every pin bump |
 
 ## Data handling rules
 
@@ -85,8 +88,10 @@ Glasses  --(1) wireless link-->  Phone  --(2) HTTPS-->  Broker  --(3) HTTPS-->  
 
 ## What is not yet proven
 
-- Wireless transport binding of the host-tested protocol v2 session crypto, firmware implementation,
-  on-device key storage, auth rate limiting/expiry timing, replay behaviour on a real radio, and
+- Wireless transport binding of the host-tested protocol v2 session crypto, on-device
+  Ed25519 (libsodium component wired; ESP-IDF compile, flash cost, and hardware vectors
+  still unproven — `ed25519-decision.md`), on-device key storage, auth rate
+  limiting/expiry timing, replay behaviour on a real radio, and
   jamming behaviour. (The v2 auth transcript does cover both ephemeral keys; that part is
   host-implemented and tested, not yet proven on hardware.)
 - Physical mute cutting microphone power, speaker leakage, and private-route behaviour on real calls
@@ -96,3 +101,5 @@ Glasses  --(1) wireless link-->  Phone  --(2) HTTPS-->  Broker  --(3) HTTPS-->  
 
 Each item maps to a check in [`acceptance.md`](acceptance.md) or the release checklist. Until then,
 LensMate is a development system, not a finished private product.
+
+See also: [identity key storage](identity-key-storage.md) and [Ed25519 component decision](ed25519-decision.md).

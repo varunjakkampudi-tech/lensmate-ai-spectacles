@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml)
 ![Status](https://img.shields.io/badge/status-software%20foundation%20complete-blue)
-![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-49%25-orange)
+![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-52%25-orange)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
 Wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something matters, say “remember this” and ask for the photo or note later.
@@ -71,7 +71,7 @@ flowchart TD
 
 ## Verified status
 
-**Deployment readiness: 49%.** Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
+**Deployment readiness: 52%.** Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
 
 | Area | Status |
 | --- | --- |
@@ -80,7 +80,7 @@ flowchart TD
 | AI broker | Implemented, hardened, ops tooling, TLS runbook, local mock dry-run verified; container build not yet verified |
 | Real OpenRouter vision answer | Verified with `openai/gpt-4o-mini` |
 | Phone companion | PWA real-browser E2E/a11y tested; iOS scaffold incl. CoreBluetooth central structure + transit adapter; not device-verified |
-| Firmware | ESP-IDF compile verified in CI (262 KB artifact); C codec/session-crypto boundary, NimBLE radio + audio pipeline structured; not flashed, Ed25519 component pending |
+| Firmware | ESP-IDF compile verified in CI (262 KB artifact); C codec/session-crypto boundary, NimBLE radio + audio pipeline structured; not flashed, Ed25519 libsodium component wired but not device-proven |
 | Physical spectacles | Not built yet |
 | Broker deployment | Not deployed yet |
 | Native companion | iOS Swift package scaffold; not compiled/device-verified yet |

@@ -58,8 +58,14 @@ CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 # Watchdog: keep task WDT on. TODO(bench): feed points in long transfers.
 CONFIG_ESP_TASK_WDT_EN=y
 
-# Security placeholders, deliberately NOT enabled in this skeleton:
-# secure boot and flash encryption need a key-management/OTA design and
-# eFuse decisions that are one-way. TODO(security): design before enabling.
+# Security placeholders, deliberately NOT enabled in this skeleton.
+# Design: docs/identity-key-storage.md. Flash encryption alone does NOT
+# encrypt NVS (identity seed + NimBLE bonds live there); NVS encryption
+# (HMAC scheme recommended) + flash encryption release mode + secure
+# boot v2 are one provisioning step with one-way eFuse decisions, and
+# signed OTA must exist first. Until then the identity store refuses
+# to persist a seed (bench plaintext opt-in is a compile-time macro
+# kept out of committed config by scripts/check-invariants.sh).
 # CONFIG_SECURE_BOOT=y
 # CONFIG_SECURE_FLASH_ENC_ENABLED=y
+# CONFIG_NVS_ENCRYPTION=y

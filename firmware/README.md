@@ -37,9 +37,12 @@ Pin plan source: [`../hardware/bom.md`](../hardware/bom.md).
   backend** in `host-tests/test_crypto_openssl.c` — never linked into
   firmware. On device, primitives bind to ESP-IDF/mbedTLS PSA Crypto
   under `#ifdef ESP_PLATFORM` (compile-unverified, see above), except
-  Ed25519, which mbedTLS does not provide: those ops fail closed with
-  `LM_ERR_NOT_SUPPORTED` until a vetted Ed25519 component is chosen, so
-  the handshake cannot complete on device yet. Still missing: BLE/Wi-Fi
+  Ed25519, which mbedTLS does not provide: it binds to the pinned
+  `espressif/libsodium` registry component (`==1.0.21`, sign/verify
+  only; `../docs/ed25519-decision.md`) through
+  `src/lm_ed25519_sodium.c`. If that component is absent from the
+  build, those ops fail closed with `LM_ERR_NOT_SUPPORTED` and the
+  handshake cannot complete — no fallback scheme. Still missing: BLE/Wi-Fi
   transport binding, per-type JSON field encode/validation (the codec
   checks framing + flat-JSON structure only), identity key storage, and
   radio send paths, which fail closed until then. C constants in
@@ -60,12 +63,13 @@ firmware/
   components/lm_core/
     include/                module headers (board_config.h is the pin plan)
     src/                    pure logic + ESP_PLATFORM-guarded hardware code
-    idf_component.yml       espressif/esp32-camera dependency (unverified pin)
+    idf_component.yml       esp32-camera + libsodium (Ed25519) dependencies
     CMakeLists.txt
   host-tests/
     test_main.c             plain-assert tests, no framework
     test_protocol.c         protocol v2 codec/session-construction tests
-    test_crypto_openssl.c   TEST-ONLY OpenSSL backend + JS vector proof
+    test_crypto_openssl.c   TEST-ONLY OpenSSL backend + JS/RFC 8032 vectors
+    test_ed25519_sodium.c   production Ed25519 glue vs system libsodium
     vectors/                JS-generated cross-language fixtures
     Makefile / CMakeLists.txt
   scripts/
@@ -296,8 +300,10 @@ development evidence, not acceptance proof.
 - First ESP-IDF compile (script + CI proposal ready, never run);
   esp32-camera exact resolved version until `dependencies.lock` is
   committed; PSRAM boot behaviour on the delivered board.
-- Ed25519 component for device (mbedTLS has none; handshake fails closed
-  until chosen), identity key storage, JSON field layer, transport
+- Ed25519 on device: libsodium component chosen and wired
+  (`../docs/ed25519-decision.md`) but ESP-IDF compile, flash cost,
+  timing, and hardware vectors unproven; identity key storage, JSON
+  field layer, transport
   binding; BLE vs Wi-Fi transfer decision; answer-audio
   format/resampling.
 - Video feasibility/quality on ESP32-S3 (main technical risk; not

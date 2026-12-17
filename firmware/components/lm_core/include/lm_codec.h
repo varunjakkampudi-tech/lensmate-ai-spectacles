@@ -24,7 +24,8 @@
  * nested objects, no duplicate top-level keys), matching the JS codec's
  * structural checks. Per-type field validation (required/unknown fields,
  * enums, ranges, cross-field rules in codec.mjs VALIDATORS) is NOT done
- * here: the caller must validate fields before acting on a payload, and
+ * here: the caller must run lm_json_validate_payload() (lm_json_validate.h)
+ * before acting on a payload, and
  * must never treat "framing-valid" as "authenticated" or "authorised".
  * Session traffic must additionally arrive sealed (lm_session_crypto.h);
  * a plaintext inner session frame parsed by this codec is not acceptable

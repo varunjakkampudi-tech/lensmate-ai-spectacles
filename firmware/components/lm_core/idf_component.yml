@@ -5,5 +5,20 @@
 # espressif/esp32-camera 2.1.8 (registry latest, checked 2026-12-17)
 # supports ESP32-S3 and OV2640/OV3660/OV5640. Not yet compile-verified
 # in this repo; scripts/build-idf.sh is the check.
+#
+# espressif/libsodium: Ed25519 only (mbedTLS has none). Decision,
+# alternatives, and risks: docs/ed25519-decision.md. Registry latest
+# was 1.0.21 when checked 2026-12-18 (ESP-IDF >=4.2, ISC license);
+# upstream libsodium has since published 1.0.22, so re-check the
+# registry before release and bump deliberately -- the exact pin is
+# intentional for a crypto dependency (no silent upgrades; the
+# lockfile then records the resolved archive). Default `require:
+# private` is what we want: the component manager adds it as a
+# private requirement of lm_core, which puts <sodium.h> on the
+# include path for src/lm_ed25519_sodium.c. It is deliberately not
+# in CMakeLists REQUIRES, so a build with the component manager
+# disabled still compiles and Ed25519 fails closed with
+# LM_ERR_NOT_SUPPORTED instead of linking a substitute.
 dependencies:
   espressif/esp32-camera: "^2.1.0"
+  espressif/libsodium: "==1.0.21"

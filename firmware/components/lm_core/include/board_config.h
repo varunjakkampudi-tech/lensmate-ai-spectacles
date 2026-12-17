@@ -132,9 +132,10 @@ _Static_assert(LM_LOCAL_MEDIA_STORAGE_ENABLED == 0, "no local media storage in v
 
 /* INMP441 L/R pin selects the I2S slot. Bench plan assumes L/R tied to GND
  * (left slot). The other slot is tri-stated by the mic; the datasheet asks
- * for a 100 kohm pulldown on SD, which is not in the BOM yet.
+ * for a 100 kohm pulldown on SD, now in the BOM (hardware/bom.md, one per
+ * mic module, fitted at the mic end of the SD line).
  * TODO(bench): verify L/R wiring (wrong slot = silence), check whether the
- * delivered breakout already pulls SD down, add the pulldown if not. */
+ * delivered breakout already pulls SD down before fitting a second one. */
 #define LM_MIC_SLOT_IS_LEFT 1 /* TODO(bench): verify L/R wiring */
 
 /* INMP441 outputs zeros for the first 2^18 SCK cycles after power is

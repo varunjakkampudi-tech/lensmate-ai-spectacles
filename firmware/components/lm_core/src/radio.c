@@ -92,7 +92,6 @@ lm_err_t lm_radio_forget_bonds(void) { return LM_ERR_NOT_SUPPORTED; }
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
-#include "nvs_flash.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
@@ -451,15 +450,13 @@ static void host_task(void *param)
 
 lm_err_t lm_radio_init(void)
 {
-    /* NVS holds bonding keys. Never erase it silently: a full or
+    /* Precondition: app_main already called nvs_flash_init() (single
+     * NVS owner; identity store and NimBLE bonds share the default NVS
+     * partition). NVS is never erased silently here: a full or
      * version-mismatched NVS is a bench/recovery decision, not
-     * something firmware does to a paired device on boot.
-     * TODO(bench): NVS init ownership (app vs radio). */
-    esp_err_t err = nvs_flash_init();
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "nvs init failed: %d", (int)err);
-        return LM_ERR_HW;
-    }
+     * something firmware does to a paired device on boot. Factory
+     * reset (lm_identity_store.h) is the only erase path. */
+    esp_err_t err = ESP_OK;
     if (!lm_ble_rx_init(&s_rx_control, LM_BLE_CHANNEL_CONTROL,
                         s_rx_control_buf, sizeof(s_rx_control_buf)) ||
         !lm_ble_rx_init(&s_rx_bulk, LM_BLE_CHANNEL_BULK, s_rx_bulk_buf,

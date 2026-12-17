@@ -3,6 +3,12 @@
 # saved media belongs in encrypted phone storage (storage_none module).
 # No OTA partitions in this skeleton; add ota_0/ota_1 + otadata with a
 # signed-update design before any field update path exists.
+# The nvs partition holds the identity record (lm_identity namespace)
+# and NimBLE bonds. It is plaintext today: flash encryption would not
+# encrypt it anyway (NVS needs CONFIG_NVS_ENCRYPTION; HMAC scheme needs
+# no nvs_keys partition, flash-encryption scheme would add a 4 KB
+# nvs_keys partition flagged encrypted). See
+# docs/identity-key-storage.md before changing this table.
 # 8 MB flash per Seeed wiki spec for the Sense (16 MB is the Plus variant).
 # Name,     Type, SubType, Offset,   Size,     Flags
 nvs,        data, nvs,     0x9000,   0x6000,

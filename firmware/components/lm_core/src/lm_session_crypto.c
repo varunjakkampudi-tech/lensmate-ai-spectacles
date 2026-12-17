@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "lm_crc.h"
+#include "lm_ed25519_sodium.h"
 
 /* Domain strings are wire constants (protocol/src/session.mjs). Changing
  * any of them is a protocol version change. */
@@ -1112,14 +1113,18 @@ void lm_handshake_abort(lm_handshake_t *handshake)
 
 /* -------------------------------------------------- platform backend */
 /*
- * ESP_PLATFORM: ESP-IDF/mbedTLS PSA Crypto. Standard primitives only;
- * nothing hand-rolled. mbedTLS provides SHA-256, HKDF-SHA256,
- * AES-256-GCM, X25519 (Montgomery ECDH) and a CSPRNG seeded from the
- * ESP32-S3 hardware RNG by ESP-IDF. It does NOT provide Ed25519, so
- * those two ops fail closed with LM_ERR_NOT_SUPPORTED until a vetted
- * Ed25519 component (for example libsodium) is selected and reviewed;
- * the handshake cannot complete on device until then. Do not substitute
- * another signature scheme: the protocol fixes Ed25519.
+ * ESP_PLATFORM: ESP-IDF/mbedTLS PSA Crypto + libsodium Ed25519.
+ * Standard primitives only; nothing hand-rolled or vendored. mbedTLS
+ * provides SHA-256, HKDF-SHA256, AES-256-GCM, X25519 (Montgomery
+ * ECDH) and a CSPRNG seeded from the ESP32-S3 hardware RNG by
+ * ESP-IDF. It does NOT provide Ed25519, so that one primitive binds
+ * to libsodium (espressif/libsodium managed component, pinned in
+ * idf_component.yml; docs/ed25519-decision.md) through
+ * lm_ed25519_sodium.c. Libsodium is used for deterministic
+ * sign/verify only -- never its RNG. If the component is absent from
+ * the build, those two ops fail closed with LM_ERR_NOT_SUPPORTED and
+ * the handshake cannot complete. Do not substitute another signature
+ * scheme: the protocol fixes Ed25519.
  *
  * Host: no platform backend. lm_crypto_platform_ops() returns NULL and
  * callers must inject ops (host tests use an OpenSSL backend that lives
@@ -1311,12 +1316,7 @@ static lm_err_t esp_ed25519_sign(void *ctx, const uint8_t seed[32],
                                  uint8_t signature_out[64])
 {
     (void)ctx;
-    (void)seed;
-    (void)message;
-    (void)message_len;
-    (void)signature_out;
-    /* mbedTLS has no Ed25519. Fail closed; see backend header. */
-    return LM_ERR_NOT_SUPPORTED;
+    return lm_ed25519_sodium_sign(seed, message, message_len, signature_out);
 }
 
 static lm_err_t esp_ed25519_verify(void *ctx, const uint8_t public_key[32],
@@ -1324,11 +1324,8 @@ static lm_err_t esp_ed25519_verify(void *ctx, const uint8_t public_key[32],
                                    const uint8_t signature[64])
 {
     (void)ctx;
-    (void)public_key;
-    (void)message;
-    (void)message_len;
-    (void)signature;
-    return LM_ERR_NOT_SUPPORTED;
+    return lm_ed25519_sodium_verify(public_key, message, message_len,
+                                    signature);
 }
 
 static lm_err_t esp_random(void *ctx, uint8_t *out, size_t len)
@@ -1357,7 +1354,19 @@ const lm_crypto_ops_t *lm_crypto_platform_ops(void)
 
 lm_err_t lm_crypto_platform_init(void)
 {
-    return psa_map(psa_crypto_init());
+    lm_err_t err = psa_map(psa_crypto_init());
+    if (err != LM_OK) {
+        return err;
+    }
+    /* Absent libsodium is not an init failure: PSA ops still work and
+     * Ed25519 fails closed per-op. A present-but-broken libsodium is. */
+    err = lm_ed25519_sodium_init();
+    return err == LM_ERR_NOT_SUPPORTED ? LM_OK : err;
+}
+
+bool lm_crypto_platform_ed25519_available(void)
+{
+    return lm_ed25519_sodium_available();
 }
 
 #else /* host: no production backend, fail closed */
@@ -1370,6 +1379,11 @@ const lm_crypto_ops_t *lm_crypto_platform_ops(void)
 lm_err_t lm_crypto_platform_init(void)
 {
     return LM_ERR_NOT_SUPPORTED;
+}
+
+bool lm_crypto_platform_ed25519_available(void)
+{
+    return false;
 }
 
 #endif /* ESP_PLATFORM */

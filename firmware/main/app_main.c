@@ -1,26 +1,45 @@
 /*
  * LensMate glasses firmware entry point (ESP-IDF, ESP32-S3).
  *
- * Skeleton status: NOT yet compiled with ESP-IDF and NOT run on hardware.
- * The state machine and pure logic are host-tested (firmware/host-tests);
- * this glue, the radio protocol, and every hardware path still need bench
- * bring-up in the order given in firmware/README.md.
+ * This file is only the ESP-IDF glue: NVS ownership, identity-store
+ * load, radio callback latching, hardware-backed lm_app_ops_t, and the
+ * poll loop. Every decision that can be made without hardware lives in
+ * lm_app.c / state_machine.c and is host-tested (firmware/host-tests).
  *
- * Fail-closed by construction: boot state is muted + disconnected, radio
- * send paths return LM_ERR_NOT_SUPPORTED until pairing/auth/protocol are
- * implemented, and any hardware error feeds LM_EVENT_ERROR_OCCURRED.
+ * Honest status: NOT yet compiled with ESP-IDF in this environment and
+ * NOT run on hardware. The protocol layer above the radio does not
+ * exist yet, so session_ready is never asserted, send ops fail closed,
+ * and capture is refused as disconnected outside the bench-only
+ * LM_BENCH_UNSAFE_FORCE_CONNECTED build. Identity storage boundary:
+ * lm_identity_store.h + docs/identity-key-storage.md; on the current
+ * bench config (no NVS encryption) saving an identity is refused
+ * unless LM_IDENTITY_ALLOW_PLAINTEXT_BENCH is explicitly defined for a
+ * disposable bench identity.
+ *
+ * Fail-closed by construction: boot state is muted + disconnected, the
+ * physical mute switch cuts INMP441 VDD and its sense pin is polled
+ * first-class every iteration, no capture light exists or is driven,
+ * and any hardware/protocol failure tears the session down through
+ * LM_EVENT_ERROR_OCCURRED (lm_app.c).
  */
+#ifdef ESP_PLATFORM
+
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
+#include "esp_err.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs_flash.h"
 
 #include "board.h"
 #include "button.h"
 #include "camera.h"
+#include "lm_app.h"
+#include "lm_identity_store.h"
 #include "mic.h"
 #include "mute.h"
 #include "power.h"
@@ -30,204 +49,341 @@
 
 static const char *TAG = "lensmate";
 
-static lm_sm_t s_sm;
-static lm_button_t s_button;
-static lm_battery_classifier_t s_battery;
-static uint32_t s_state_entered_ms = 0;
+static lm_app_t s_app;
+static lm_identity_store_t s_identity_store;
+static bool s_identity_store_ready = false;
+static bool s_has_local_identity = false;
+static bool s_has_paired_peer = false;
+static bool s_video_started = false;
 
-/* Per-state watchdog budgets. TODO(bench): tune from measured transfer /
- * answer latency; these are placeholders that only guarantee the machine
- * eventually returns to IDLE instead of hanging in a capture state. */
-static uint32_t state_timeout_ms(lm_state_t state)
-{
-    switch (state) {
-    case LM_STATE_ASKING: return 5000;
-    case LM_STATE_RECORDING_QUESTION: return 35000; /* 30 s question + slack */
-    case LM_STATE_CAPTURING: return 10000;
-    case LM_STATE_PHOTO: return 10000;
-    case LM_STATE_VIDEO: return 65000; /* 60 s video + slack */
-    case LM_STATE_SENDING: return 60000;
-    case LM_STATE_WAITING_ANSWER: return 60000;
-    case LM_STATE_PLAYING: return 70000;
-    default: return 0; /* IDLE / ERROR / LOW_BATTERY: no watchdog */
-    }
-}
+/* Latched by the NimBLE host-task callback (must not block there);
+ * consumed by the poll loop, which owns all state-machine work. */
+static volatile bool s_radio_link_down = false;
+static volatile bool s_radio_transport_error = false;
 
 static uint32_t now_ms(void)
 {
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-static void dispatch(lm_event_t event); /* forward: execute may dispatch */
+/* ------------------------------------------------------- radio latch */
 
-/* Execute state-machine actions. Data paths (question audio buffering,
- * media chunking, answer streaming) are TODO(protocol): until the radio
- * protocol is reconciled and implemented, send actions fail closed. */
-static void execute_actions(uint32_t actions)
+static void on_radio_event(lm_radio_event_t event, void *ctx)
 {
-    if (actions == LM_ACTION_NONE) {
-        return;
-    }
-    ESP_LOGI(TAG, "state=%s actions=0x%lx", lm_state_name(s_sm.state),
-             (unsigned long)actions);
-
-    if (actions & LM_ACTION_START_RECORD) {
-        if (lm_mic_start(s_sm.muted) != LM_OK) {
-            dispatch(LM_EVENT_ERROR_OCCURRED);
-            return;
-        }
-        /* TODO(protocol): stream/buffer question audio in bounded chunks;
-         * poll mute between reads and dispatch LM_EVENT_MUTE_ON on change. */
-    }
-    if (actions & LM_ACTION_STOP_RECORD) {
-        lm_mic_stop();
-    }
-    if (actions & LM_ACTION_CAPTURE_PHOTO) {
-        /* Frame handling (RAM buffer + chunked send) is TODO(protocol). */
-        lm_err_t err = lm_camera_capture_photo(NULL, NULL);
-        if (err == LM_ERR_INVALID) {
-            ESP_LOGW(TAG, "photo capture not wired yet (skeleton)");
-        }
-    }
-    if (actions & LM_ACTION_START_VIDEO) {
-        if (lm_camera_start_video() != LM_OK) {
-            dispatch(LM_EVENT_ERROR_OCCURRED);
-            return;
-        }
-    }
-    if (actions & LM_ACTION_STOP_VIDEO) {
-        lm_camera_stop_video();
-    }
-    if (actions & (LM_ACTION_SEND_REQUEST | LM_ACTION_SEND_MEDIA)) {
-        /* Fail closed: no authenticated protocol implementation yet. */
-        ESP_LOGW(TAG, "send path not implemented; failing closed");
-        dispatch(LM_EVENT_ERROR_OCCURRED);
-        return;
-    }
-    if (actions & LM_ACTION_START_PLAYBACK) {
-        if (lm_speaker_start() != LM_OK) {
-            dispatch(LM_EVENT_ERROR_OCCURRED);
-            return;
-        }
-        /* TODO(protocol): stream answer audio; stop on disconnect/cancel. */
-    }
-    if (actions & LM_ACTION_STOP_PLAYBACK) {
-        lm_speaker_stop();
-    }
-    if (actions & LM_ACTION_DISCARD_RECORDING) {
-        /* TODO(protocol): drop buffered question audio from RAM. */
-        ESP_LOGI(TAG, "discarded unsaved recording");
-    }
-    if (actions & LM_ACTION_DISCARD_MEDIA) {
-        /* TODO(protocol): drop buffered media from RAM; nothing was
-         * persisted locally (storage_none). */
-        ESP_LOGI(TAG, "discarded unsaved media");
-    }
-    if (actions & LM_ACTION_REFUSE_MUTED) {
-        ESP_LOGI(TAG, "refused: microphone muted");
-        /* TODO(bench): short private refusal tone via speaker, measured
-         * for leakage; never any light. */
-    }
-    if (actions & LM_ACTION_REFUSE_LOW_BATTERY) {
-        ESP_LOGI(TAG, "refused: low battery");
-    }
-    if (actions & LM_ACTION_REFUSE_DISCONNECTED) {
-        ESP_LOGI(TAG, "refused: phone not connected");
-    }
-    if (actions & LM_ACTION_REFUSE_OVERHEATED) {
-        ESP_LOGI(TAG, "refused: overheated");
-    }
-    if (actions & LM_ACTION_REFUSE_BUSY) {
-        ESP_LOGI(TAG, "refused: busy");
+    (void)ctx;
+    switch (event) {
+    case LM_RADIO_EVENT_LINK_DOWN:
+        s_radio_link_down = true;
+        break;
+    case LM_RADIO_EVENT_TRANSPORT_ERROR:
+        s_radio_transport_error = true;
+        break;
+    case LM_RADIO_EVENT_LINK_ENCRYPTED:
+    case LM_RADIO_EVENT_MTU_CHANGED:
+        /* BLE link state is not a protocol session: nothing here may
+         * mark the glasses connected for capture (radio.h). */
+        break;
     }
 }
 
-static void dispatch(lm_event_t event)
+static void on_radio_frame(lm_ble_channel_t channel, const uint8_t *frame,
+                           size_t len, void *ctx)
 {
-    lm_state_t before = s_sm.state;
-    uint32_t actions = lm_sm_handle(&s_sm, event);
-    if (s_sm.state != before) {
-        s_state_entered_ms = now_ms();
-        ESP_LOGI(TAG, "%s --%s--> %s", lm_state_name(before),
-                 lm_event_name(event), lm_state_name(s_sm.state));
+    (void)frame; /* unvalidated wire data: never log contents */
+    (void)ctx;
+    /* TODO(protocol): hand to the protocol layer (hello/pairing/auth,
+     * sealed session frames). Until it exists, frames are dropped and
+     * no session can become ready, so capture stays refused. */
+    ESP_LOGW(TAG, "dropping %u-byte frame on channel %d: no protocol layer",
+             (unsigned)len, (int)channel);
+}
+
+/* --------------------------------------------------------- app ops */
+
+static lm_err_t op_mic_start(void *ctx, bool muted)
+{
+    (void)ctx;
+    /* lm_mic_start refuses independently when muted; the physical
+     * switch cutting INMP441 VDD is the primary guarantee. */
+    return lm_mic_start(muted);
+}
+
+static lm_err_t op_mic_stop(void *ctx)
+{
+    (void)ctx;
+    return lm_mic_stop();
+}
+
+static lm_err_t op_speaker_start(void *ctx)
+{
+    (void)ctx;
+    return lm_speaker_start();
+}
+
+static lm_err_t op_speaker_stop(void *ctx)
+{
+    (void)ctx;
+    return lm_speaker_stop();
+}
+
+static void on_photo_frame(const uint8_t *jpeg, size_t len, void *ctx)
+{
+    (void)jpeg;
+    size_t *len_out = (size_t *)ctx;
+    *len_out = len;
+    /* TODO(protocol): copy the frame into a bounded PSRAM buffer for
+     * chunked send. Until the send path exists the frame is dropped
+     * here and send_request/send_media fail closed, so the session
+     * ends in ERROR instead of pretending the photo was delivered. */
+}
+
+static lm_err_t op_capture_photo(void *ctx)
+{
+    (void)ctx;
+    size_t jpeg_len = 0;
+    lm_err_t err = lm_camera_capture_photo(on_photo_frame, &jpeg_len);
+    if (err == LM_OK) {
+        ESP_LOGI(TAG, "captured photo (%u bytes, not yet sendable)",
+                 (unsigned)jpeg_len);
     }
-    execute_actions(actions);
-    /* Ask session setup is currently trivial; when radio session setup
-     * exists, SESSION_READY must wait for it. Mute is re-checked in the SM. */
-    if (s_sm.state == LM_STATE_ASKING) {
-        dispatch(LM_EVENT_SESSION_READY);
+    return err;
+}
+
+static lm_err_t op_video_start(void *ctx)
+{
+    (void)ctx;
+    lm_err_t err = lm_camera_start_video(); /* NOT_SUPPORTED skeleton */
+    s_video_started = err == LM_OK;
+    return err;
+}
+
+static lm_err_t op_video_stop(void *ctx)
+{
+    (void)ctx;
+    if (!s_video_started) {
+        return LM_OK; /* teardown of a video that never started */
     }
+    s_video_started = false;
+    return lm_camera_stop_video();
+}
+
+static lm_err_t op_send_request(void *ctx)
+{
+    (void)ctx;
+    /* Fail closed: no authenticated protocol implementation yet. */
+    ESP_LOGW(TAG, "send_request not implemented; failing closed");
+    return LM_ERR_NOT_SUPPORTED;
+}
+
+static lm_err_t op_send_media(void *ctx)
+{
+    (void)ctx;
+    ESP_LOGW(TAG, "send_media not implemented; failing closed");
+    return LM_ERR_NOT_SUPPORTED;
+}
+
+static void op_discard_recording(void *ctx)
+{
+    (void)ctx;
+    /* TODO(protocol): zeroize/drop buffered question audio. Nothing is
+     * buffered yet (no audio task), and nothing is persisted locally. */
+    ESP_LOGI(TAG, "discarded unsaved recording");
+}
+
+static void op_discard_media(void *ctx)
+{
+    (void)ctx;
+    ESP_LOGI(TAG, "discarded unsaved media");
+}
+
+static void op_refuse(void *ctx, uint32_t reason_action)
+{
+    (void)ctx;
+    const char *reason = "busy";
+    if (reason_action == LM_ACTION_REFUSE_MUTED) {
+        reason = "microphone muted";
+    } else if (reason_action == LM_ACTION_REFUSE_LOW_BATTERY) {
+        reason = "low battery";
+    } else if (reason_action == LM_ACTION_REFUSE_DISCONNECTED) {
+        reason = "phone not connected";
+    } else if (reason_action == LM_ACTION_REFUSE_OVERHEATED) {
+        reason = "overheated";
+    }
+    ESP_LOGI(TAG, "refused: %s", reason);
+    /* TODO(bench): short private refusal tone via speaker, measured
+     * for leakage; never any light. */
+}
+
+static const lm_app_ops_t k_ops = {
+    .ctx = NULL,
+    .mic_start = op_mic_start,
+    .mic_stop = op_mic_stop,
+    .speaker_start = op_speaker_start,
+    .speaker_stop = op_speaker_stop,
+    .capture_photo = op_capture_photo,
+    .video_start = op_video_start,
+    .video_stop = op_video_stop,
+    .send_request = op_send_request,
+    .send_media = op_send_media,
+    .discard_recording = op_discard_recording,
+    .discard_media = op_discard_media,
+    .refuse = op_refuse,
+};
+
+/* ------------------------------------------------------------- boot */
+
+/* app_main is the single NVS owner: identity store and NimBLE bond
+ * storage both live in the default NVS partition and both assume this
+ * ran first. Never erase NVS silently on a version/full error: that
+ * would destroy identity + bonds on boot (docs/identity-key-storage.md
+ * factory-reset procedure is the only erase path). */
+static bool init_nvs(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs init failed: %d; identity/radio unavailable",
+                 (int)err);
+        return false;
+    }
+    return true;
+}
+
+static void init_identity_store(void)
+{
+    const lm_identity_backend_t *backend =
+        lm_identity_store_platform_backend();
+#ifdef LM_IDENTITY_ALLOW_PLAINTEXT_BENCH
+    /* Bench only: identity seed would persist to plaintext NVS.
+     * Disposable identity, never a production one; see design doc. */
+    ESP_LOGW(TAG, "BENCH BUILD: plaintext identity storage allowed");
+    const bool allow_plaintext = true;
+#else
+    const bool allow_plaintext = false;
+#endif
+    if (lm_identity_store_init(&s_identity_store, backend,
+                               allow_plaintext) != LM_OK) {
+        ESP_LOGE(TAG, "identity store unavailable; pairing disabled");
+        return;
+    }
+    s_identity_store_ready = true;
+    lm_identity_record_t record;
+    lm_err_t err = lm_identity_store_load(&s_identity_store, &record);
+    if (err == LM_OK) {
+        s_has_local_identity = record.has_local;
+        s_has_paired_peer = record.has_peer;
+    } else if (err == LM_ERR_NOT_FOUND) {
+        ESP_LOGI(TAG, "no stored identity yet (first pairing pending)");
+    } else {
+        /* Corrupt/unreadable: fail closed, do not auto-erase. Owner
+         * factory reset is the recovery path. */
+        ESP_LOGE(TAG, "stored identity unreadable (%d); pairing disabled",
+                 (int)err);
+    }
+    /* Seed is not needed until the pairing/session layer exists; do
+     * not keep it in RAM. Only the presence flags stay. */
+    lm_identity_record_zeroize(&record);
+    ESP_LOGI(TAG, "identity: local=%d peer=%d encrypted_at_rest=%d",
+             (int)s_has_local_identity, (int)s_has_paired_peer,
+             (int)backend->encrypted_at_rest);
+    /* TODO(owner): factory-reset gesture + confirmation, then call
+     * lm_identity_store_factory_reset with the radio quiesced and
+     * reboot. No gesture is wired yet: extra-long press already means
+     * video, and an accidental reset must be impossible in a pocket. */
+    (void)s_identity_store_ready;
 }
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "LensMate firmware skeleton starting");
-    lm_sm_init(&s_sm);
-    lm_button_init(&s_button);
-    lm_battery_classifier_init(&s_battery);
-    s_state_entered_ms = now_ms();
+    ESP_LOGI(TAG, "LensMate firmware starting");
+    lm_app_init(&s_app, now_ms());
+
+    bool nvs_ready = init_nvs();
+    if (nvs_ready) {
+        init_identity_store();
+    }
 
     if (lm_board_init() != LM_OK) {
         ESP_LOGE(TAG, "board init failed; staying fail-closed in IDLE");
     }
-    /* Radio stack init only; no connection is claimed. LM_EVENT_CONNECT is
-     * dispatched only when an authenticated session exists (TODO). */
-    if (lm_radio_init() != LM_OK) {
-        ESP_LOGW(TAG, "radio not ready (skeleton); captures will refuse");
+
+    if (nvs_ready) {
+        lm_radio_callbacks_t callbacks = {
+            .on_event = on_radio_event,
+            .on_frame = on_radio_frame,
+            .ctx = NULL,
+        };
+        lm_radio_set_callbacks(&callbacks);
+        if (lm_radio_init() != LM_OK) {
+            ESP_LOGW(TAG, "radio not ready; captures will refuse");
+        }
     }
 
-    /* Initial mute reading: machine boots muted, unmute only on evidence. */
-    dispatch(lm_mute_is_muted() ? LM_EVENT_MUTE_ON : LM_EVENT_MUTE_OFF);
-    /* No battery-sense pin yet: classifier starts at LOW, so video is
-     * refused until real readings exist. TODO(bench): sense divider. */
-    dispatch(LM_EVENT_BATTERY_LOW);
+    /* Initial inputs through the same poll path as steady state:
+     * mute from the sense pin (machine boots muted), battery LOW
+     * until a real reading exists (no sense divider yet, power.h),
+     * disconnected until a protocol session exists. */
+    lm_app_inputs_t inputs = {
+        .now_ms = now_ms(),
+        .muted = lm_mute_is_muted(),
+        .button_raw_pressed = false,
+        .battery_valid = false,
+        .battery_mv = 0,
+        .overheated = false,
+        .radio_link_down = false,
+        .radio_transport_error = false,
+        .session_ready = false,
+    };
+    lm_app_poll(&s_app, &inputs, &k_ops);
+    lm_app_dispatch(&s_app, LM_EVENT_BATTERY_LOW, now_ms(), &k_ops);
 
 #ifdef LM_BENCH_UNSAFE_FORCE_CONNECTED
-    /* BENCH ONLY: lets mic/camera/speaker paths be exercised before the
-     * radio protocol exists. Never define in a wearable/release build;
-     * remove once pairing/auth lands. */
+    /* BENCH ONLY: lets mic/camera/speaker paths be exercised before
+     * the radio protocol exists. Never define in a wearable/release
+     * build; check-invariants.sh keeps it out of committed config. */
     ESP_LOGW(TAG, "BENCH BUILD: forcing connected state (unsafe)");
-    dispatch(LM_EVENT_CONNECT);
+    s_app.ask_session_ready = true;
+    lm_app_dispatch(&s_app, LM_EVENT_CONNECT, now_ms(), &k_ops);
 #endif
 
+    lm_state_t logged_state = s_app.sm.state;
     while (true) {
-        uint32_t now = now_ms();
-
-        /* Mute is polled first, every iteration: mute-on must abort a
-         * recording with minimum latency. TODO(bench): measure latency;
-         * move to GPIO interrupt if polling is too slow. */
-        bool muted = lm_mute_is_muted();
-        if (muted != s_sm.muted) {
-            dispatch(muted ? LM_EVENT_MUTE_ON : LM_EVENT_MUTE_OFF);
-        }
-
-        switch (lm_button_sample(&s_button, lm_button_gpio_pressed(), now)) {
-        case LM_BUTTON_SHORT: dispatch(LM_EVENT_BUTTON_SHORT); break;
-        case LM_BUTTON_LONG: dispatch(LM_EVENT_BUTTON_LONG); break;
-        case LM_BUTTON_EXTRA_LONG: dispatch(LM_EVENT_BUTTON_EXTRA_LONG); break;
-        default: break;
-        }
-
         uint32_t millivolts = 0;
-        if (lm_power_read_mv(&millivolts) == LM_OK &&
-            lm_battery_classifier_update(&s_battery, millivolts)) {
-            dispatch(s_battery.level == LM_BATTERY_CRITICAL
-                         ? LM_EVENT_BATTERY_CRITICAL
-                     : s_battery.level == LM_BATTERY_LOW
-                         ? LM_EVENT_BATTERY_LOW
-                         : LM_EVENT_BATTERY_OK);
-        }
-        if (lm_power_overheated() != s_sm.overheated) {
-            dispatch(s_sm.overheated ? LM_EVENT_OVERHEAT_OFF
-                                     : LM_EVENT_OVERHEAT_ON);
-        }
+        bool battery_valid = lm_power_read_mv(&millivolts) == LM_OK;
 
-        uint32_t timeout = state_timeout_ms(s_sm.state);
-        if (timeout != 0 && (uint32_t)(now - s_state_entered_ms) >= timeout) {
-            ESP_LOGW(TAG, "watchdog timeout in %s", lm_state_name(s_sm.state));
-            dispatch(LM_EVENT_TIMEOUT);
+        inputs.now_ms = now_ms();
+        inputs.muted = lm_mute_is_muted(); /* every iteration, first */
+        inputs.button_raw_pressed = lm_button_gpio_pressed();
+        inputs.battery_valid = battery_valid;
+        inputs.battery_mv = millivolts;
+        inputs.overheated = lm_power_overheated();
+        inputs.radio_link_down = s_radio_link_down;
+        inputs.radio_transport_error = s_radio_transport_error;
+        s_radio_link_down = false;
+        s_radio_transport_error = false;
+        /* Protocol session level; false until the protocol layer
+         * authenticates and calls lm_radio_set_session_ready(true). */
+        inputs.session_ready = lm_radio_is_connected();
+#ifdef LM_BENCH_UNSAFE_FORCE_CONNECTED
+        inputs.session_ready = true; /* bench only, see above */
+#endif
+
+        lm_err_t err = lm_app_poll(&s_app, &inputs, &k_ops);
+        if (err != LM_OK) {
+            ESP_LOGW(TAG, "poll action failed: %d (state=%s)", (int)err,
+                     lm_state_name(s_app.sm.state));
+        }
+        if (inputs.radio_transport_error) {
+            /* Fragment violation: end the session, never resynchronise
+             * (radio.h). Disconnect after the SM teardown above. */
+            lm_radio_disconnect();
+        }
+        if (s_app.sm.state != logged_state) {
+            ESP_LOGI(TAG, "state=%s", lm_state_name(s_app.sm.state));
+            logged_state = s_app.sm.state;
         }
 
         vTaskDelay(pdMS_TO_TICKS(10)); /* TODO(bench): poll rate vs power */
     }
 }
+
+#endif /* ESP_PLATFORM */

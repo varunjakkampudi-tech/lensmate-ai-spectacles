@@ -35,6 +35,14 @@ check_absent "LM_BENCH_UNSAFE_FORCE_CONNECTED defined in config" \
     'LM_BENCH_UNSAFE_FORCE_CONNECTED' "$FW_DIR/sdkconfig.defaults" \
     "$FW_DIR/CMakeLists.txt" "$FW_DIR/main/CMakeLists.txt" \
     "$FW_DIR/components/lm_core/CMakeLists.txt"
+# Bench-only plaintext identity storage must never be defined in
+# committed config: without NVS encryption the identity seed is not
+# persisted at all (docs/identity-key-storage.md).
+check_absent "LM_IDENTITY_ALLOW_PLAINTEXT_BENCH defined in config" \
+    'LM_IDENTITY_ALLOW_PLAINTEXT_BENCH' "$FW_DIR/sdkconfig.defaults" \
+    "$FW_DIR/CMakeLists.txt" "$FW_DIR/main/CMakeLists.txt" \
+    "$FW_DIR/components/lm_core/CMakeLists.txt"
 if [ "$fail" -ne 0 ]; then exit 1; fi
 echo "OK: firmware safety invariants hold (no PDM mic, no capture light,"
-echo "    no media partition, no forced-connected in committed config)"
+echo "    no media partition, no forced-connected/plaintext-identity"
+echo "    bench macros in committed config)"

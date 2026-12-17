@@ -45,7 +45,8 @@ INMP441 (VDD cut by mute switch) --SD--> ESP32-S3 I2S0 RX (32-bit stereo slots)
 - **Pins** (bench plan): BCLK GPIO1, WS GPIO2, mic SD GPIO4, amp DIN GPIO5. L/R is assumed tied to
   GND (left slot, `LM_MIC_SLOT_IS_LEFT`). Wrong slot = silence, which is at least fail-closed.
   `TODO(bench)`: verify L/R wiring, and whether the delivered breakout already pulls SD down — the
-  100 kΩ pulldown is **not in the BOM yet**; add it if the module lacks it.
+  100 kΩ pulldown is in the BOM (`hardware/bom.md`); fit it at the mic end if the module lacks one,
+  and do not parallel a second pulldown without recalculating.
 - **Startup zeros.** The datasheet states the INMP441 outputs zeros for the first 2^18 SCK cycles
   after power is applied. At BCLK 1.024 MHz that is **256 ms** (arithmetic). Because the mute switch
   cuts mic VDD, every unmute is a power-up, so a question started immediately after unmuting can lose

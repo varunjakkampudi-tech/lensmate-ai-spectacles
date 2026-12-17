@@ -72,7 +72,7 @@ void lm_sm_init(lm_sm_t *sm)
 /* Guard checks for starting a session from IDLE. Refusal order is
  * deliberate: mute (privacy) first, then link, then battery.
  * Photo needs no microphone, so mute does not refuse it. */
-static uint32_t start_session(lm_sm_t *sm, lm_session_t session)
+static uint32_t start_session(lm_sm_t *sm, lm_capture_session_t session)
 {
     bool needs_mic = session == LM_SESSION_ASK || session == LM_SESSION_VIDEO;
     if (needs_mic && sm->muted) {

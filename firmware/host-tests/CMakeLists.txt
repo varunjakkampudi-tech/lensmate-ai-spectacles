@@ -11,7 +11,8 @@ add_compile_options(-Wall -Wextra -Werror)
 set(CORE ${CMAKE_CURRENT_SOURCE_DIR}/../components/lm_core)
 file(GLOB CORE_SRCS ${CORE}/src/*.c)
 
-add_executable(lm_host_tests test_main.c test_protocol.c ${CORE_SRCS})
+add_executable(lm_host_tests test_main.c test_protocol.c
+               test_json_validate.c ${CORE_SRCS})
 target_include_directories(lm_host_tests PRIVATE ${CORE}/include)
 
 enable_testing()
@@ -40,4 +41,22 @@ if(OpenSSL_FOUND)
     add_test(NAME lm_crypto_vector_tests COMMAND lm_crypto_vector_tests)
 else()
     message(STATUS "OpenSSL not found: crypto vector tests not registered")
+endif()
+
+# Production Ed25519 glue (lm_ed25519_sodium.c) against system
+# libsodium, when installed. Only this target opts in via
+# LM_ED25519_USE_LIBSODIUM; other host targets keep the fail-closed
+# stub even on machines with libsodium present.
+find_path(SODIUM_INCLUDE_DIR sodium.h)
+find_library(SODIUM_LIBRARY sodium)
+if(SODIUM_INCLUDE_DIR AND SODIUM_LIBRARY)
+    add_executable(lm_ed25519_sodium_tests test_ed25519_sodium.c ${CORE_SRCS})
+    target_include_directories(lm_ed25519_sodium_tests
+                               PRIVATE ${CORE}/include ${SODIUM_INCLUDE_DIR})
+    target_compile_definitions(lm_ed25519_sodium_tests
+                               PRIVATE LM_ED25519_USE_LIBSODIUM=1)
+    target_link_libraries(lm_ed25519_sodium_tests PRIVATE ${SODIUM_LIBRARY})
+    add_test(NAME lm_ed25519_sodium_tests COMMAND lm_ed25519_sodium_tests)
+else()
+    message(STATUS "libsodium not found: Ed25519 glue tests not registered")
 endif()

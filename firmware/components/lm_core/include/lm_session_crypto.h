@@ -23,11 +23,12 @@
  * No cryptography is implemented in this module. Every primitive goes
  * through lm_crypto_ops_t, a vtable the platform supplies:
  *  - ESP_PLATFORM: lm_crypto_platform_ops() binds ESP-IDF/mbedTLS PSA
- *    Crypto (SHA-256, HKDF-SHA256, AES-256-GCM, X25519, CSPRNG).
- *    mbedTLS has no Ed25519, so ed25519_sign/verify return
- *    LM_ERR_NOT_SUPPORTED there until a vetted Ed25519 component is
- *    chosen -- the handshake therefore cannot complete on device yet.
- *    That is a deliberate fail-closed gap, not a fallback.
+ *    Crypto (SHA-256, HKDF-SHA256, AES-256-GCM, X25519, CSPRNG) plus
+ *    libsodium for Ed25519 only (mbedTLS has none; decision and
+ *    evidence in docs/ed25519-decision.md). If the
+ *    espressif/libsodium managed component is absent from the build,
+ *    ed25519_sign/verify fail closed with LM_ERR_NOT_SUPPORTED and
+ *    the handshake cannot complete -- never a fallback scheme.
  *  - Host: lm_crypto_platform_ops() returns NULL. There is no host
  *    production backend; host tests inject their own ops.
  *
@@ -126,11 +127,21 @@ typedef struct {
     lm_err_t (*random)(void *ctx, uint8_t *out, size_t len);
 } lm_crypto_ops_t;
 
-/* Platform ops: ESP-IDF/mbedTLS PSA under ESP_PLATFORM, NULL on host. */
+/* Platform ops: ESP-IDF/mbedTLS PSA + libsodium Ed25519 under
+ * ESP_PLATFORM, NULL on host. */
 const lm_crypto_ops_t *lm_crypto_platform_ops(void);
-/* One-time platform crypto initialisation (PSA on ESP-IDF). Call before
- * using lm_crypto_platform_ops(). LM_ERR_NOT_SUPPORTED on host. */
+/* One-time platform crypto initialisation (PSA + sodium_init on
+ * ESP-IDF). Call before using lm_crypto_platform_ops().
+ * LM_ERR_NOT_SUPPORTED on host. On ESP-IDF this still returns LM_OK
+ * when libsodium is absent (PSA primitives work); check
+ * lm_crypto_platform_ed25519_available() before pairing, and note the
+ * handshake fails closed either way. A libsodium initialisation
+ * failure is LM_ERR_HW. */
 lm_err_t lm_crypto_platform_init(void);
+/* True only when this build can actually sign/verify Ed25519
+ * (ESP_PLATFORM with the libsodium component linked). False on host
+ * and in component-less ESP builds. */
+bool lm_crypto_platform_ed25519_available(void);
 
 /* ------------------------------------------- pure byte constructions */
 /* These build the exact byte strings the JS implementation signs,

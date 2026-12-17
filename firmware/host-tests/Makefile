@@ -8,9 +8,11 @@ CPPFLAGS += -I$(CORE)/include
 
 # All lm_core sources compile on host: hardware paths are behind
 # #ifdef ESP_PLATFORM and return LM_ERR_NOT_SUPPORTED here.
-SRCS := test_main.c test_protocol.c $(wildcard $(CORE)/src/*.c)
+SRCS := test_main.c test_protocol.c test_json_validate.c \
+	$(wildcard $(CORE)/src/*.c)
 BIN := lm_host_tests
 CRYPTO_BIN := lm_crypto_vector_tests
+SODIUM_BIN := lm_ed25519_sodium_tests
 
 # Cross-language vectors (vectors/): generated from the JS protocol by
 # vectors/generate-vectors.mjs; --check fails if the fixtures drift.
@@ -20,12 +22,19 @@ CRYPTO_BIN := lm_crypto_vector_tests
 # present; otherwise it is skipped loudly, not silently.
 HAVE_OPENSSL := $(shell printf '#include <openssl/evp.h>\n' | \
 	$(CC) -E -x c - >/dev/null 2>&1 && echo yes)
+# Production Ed25519 glue (lm_ed25519_sodium.c) against system
+# libsodium, when installed. Only this binary opts in via
+# -DLM_ED25519_USE_LIBSODIUM=1; other host binaries keep the
+# fail-closed stub even on machines with libsodium present.
+HAVE_LIBSODIUM := $(shell printf '#include <sodium.h>\n' | \
+	$(CC) -E -x c - >/dev/null 2>&1 && echo yes)
 HAVE_NODE := $(shell command -v node >/dev/null 2>&1 && echo yes)
 
 .PHONY: all run clean vectors-check
 all: run
 
-$(BIN): $(SRCS) test_protocol.h vectors/protocol_vectors.h \
+$(BIN): $(SRCS) test_protocol.h test_json_validate.h \
+		vectors/protocol_vectors.h \
 		$(wildcard $(CORE)/include/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SRCS)
 
@@ -33,6 +42,12 @@ $(CRYPTO_BIN): test_crypto_openssl.c vectors/protocol_vectors.h \
 		$(wildcard $(CORE)/src/*.c) $(wildcard $(CORE)/include/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_crypto_openssl.c \
 		$(wildcard $(CORE)/src/*.c) -lcrypto
+
+$(SODIUM_BIN): test_ed25519_sodium.c vectors/protocol_vectors.h \
+		$(wildcard $(CORE)/src/*.c) $(wildcard $(CORE)/include/*.h) \
+		$(CORE)/src/lm_ed25519_sodium.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DLM_ED25519_USE_LIBSODIUM=1 -o $@ \
+		test_ed25519_sodium.c $(wildcard $(CORE)/src/*.c) -lsodium
 
 vectors-check:
 ifeq ($(HAVE_NODE),yes)
@@ -49,6 +64,12 @@ ifeq ($(HAVE_OPENSSL),yes)
 else
 	@echo "SKIP: OpenSSL headers not found; crypto vector tests not run"
 endif
+ifeq ($(HAVE_LIBSODIUM),yes)
+	$(MAKE) --no-print-directory $(SODIUM_BIN)
+	./$(SODIUM_BIN)
+else
+	@echo "SKIP: libsodium headers not found; Ed25519 glue tests not run"
+endif
 
 clean:
-	rm -f $(BIN) $(CRYPTO_BIN)
+	rm -f $(BIN) $(CRYPTO_BIN) $(SODIUM_BIN)

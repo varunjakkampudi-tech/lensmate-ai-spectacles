@@ -30,8 +30,11 @@
  * TODO(bench): negotiated MTU/PHY/connection interval with the owner's
  * iPhone; BLE vs Wi-Fi burst time/power for a photo and a 60 s video;
  * advertising interval vs reconnect latency and idle current.
- * TODO(security): identity-key storage (NVS vs secure element), pairing
- * window gesture/confirmation UX, auth rate limiting (docs/ble-gatt.md).
+ * Identity-key storage boundary: lm_identity_store.h +
+ * docs/identity-key-storage.md (NVS encryption provisioning and the
+ * factory-reset gesture are still open there).
+ * TODO(security): pairing window gesture/confirmation UX, auth rate
+ * limiting (docs/ble-gatt.md).
  */
 
 typedef enum {
@@ -63,9 +66,10 @@ typedef struct {
 /* Register callbacks before lm_radio_init. NULL clears them. */
 void lm_radio_set_callbacks(const lm_radio_callbacks_t *callbacks);
 
-/* Initialise NVS prerequisites and the NimBLE peripheral (GATT service,
- * bonding, advertising policy). Does not by itself accept data: the
- * link must encrypt and bond, then the protocol session must auth. */
+/* Initialise the NimBLE peripheral (GATT service, bonding, advertising
+ * policy). Precondition: app_main already called nvs_flash_init()
+ * (single NVS owner). Does not by itself accept data: the link must
+ * encrypt and bond, then the protocol session must auth. */
 lm_err_t lm_radio_init(void);
 
 /* Advertising modes: pairing mode is time-boxed and single-attempt

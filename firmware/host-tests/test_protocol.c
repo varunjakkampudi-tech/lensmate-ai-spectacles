@@ -615,6 +615,7 @@ static void test_fail_closed_without_backend(void)
 {
     CHECK(lm_crypto_platform_ops() == NULL);
     CHECK(lm_crypto_platform_init() == LM_ERR_NOT_SUPPORTED);
+    CHECK(!lm_crypto_platform_ed25519_available());
 
     lm_session_t session;
     memset(&session, 0, sizeof(session));

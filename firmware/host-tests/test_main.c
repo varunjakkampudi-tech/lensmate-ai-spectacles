@@ -5,7 +5,8 @@
  * Covers: state-machine safety invariants, button debounce/classification,
  * battery thresholds + hysteresis, CRC32, chunk planner, pin-plan
  * invariants, protocol constants, speaker gain cap, audio frame/ring
- * logic, BLE fragmentation, fail-closed stubs.
+ * logic, BLE fragmentation, identity store (fake backend), app
+ * controller wiring (fake ops), fail-closed stubs.
  * Hardware paths (ESP_PLATFORM) are not exercised here and are not claimed
  * to work; see firmware/README.md.
  */
@@ -18,9 +19,11 @@
 #include "board_config.h"
 #include "button.h"
 #include "camera.h"
+#include "lm_app.h"
 #include "lm_ble_frag.h"
 #include "lm_chunk.h"
 #include "lm_crc.h"
+#include "lm_identity_store.h"
 #include "mic.h"
 #include "mute.h"
 #include "power.h"
@@ -29,6 +32,7 @@
 #include "speaker.h"
 #include "state_machine.h"
 #include "storage_none.h"
+#include "test_json_validate.h"
 #include "test_protocol.h"
 
 static int g_checks = 0;
@@ -884,6 +888,497 @@ static void test_ble_fragmentation(void)
     CHECK(lm_radio_forget_bonds() == LM_ERR_NOT_SUPPORTED);
 }
 
+/* ---- identity store: fake backend (docs/identity-key-storage.md) ---- */
+
+typedef struct {
+    uint8_t blob[256];
+    size_t len;
+    bool present;
+    bool last_write_all_zero;
+    int writes;
+    int erase_keys;
+    int erase_alls;
+    bool fail_erase_all;
+    bool resurrect; /* read returns a blob even after erase */
+} fake_store_t;
+
+static lm_err_t fake_read(void *ctx, const char *key, uint8_t *buf,
+                          size_t *len_inout)
+{
+    fake_store_t *fake = (fake_store_t *)ctx;
+    (void)key;
+    if (!fake->present && !fake->resurrect) {
+        return LM_ERR_NOT_FOUND;
+    }
+    if (fake->len > *len_inout) {
+        *len_inout = fake->len;
+        return LM_ERR_INVALID;
+    }
+    memcpy(buf, fake->blob, fake->len);
+    *len_inout = fake->len;
+    return LM_OK;
+}
+
+static lm_err_t fake_write(void *ctx, const char *key, const uint8_t *data,
+                           size_t len)
+{
+    fake_store_t *fake = (fake_store_t *)ctx;
+    (void)key;
+    memcpy(fake->blob, data, len);
+    fake->len = len;
+    fake->present = true;
+    fake->writes++;
+    fake->last_write_all_zero = true;
+    for (size_t i = 0; i < len; i++) {
+        if (data[i] != 0) {
+            fake->last_write_all_zero = false;
+        }
+    }
+    return LM_OK;
+}
+
+static lm_err_t fake_erase_key(void *ctx, const char *key)
+{
+    fake_store_t *fake = (fake_store_t *)ctx;
+    (void)key;
+    fake->present = false;
+    fake->erase_keys++;
+    return LM_OK;
+}
+
+static lm_err_t fake_erase_all(void *ctx)
+{
+    fake_store_t *fake = (fake_store_t *)ctx;
+    if (fake->fail_erase_all) {
+        return LM_ERR_HW;
+    }
+    memset(fake->blob, 0xFF, sizeof(fake->blob)); /* sector erase */
+    fake->present = false;
+    fake->erase_alls++;
+    return LM_OK;
+}
+
+static lm_identity_backend_t fake_backend(fake_store_t *fake, bool encrypted,
+                                          bool with_erase_all)
+{
+    lm_identity_backend_t backend = {
+        .ctx = fake,
+        .read_blob = fake_read,
+        .write_blob = fake_write,
+        .erase_key = fake_erase_key,
+        .erase_all = with_erase_all ? fake_erase_all : NULL,
+        .encrypted_at_rest = encrypted,
+    };
+    return backend;
+}
+
+static lm_identity_record_t test_record(void)
+{
+    lm_identity_record_t record;
+    memset(&record, 0, sizeof(record));
+    record.has_local = true;
+    for (size_t i = 0; i < sizeof(record.seed); i++) {
+        record.seed[i] = (uint8_t)(0x10 + i);
+        record.local_public[i] = (uint8_t)(record.seed[i] ^ 0xA5);
+    }
+    return record;
+}
+
+/* TEST-ONLY toy Ed25519 stand-in for save_verified: public = seed^0xA5.
+ * Proves the store calls sign/verify and refuses mismatch; it is not
+ * cryptography and never leaves host-tests. */
+static lm_err_t toy_sign(void *ctx, const uint8_t seed[32],
+                         const uint8_t *message, size_t message_len,
+                         uint8_t signature_out[64])
+{
+    (void)ctx;
+    (void)message;
+    (void)message_len;
+    for (size_t i = 0; i < 32; i++) {
+        signature_out[i] = seed[i];
+        signature_out[32 + i] = (uint8_t)(seed[i] ^ 0x5A);
+    }
+    return LM_OK;
+}
+
+static lm_err_t toy_verify(void *ctx, const uint8_t public_key[32],
+                           const uint8_t *message, size_t message_len,
+                           const uint8_t signature[64])
+{
+    (void)ctx;
+    (void)message;
+    (void)message_len;
+    for (size_t i = 0; i < 32; i++) {
+        if ((uint8_t)(signature[i] ^ 0xA5) != public_key[i] ||
+            signature[32 + i] != (uint8_t)(signature[i] ^ 0x5A)) {
+            return LM_ERR_AUTH_FAILED;
+        }
+    }
+    return LM_OK;
+}
+
+static void test_identity_store(void)
+{
+    fake_store_t fake;
+    memset(&fake, 0, sizeof(fake));
+    lm_identity_record_t record = test_record();
+    lm_identity_record_t loaded;
+    lm_identity_store_t store;
+
+    /* No host production backend. */
+    CHECK(lm_identity_store_platform_backend() == NULL);
+    CHECK(lm_identity_store_init(&store, NULL, false) == LM_ERR_INVALID);
+
+    /* Plaintext backend: save refused without the bench opt-in, and
+     * nothing is written. With the opt-in it saves (disposable bench
+     * identity) and round-trips. */
+    lm_identity_backend_t backend = fake_backend(&fake, false, true);
+    CHECK(lm_identity_store_init(&store, &backend, false) == LM_OK);
+    CHECK(lm_identity_store_load(&store, &loaded) == LM_ERR_NOT_FOUND);
+    CHECK(!loaded.has_local && loaded.seed[0] == 0);
+    CHECK(lm_identity_store_save(&store, &record) ==
+          LM_ERR_NOT_SUPPORTED);
+    CHECK(fake.writes == 0 && !fake.present);
+    CHECK(lm_identity_store_init(&store, &backend, true) == LM_OK);
+    CHECK(lm_identity_store_save(&store, &record) == LM_OK);
+    CHECK(fake.len == LM_IDENTITY_RECORD_BYTES);
+    CHECK(lm_identity_store_load(&store, &loaded) == LM_OK);
+    CHECK(loaded.has_local && !loaded.has_peer);
+    CHECK(memcmp(loaded.seed, record.seed, sizeof(record.seed)) == 0);
+    CHECK(memcmp(loaded.local_public, record.local_public, 32) == 0);
+
+    /* Encrypted backend: save allowed without the bench opt-in. */
+    memset(&fake, 0, sizeof(fake));
+    backend = fake_backend(&fake, true, true);
+    CHECK(lm_identity_store_init(&store, &backend, false) == LM_OK);
+    CHECK(lm_identity_store_save(&store, &record) == LM_OK);
+
+    /* Shape rules: zero seed, missing local, peer == local (reflection)
+     * are all refused and write nothing. */
+    lm_identity_record_t bad = record;
+    memset(bad.seed, 0, sizeof(bad.seed));
+    CHECK(lm_identity_store_save(&store, &bad) == LM_ERR_INVALID);
+    bad = record;
+    bad.has_local = false;
+    CHECK(lm_identity_store_save(&store, &bad) == LM_ERR_INVALID);
+    bad = record;
+    bad.has_peer = true;
+    memcpy(bad.peer_public, bad.local_public, 32);
+    CHECK(lm_identity_store_save(&store, &bad) == LM_ERR_INVALID);
+
+    /* Verified save: matching pair persists, mismatched public is
+     * refused with nothing written, missing ops fail closed. */
+    int writes_before = fake.writes;
+    CHECK(lm_identity_store_save_verified(&store, &record, toy_sign,
+                                          toy_verify, NULL) == LM_OK);
+    bad = record;
+    bad.local_public[0] ^= 0xFF;
+    CHECK(lm_identity_store_save_verified(&store, &bad, toy_sign,
+                                          toy_verify, NULL) ==
+          LM_ERR_AUTH_FAILED);
+    CHECK(lm_identity_store_save_verified(&store, &record, NULL, NULL,
+                                          NULL) == LM_ERR_NOT_SUPPORTED);
+    CHECK(fake.writes == writes_before + 1);
+
+    /* Peer pin/clear (unpair keeps the local identity). */
+    uint8_t peer[32];
+    memset(peer, 0x77, sizeof(peer));
+    CHECK(lm_identity_store_set_peer(&store, peer) == LM_OK);
+    CHECK(lm_identity_store_load(&store, &loaded) == LM_OK);
+    CHECK(loaded.has_peer && memcmp(loaded.peer_public, peer, 32) == 0);
+    CHECK(lm_identity_store_clear_peer(&store) == LM_OK);
+    CHECK(lm_identity_store_load(&store, &loaded) == LM_OK);
+    CHECK(loaded.has_local && !loaded.has_peer);
+    CHECK(lm_identity_store_clear_peer(&store) == LM_OK); /* idempotent */
+
+    /* Corruption fails closed and zeroizes the output: flipped byte,
+     * truncated blob, oversized blob. */
+    fake.blob[20] ^= 0xFF;
+    memset(&loaded, 0xEE, sizeof(loaded));
+    CHECK(lm_identity_store_load(&store, &loaded) == LM_ERR_CORRUPT);
+    CHECK(!loaded.has_local && loaded.seed[0] == 0);
+    fake.blob[20] ^= 0xFF;
+    fake.len = LM_IDENTITY_RECORD_BYTES - 1;
+    CHECK(lm_identity_store_load(&store, &loaded) == LM_ERR_CORRUPT);
+    fake.len = LM_IDENTITY_RECORD_BYTES + 8;
+    CHECK(lm_identity_store_load(&store, &loaded) == LM_ERR_CORRUPT);
+    fake.len = LM_IDENTITY_RECORD_BYTES;
+    CHECK(lm_identity_store_load(&store, &loaded) == LM_OK);
+
+    /* Factory reset with whole-store erase: overwrite, key erase,
+     * store erase, verified absent, strongest level reported. */
+    lm_identity_reset_level_t level = LM_IDENTITY_RESET_NONE;
+    CHECK(lm_identity_store_factory_reset(&store, &level) == LM_OK);
+    CHECK(level == LM_IDENTITY_RESET_STORE_ERASED);
+    CHECK(fake.erase_keys == 1 && fake.erase_alls == 1 && !fake.present);
+    CHECK(lm_identity_store_load(&store, &loaded) == LM_ERR_NOT_FOUND);
+
+    /* Without erase_all the level is honestly KEY_ERASED, and the
+     * overwrite step wrote zeros before the key erase. */
+    CHECK(lm_identity_store_save(&store, &record) == LM_OK);
+    backend = fake_backend(&fake, true, false);
+    CHECK(lm_identity_store_init(&store, &backend, false) == LM_OK);
+    CHECK(lm_identity_store_factory_reset(&store, &level) == LM_OK);
+    CHECK(level == LM_IDENTITY_RESET_KEY_ERASED);
+    CHECK(fake.last_write_all_zero);
+
+    /* Store-erase failure: error surfaces, level shows key-only. */
+    backend = fake_backend(&fake, true, true);
+    CHECK(lm_identity_store_init(&store, &backend, false) == LM_OK);
+    CHECK(lm_identity_store_save(&store, &record) == LM_OK);
+    fake.fail_erase_all = true;
+    CHECK(lm_identity_store_factory_reset(&store, &level) == LM_ERR_HW);
+    CHECK(level == LM_IDENTITY_RESET_KEY_ERASED);
+    fake.fail_erase_all = false;
+
+    /* Verification failure: record still readable after erase is an
+     * error, never a claimed reset. */
+    CHECK(lm_identity_store_save(&store, &record) == LM_OK);
+    fake.resurrect = true;
+    CHECK(lm_identity_store_factory_reset(&store, &level) == LM_ERR_HW);
+    fake.resurrect = false;
+
+    /* RAM zeroization. */
+    lm_identity_record_zeroize(&record);
+    CHECK(!record.has_local && record.seed[0] == 0 &&
+          record.local_public[0] == 0);
+    lm_identity_record_zeroize(NULL); /* NULL-safe */
+}
+
+/* ---- app controller: fake ops (lm_app.h) ---- */
+
+typedef struct {
+    char log[64];
+    size_t log_len;
+    bool mic_muted_arg;
+    uint32_t last_refuse;
+    lm_err_t fail_mic_start;
+    lm_err_t fail_capture;
+    lm_err_t fail_send;
+} fake_ops_t;
+
+static void fake_log(fake_ops_t *fake, char c)
+{
+    if (fake->log_len + 1 < sizeof(fake->log)) {
+        fake->log[fake->log_len++] = c;
+        fake->log[fake->log_len] = '\0';
+    }
+}
+
+static lm_err_t fake_mic_start(void *ctx, bool muted)
+{
+    fake_ops_t *fake = (fake_ops_t *)ctx;
+    fake->mic_muted_arg = muted;
+    fake_log(fake, 'R');
+    return muted ? LM_ERR_MUTED : fake->fail_mic_start;
+}
+static lm_err_t fake_mic_stop(void *ctx)
+{
+    fake_log((fake_ops_t *)ctx, 'r');
+    return LM_OK;
+}
+static lm_err_t fake_speaker_start(void *ctx)
+{
+    fake_log((fake_ops_t *)ctx, 'P');
+    return LM_OK;
+}
+static lm_err_t fake_speaker_stop(void *ctx)
+{
+    fake_log((fake_ops_t *)ctx, 'p');
+    return LM_OK;
+}
+static lm_err_t fake_capture(void *ctx)
+{
+    fake_ops_t *fake = (fake_ops_t *)ctx;
+    fake_log(fake, 'C');
+    return fake->fail_capture;
+}
+static lm_err_t fake_video_start(void *ctx)
+{
+    fake_log((fake_ops_t *)ctx, 'V');
+    return LM_OK;
+}
+static lm_err_t fake_video_stop(void *ctx)
+{
+    fake_log((fake_ops_t *)ctx, 'v');
+    return LM_OK;
+}
+static lm_err_t fake_send_request(void *ctx)
+{
+    fake_ops_t *fake = (fake_ops_t *)ctx;
+    fake_log(fake, 'S');
+    return fake->fail_send;
+}
+static lm_err_t fake_send_media(void *ctx)
+{
+    fake_ops_t *fake = (fake_ops_t *)ctx;
+    fake_log(fake, 'M');
+    return fake->fail_send;
+}
+static void fake_discard_recording(void *ctx)
+{
+    fake_log((fake_ops_t *)ctx, 'd');
+}
+static void fake_discard_media(void *ctx)
+{
+    fake_log((fake_ops_t *)ctx, 'D');
+}
+static void fake_refuse(void *ctx, uint32_t reason)
+{
+    fake_ops_t *fake = (fake_ops_t *)ctx;
+    fake->last_refuse = reason;
+    fake_log(fake, '!');
+}
+
+static lm_app_ops_t fake_ops(fake_ops_t *fake)
+{
+    lm_app_ops_t ops = {
+        .ctx = fake,
+        .mic_start = fake_mic_start,
+        .mic_stop = fake_mic_stop,
+        .speaker_start = fake_speaker_start,
+        .speaker_stop = fake_speaker_stop,
+        .capture_photo = fake_capture,
+        .video_start = fake_video_start,
+        .video_stop = fake_video_stop,
+        .send_request = fake_send_request,
+        .send_media = fake_send_media,
+        .discard_recording = fake_discard_recording,
+        .discard_media = fake_discard_media,
+        .refuse = fake_refuse,
+    };
+    return ops;
+}
+
+static lm_app_inputs_t base_inputs(uint32_t now_ms)
+{
+    lm_app_inputs_t inputs;
+    memset(&inputs, 0, sizeof(inputs));
+    inputs.now_ms = now_ms;
+    inputs.muted = false;
+    inputs.session_ready = true;
+    return inputs;
+}
+
+static void test_app_controller(void)
+{
+    fake_ops_t fake;
+    lm_app_ops_t ops;
+    lm_app_t app;
+    lm_app_inputs_t inputs;
+
+    CHECK(lm_app_state_timeout_ms(LM_STATE_IDLE) == 0);
+    CHECK(lm_app_state_timeout_ms(LM_STATE_RECORDING_QUESTION) > 30000);
+    CHECK(lm_app_dispatch(NULL, LM_EVENT_CONNECT, 0, NULL) ==
+          LM_ERR_INVALID);
+
+    /* Ask flow (bench session auto-advance on): record starts unmuted,
+     * mute poll aborts with stop + discard before anything else. */
+    memset(&fake, 0, sizeof(fake));
+    ops = fake_ops(&fake);
+    lm_app_init(&app, 0);
+    app.ask_session_ready = true;
+    inputs = base_inputs(0);
+    CHECK(lm_app_poll(&app, &inputs, &ops) == LM_OK);
+    CHECK(app.sm.connected && !app.sm.muted);
+    CHECK(lm_app_dispatch(&app, LM_EVENT_BUTTON_SHORT, 10, &ops) == LM_OK);
+    CHECK(app.sm.state == LM_STATE_RECORDING_QUESTION);
+    CHECK(strcmp(fake.log, "R") == 0 && !fake.mic_muted_arg);
+    inputs = base_inputs(20);
+    inputs.muted = true;
+    inputs.button_raw_pressed = true; /* press same poll: mute wins */
+    CHECK(lm_app_poll(&app, &inputs, &ops) == LM_OK);
+    CHECK(app.sm.state == LM_STATE_IDLE && app.sm.muted);
+    CHECK(strcmp(fake.log, "Rrd") == 0);
+
+    /* Without ask-session readiness the ask never records and the
+     * watchdog returns the machine to IDLE. */
+    memset(&fake, 0, sizeof(fake));
+    ops = fake_ops(&fake);
+    lm_app_init(&app, 0);
+    inputs = base_inputs(0);
+    lm_app_poll(&app, &inputs, &ops);
+    lm_app_dispatch(&app, LM_EVENT_BUTTON_SHORT, 10, &ops);
+    CHECK(app.sm.state == LM_STATE_ASKING);
+    CHECK(fake.log_len == 0); /* mic never started */
+    inputs = base_inputs(10000);
+    lm_app_poll(&app, &inputs, &ops);
+    CHECK(app.sm.state == LM_STATE_IDLE);
+
+    /* Photo: capture completion feeds PHOTO_DONE, media send queues,
+     * SEND_DONE (protocol ack) returns to IDLE. */
+    memset(&fake, 0, sizeof(fake));
+    ops = fake_ops(&fake);
+    lm_app_init(&app, 0);
+    inputs = base_inputs(0);
+    lm_app_poll(&app, &inputs, &ops);
+    CHECK(lm_app_dispatch(&app, LM_EVENT_BUTTON_LONG, 10, &ops) == LM_OK);
+    CHECK(app.sm.state == LM_STATE_SENDING);
+    CHECK(strcmp(fake.log, "CM") == 0);
+    lm_app_dispatch(&app, LM_EVENT_SEND_DONE, 20, &ops);
+    CHECK(app.sm.state == LM_STATE_IDLE);
+
+    /* Capture failure: ERROR, no send attempted. */
+    memset(&fake, 0, sizeof(fake));
+    fake.fail_capture = LM_ERR_HW;
+    ops = fake_ops(&fake);
+    lm_app_init(&app, 0);
+    inputs = base_inputs(0);
+    lm_app_poll(&app, &inputs, &ops);
+    CHECK(lm_app_dispatch(&app, LM_EVENT_BUTTON_LONG, 10, &ops) ==
+          LM_ERR_HW);
+    CHECK(app.sm.state == LM_STATE_ERROR);
+    CHECK(strcmp(fake.log, "C") == 0);
+
+    /* Send failure after ask capture: ERROR + unsaved media discarded. */
+    memset(&fake, 0, sizeof(fake));
+    fake.fail_send = LM_ERR_NOT_SUPPORTED;
+    ops = fake_ops(&fake);
+    lm_app_init(&app, 0);
+    app.ask_session_ready = true;
+    inputs = base_inputs(0);
+    lm_app_poll(&app, &inputs, &ops);
+    lm_app_dispatch(&app, LM_EVENT_BUTTON_SHORT, 10, &ops);
+    CHECK(lm_app_dispatch(&app, LM_EVENT_BUTTON_SHORT, 20, &ops) ==
+          LM_ERR_NOT_SUPPORTED);
+    CHECK(app.sm.state == LM_STATE_ERROR);
+    CHECK(strcmp(fake.log, "RrCSD") == 0);
+
+    /* Link-down during playback stops speech and disconnects; session
+     * level drop does the same. */
+    memset(&fake, 0, sizeof(fake));
+    ops = fake_ops(&fake);
+    lm_app_init(&app, 0);
+    app.ask_session_ready = true;
+    inputs = base_inputs(0);
+    lm_app_poll(&app, &inputs, &ops);
+    lm_app_dispatch(&app, LM_EVENT_BUTTON_SHORT, 10, &ops);
+    lm_app_dispatch(&app, LM_EVENT_BUTTON_SHORT, 20, &ops);
+    lm_app_dispatch(&app, LM_EVENT_SEND_DONE, 30, &ops);
+    lm_app_dispatch(&app, LM_EVENT_ANSWER_START, 40, &ops);
+    CHECK(app.sm.state == LM_STATE_PLAYING);
+    inputs = base_inputs(50);
+    inputs.radio_link_down = true;
+    inputs.session_ready = true; /* stale level must not reconnect */
+    lm_app_poll(&app, &inputs, &ops);
+    CHECK(app.sm.state == LM_STATE_IDLE && !app.sm.connected);
+    CHECK(strchr(fake.log, 'p') != NULL);
+
+    /* Refusals touch no hardware: muted ask, disconnected ask. */
+    memset(&fake, 0, sizeof(fake));
+    ops = fake_ops(&fake);
+    lm_app_init(&app, 0); /* boots muted + disconnected */
+    lm_app_dispatch(&app, LM_EVENT_CONNECT, 0, &ops);
+    lm_app_dispatch(&app, LM_EVENT_BUTTON_SHORT, 10, &ops);
+    CHECK(fake.last_refuse == LM_ACTION_REFUSE_MUTED);
+    CHECK(strcmp(fake.log, "!") == 0);
+    lm_app_dispatch(&app, LM_EVENT_MUTE_OFF, 20, &ops);
+    lm_app_dispatch(&app, LM_EVENT_DISCONNECT, 30, &ops);
+    lm_app_dispatch(&app, LM_EVENT_BUTTON_SHORT, 40, &ops);
+    CHECK(fake.last_refuse == LM_ACTION_REFUSE_DISCONNECTED);
+    CHECK(strcmp(fake.log, "!!") == 0);
+    CHECK(app.sm.state == LM_STATE_IDLE);
+}
 
 int main(void)
 {
@@ -906,8 +1401,11 @@ int main(void)
     test_audio_slot_conversion();
     test_audio_ring();
     test_ble_fragmentation();
+    test_identity_store();
+    test_app_controller();
 
     g_failures += lm_test_protocol();
+    g_failures += lm_test_json_validate();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     if (g_failures == 0) {

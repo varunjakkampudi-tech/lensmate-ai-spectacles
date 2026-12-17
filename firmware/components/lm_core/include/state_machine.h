@@ -107,11 +107,11 @@ typedef enum {
     LM_SESSION_ASK,
     LM_SESSION_PHOTO,
     LM_SESSION_VIDEO
-} lm_session_t;
+} lm_capture_session_t;
 
 typedef struct {
     lm_state_t state;
-    lm_session_t session;
+    lm_capture_session_t session;
     lm_battery_level_t battery;
     bool muted;            /* true at boot until sense pin is read */
     bool connected;        /* false at boot until authenticated link */
