@@ -1,14 +1,15 @@
 # LensMate AI Spectacles
 
-Wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something
-matters, say “remember this” and ask for the photo or note later.
+[![CI](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml)
+![Status](https://img.shields.io/badge/status-software%20foundation%20complete-blue)
+![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-38%25-orange)
+![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
-The glasses handle the camera, microphone, speaker, and controls. The phone handles AI requests and encrypted
-storage.
+Wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something matters, say “remember this” and ask for the photo or note later.
 
-## Simple tasks
+![LensMate architecture](docs/assets/architecture.svg)
 
-LensMate Version 1 does only these things:
+## What LensMate does
 
 1. Ask about what you see and hear a private spoken answer.
 2. Read a sign or explain a page.
@@ -17,52 +18,107 @@ LensMate Version 1 does only these things:
 5. Ask whether an approaching bus is yours when route and location data are reliable.
 6. With consent, check something you heard against reliable cited sources.
 
-LensMate does not claim to detect lying. It does not record always-on. The owner controls what it captures,
-saves, or sends to the cloud.
+LensMate does not claim to detect lying, identify people, or record always-on. The owner controls what it captures, saves, or sends to the cloud.
 
-## Privacy controls
+![LensMate ask flow](docs/assets/ask-flow.svg)
 
-- Deliberate capture only.
+## Architecture
+
+```mermaid
+flowchart LR
+    G[AI spectacles<br/>camera, mic, speaker, controls] -->|authenticated protocol| P[Phone companion<br/>consent + encrypted memory]
+    P -->|HTTPS + device token| B[AI broker<br/>quota, spend cap, redacted logs]
+    B -->|vision request| A[OpenRouter<br/>openai/gpt-4o-mini]
+    A --> B --> P -->|private audio only| G
+```
+
+```mermaid
+flowchart TD
+    A[Deliberate press] --> B{Mic muted?}
+    B -->|Yes| C[Refuse before capture]
+    B -->|No| D[Capture photo + question]
+    D --> E{Cloud consent?}
+    E -->|No| F[Keep local / mock answer]
+    E -->|Yes| G[Resize cloud copy to 1280px]
+    G --> H[Broker + vision model]
+    H --> I{Private audio connected?}
+    I -->|Yes| J[Speak through glasses]
+    I -->|No| K[Show text only]
+```
+
+## Privacy and safety rules
+
+- Deliberate capture only; no always-on or background recording.
 - No capture light.
-- Physical microphone mute.
-- Private glasses audio only; disconnect stops speech or switches to text, never the phone speaker.
+- Physical microphone mute that cuts microphone power.
+- Private glasses audio only. Disconnect stops speech or switches to text, never the phone speaker.
 - Encrypted phone storage for saved photos, videos, and notes.
-- No face recognition or person identification.
+- Cloud copies are resized and re-encoded, stripping camera metadata.
+- No face recognition, person identification, voice identification, or lie-detection claims.
+- Provider credentials stay on the broker server, never in glasses or the phone app.
 
 ## Repository map
 
-| Path        | Purpose                                                     |
-| ----------- | ----------------------------------------------------------- |
-| `firmware/` | Glasses firmware for camera, mic, speaker, controls, radio  |
-| `mobile/`   | Phone companion for pairing, AI, encrypted memory, settings |
-| `broker/`   | Minimal authenticated AI relay and spend/privacy controls   |
-| `protocol/` | Versioned glasses-to-phone messages                         |
-| `hardware/` | Bill of materials, wiring, frame, and test evidence         |
-| `prototype/`| Software prototype and privacy-state tests before hardware  |
-| `docs/`     | Product, architecture, hardware, acceptance, and roadmap    |
+| Path | Purpose |
+| --- | --- |
+| `firmware/` | ESP32-S3 glasses firmware and host tests |
+| `mobile/` | Phone companion PWA and native-companion boundary |
+| `broker/` | Authenticated AI relay, quota/spend controls, deployment artifacts |
+| `protocol/` | Versioned binary glasses-to-phone protocol |
+| `hardware/` | Bill of materials, wiring, frame and test evidence |
+| `prototype/` | Privacy-state software prototype |
+| `docs/` | Product, architecture, security, testing, acceptance and roadmap |
 
-## Current status
+## Verified status
 
-Software-complete, hardware-pending. Implemented and test-covered: the versioned glasses-to-phone
-protocol codec (framing, replay window, chunk reassembly), the hardened AI broker (auth, consent,
-durable quota/spend accounting, claim checking against owner-supplied sources, deployment
-artifacts), the phone companion PWA (encrypted memories with search/edit/export, device state,
-diagnostics, broker integration), and the ESP32-S3 firmware skeleton with host-tested state
-machine. A real OpenRouter sign-reading answer is verified with `openai/gpt-4o-mini` under
-zero-data-retention privacy settings.
+**Deployment readiness: 38%.** Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
 
-Not done, and not claimed: physical glasses, ESP-IDF compilation or flashing, wireless pairing/
-transport, native mobile app with secure key storage and verified private-audio routing, broker
-deployment, and every physical acceptance check. The PWA glasses link, mute, and private audio are
-simulated and labelled as such. Hardware purchase is deferred until the delivered total is
-confirmed and approved.
+| Area | Status |
+| --- | --- |
+| Product, privacy rules, architecture, BOM | Complete |
+| Glasses-to-phone protocol | Implemented and fuzz-tested |
+| AI broker | Implemented, hardened, deployment artifacts ready |
+| Real OpenRouter vision answer | Verified with `openai/gpt-4o-mini` |
+| Phone companion | PWA implemented; glasses link simulated |
+| Firmware | ESP32-S3 structure and host tests; not flashed |
+| Physical spectacles | Not built yet |
+| Broker deployment | Not deployed yet |
+| Native companion | Not built yet |
+| Physical acceptance | Pending hardware |
 
-Run everything with `npm run check` (software) and `npm run test:firmware` (firmware host tests).
-Start with [`docs/product.md`](docs/product.md), then
-[`docs/security.md`](docs/security.md), [`docs/testing.md`](docs/testing.md), and
-[`docs/roadmap.md`](docs/roadmap.md).
+Verification at the current software milestone:
 
-## Branch rule
+- 143/143 JavaScript tests pass.
+- 218/218 firmware host checks pass.
+- Repository secret/format, syntax and protocol-drift checks pass.
+- GitHub CI software and firmware jobs pass.
 
-Work directly on `develop` only. Do not create feature or other working branches. Promote to `main` only when
-a release is ready.
+## Run checks
+
+```bash
+npm run check
+npm run test:firmware
+```
+
+## Documentation
+
+- [Product](docs/product.md)
+- [Architecture](docs/architecture.md)
+- [Hardware](docs/hardware.md)
+- [Security](docs/security.md)
+- [Testing](docs/testing.md)
+- [Acceptance](docs/acceptance.md)
+- [Roadmap](docs/roadmap.md)
+- [Release checklist](docs/release-checklist.md)
+
+## Branch and release rule
+
+- Only two branches: `main` and `develop`.
+- Work directly on `develop`.
+- `main` is production/deployment only and is synced with ready work.
+- Deploy only from `main`.
+- `main` is protected with required CI checks.
+
+## License
+
+Proprietary. All rights reserved. See [LICENSE](LICENSE).
