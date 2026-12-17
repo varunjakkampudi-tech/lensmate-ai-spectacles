@@ -43,7 +43,9 @@ Copy [`.env.example`](.env.example) to `.env` on the server and set:
 - `AI_PROVIDER_MODE=openai-compatible`
 - `AI_PROVIDER_BASE_URL` — for example OpenRouter or another OpenAI-compatible endpoint
 - `AI_PROVIDER_API_KEY`
-- `AI_PROVIDER_MODEL` — default recommendation: `google/gemini-2.5-flash-lite` for low-cost vision tests
+- `AI_PROVIDER_MODEL` — default: `openai/gpt-4o-mini`, verified with a real OpenRouter sign-reading
+  test on 2026-12-17. `google/gemini-2.5-flash-lite` was blocked by the account zero-data-retention
+  guardrail in that test, so do not make it the default without rechecking provider policy settings.
 - `AI_ALLOWED_MODELS` — comma-separated allowlist containing that model
 - `LENSMATE_DEVICE_TOKEN` — a long random token used by the phone companion
 
