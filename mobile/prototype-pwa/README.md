@@ -24,6 +24,9 @@ and secure-context rules.
 - “Remember this” saving photo/note data as AES-GCM ciphertext in browser storage, then recalling
   and deleting it.
 - Bus-check refusal when reliable route/location data is unavailable.
+- Cloud photo preparation: the broker receives a JPEG copy capped at a 1280px long edge
+  (quality 0.82) to control paid vision-model cost; re-encoding also strips camera metadata.
+  The original photo is kept untouched for preview and encrypted memories.
 
 ## What it does not prove
 

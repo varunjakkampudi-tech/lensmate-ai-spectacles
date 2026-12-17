@@ -1,8 +1,15 @@
-import { askLensMate, createInitialState, disconnectPrivateAudio } from "./state.mjs";
+import {
+  askLensMate,
+  CLOUD_IMAGE_JPEG_QUALITY,
+  createInitialState,
+  disconnectPrivateAudio,
+  planCloudImageSize,
+} from "./state.mjs";
 
 const $ = (id) => document.getElementById(id);
 let state = createInitialState();
 let photoDataUrl = "";
+let cloudPhotoDataUrl = "";
 
 const statusEl = $("status");
 const answerBox = $("answerBox");
@@ -38,10 +45,23 @@ $("photoInput").addEventListener("change", async (event) => {
   const [file] = event.target.files;
   if (!file) return;
   photoDataUrl = await fileToDataUrl(file);
+  cloudPhotoDataUrl = "";
   $("photoPreview").src = photoDataUrl;
   $("photoPreview").hidden = false;
   $("photoPlaceholder").hidden = true;
-  state = { ...state, status: "Photo ready", events: [...state.events, "Photo selected for deliberate question"] };
+  // Original stays untouched for preview and encrypted memories. Only the
+  // broker gets a resized, re-encoded copy: cheaper paid vision calls and
+  // camera metadata (including location) stripped by the re-encode.
+  const cloud = await prepareCloudPhoto(file).catch(() => null);
+  cloudPhotoDataUrl = cloud?.dataUrl || "";
+  const cloudEvent = cloud
+    ? `Cloud copy prepared at ${cloud.width}x${cloud.height} JPEG for the AI broker`
+    : "Cloud copy could not be prepared; original would be sent if you ask";
+  state = {
+    ...state,
+    status: "Photo ready",
+    events: [...state.events, "Photo selected for deliberate question", cloudEvent],
+  };
   render();
 });
 
@@ -82,7 +102,7 @@ $("askButton").addEventListener("click", async () => {
         authorization: `Bearer ${brokerToken}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ question, imageDataUrl: photoDataUrl, consentToCloud: true }),
+      body: JSON.stringify({ question, imageDataUrl: cloudPhotoDataUrl || photoDataUrl, consentToCloud: true }),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || `Broker returned ${response.status}`);
@@ -217,6 +237,26 @@ async function decryptMemory(record) {
     base64ToBytes(record.ciphertext),
   );
   return JSON.parse(new TextDecoder().decode(plaintext));
+}
+
+async function prepareCloudPhoto(file) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  try {
+    const plan = planCloudImageSize(bitmap.width, bitmap.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = plan.width;
+    canvas.height = plan.height;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(bitmap, 0, 0, plan.width, plan.height);
+    const blob = await new Promise((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", CLOUD_IMAGE_JPEG_QUALITY),
+    );
+    if (!blob) return null;
+    return { dataUrl: await fileToDataUrl(blob), width: plan.width, height: plan.height };
+  } finally {
+    bitmap.close?.();
+  }
 }
 
 function fileToDataUrl(file) {

@@ -75,3 +75,23 @@ function mockAnswer(question) {
   }
   return `Prototype answer to “${question}”: AI vision will answer here after the broker is connected.`;
 }
+
+export const CLOUD_IMAGE_MAX_DIMENSION = 1280;
+export const CLOUD_IMAGE_JPEG_QUALITY = 0.82;
+
+// Plan the cloud copy of a photo: cap the long edge so paid vision calls stay
+// cheap, never upscale, and keep the original untouched for saved memories.
+export function planCloudImageSize(width, height, maxDimension = CLOUD_IMAGE_MAX_DIMENSION) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new Error("Image dimensions must be positive numbers.");
+  }
+  if (!Number.isFinite(maxDimension) || maxDimension <= 0) {
+    throw new Error("Maximum dimension must be a positive number.");
+  }
+  const scale = Math.min(1, maxDimension / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+    resized: scale < 1,
+  };
+}
