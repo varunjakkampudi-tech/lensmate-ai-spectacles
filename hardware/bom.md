@@ -1,10 +1,11 @@
 # Bench prototype bill of materials
 
-Status: **draft for owner approval — nothing purchased**
+Status: **parts list accepted; purchase deferred until the software prototype gate passes — nothing purchased**
 
-Checked: 17 December 2026, evening IST. Prices and stock can change. Shipping to Hyderabad is not
-included unless a row says so; several stores show shipping only at checkout, so the delivered total
-must be rechecked before payment.
+Checked: 17 December 2026, evening IST. Prices and stock can change. Shipping is not included unless a
+row says so; several stores show shipping only at checkout, so the delivered total and delivery
+destination must be rechecked before payment. See
+[`../docs/prototype-before-hardware.md`](../docs/prototype-before-hardware.md).
 
 Budget frame: balanced Version 1 within ₹40,000. This bench order should stay far below that ceiling.
 Buy spares for the cheap audio/control parts and a second camera board because one damaged board

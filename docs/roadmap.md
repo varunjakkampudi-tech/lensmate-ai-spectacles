@@ -4,9 +4,12 @@
 
 - [x] Define the simple Version 1 tasks and privacy rules.
 - [x] Define glasses, phone, broker, and protocol boundaries.
-- [ ] Approve prototype budget ceiling.
-- [ ] Prepare exact bench bill of materials with live India prices and availability.
-- [ ] Approve the exact parts list before any purchase.
+- [x] Accept the balanced Version 1 budget direction.
+- [x] Prepare exact bench bill of materials with live India prices and availability.
+- [x] Accept the exact parts list; defer payment until the software prototype gate passes.
+- [x] Build the software prototype for deliberate capture, mute, private-audio fail-closed behaviour,
+      and encrypted remember/recall/delete.
+- [ ] Confirm delivered hardware total and delivery destination, then approve payment.
 
 ## Phase 1 — Bench proof
 

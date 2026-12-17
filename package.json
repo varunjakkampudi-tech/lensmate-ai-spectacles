@@ -1,0 +1,1 @@
+{"name":"lensmate-ai-spectacles","private":true,"scripts":{"check":"node scripts/check-foundation.mjs && npm test","test":"node --test prototype/lensmate-core.test.mjs"},"type":"module"}

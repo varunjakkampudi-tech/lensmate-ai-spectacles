@@ -38,14 +38,19 @@ saves, or sends to the cloud.
 | `broker/`   | Minimal authenticated AI relay and spend/privacy controls   |
 | `protocol/` | Versioned glasses-to-phone messages                         |
 | `hardware/` | Bill of materials, wiring, frame, and test evidence         |
+| `prototype/`| Software prototype and privacy-state tests before hardware  |
 | `docs/`     | Product, architecture, hardware, acceptance, and roadmap    |
 
 ## Current status
 
-Clean restart. Product and engineering foundation only; no physical glasses, firmware, mobile app, broker, or
-wireless link exists in this repository yet.
+Clean restart. The software prototype proves deliberate capture, mute refusal, private-audio fail-closed
+behaviour, and encrypted remember/recall/delete. No physical glasses, firmware, mobile app, broker, or
+wireless link exists yet. Hardware purchase is deferred until the prototype gate and delivered total are
+approved.
 
-Start with [`docs/product.md`](docs/product.md), then [`docs/roadmap.md`](docs/roadmap.md).
+Start with [`docs/product.md`](docs/product.md), then
+[`docs/prototype-before-hardware.md`](docs/prototype-before-hardware.md) and
+[`docs/roadmap.md`](docs/roadmap.md).
 
 ## Branch rule
 
