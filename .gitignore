@@ -14,3 +14,18 @@ secrets*.json
 captures/
 recordings/
 media/
+
+# Broker runtime state (quota/spend accounting) never belongs in source control.
+broker/data/
+*.jsonl
+
+# ESP-IDF build output and local configuration.
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+firmware/host-tests/build/
+firmware/host-tests/lm_host_tests
+*.elf
+*.bin
+*.map

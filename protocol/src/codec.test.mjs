@@ -1,0 +1,593 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  ENUMS,
+  FLAGS,
+  FrameDecoder,
+  HEADER_BYTES,
+  MAX_CHUNK_DATA_BYTES,
+  MAX_CONTROL_PAYLOAD_BYTES,
+  MAX_FRAME_BYTES,
+  MESSAGE_TYPES,
+  PROTOCOL_VERSION,
+  ProtocolError,
+  crc32,
+  decodeFrame,
+  decodeResumeBitmap,
+  encodeFrame,
+  encodeResumeBitmap,
+  negotiateVersion,
+  validatePayload,
+} from "./codec.mjs";
+
+const HEX64 = "ab".repeat(32);
+const SESSION = 424242;
+
+/** One valid payload per message type. Generic values only, no real keys. */
+const FIXTURES = {
+  hello_request: {
+    sessionId: 0,
+    payload: {
+      deviceId: "device-0001",
+      supportedVersions: [1],
+      capabilities: ["photo", "video", "audio_request"],
+      firmwareVersion: "0.1.0",
+      hardwareRevision: "bench-1",
+    },
+  },
+  hello_response: {
+    sessionId: 0,
+    payload: {
+      selectedVersion: 1,
+      appVersion: "0.1.0",
+      capabilities: ["photo", "remember"],
+      pairingRequired: true,
+      maxFrameBytes: 16384,
+      maxChunkBytes: 8192,
+    },
+  },
+  pairing_request: {
+    sessionId: 0,
+    payload: {
+      deviceId: "device-0001",
+      publicKeyHex: HEX64,
+      fingerprintHex: HEX64,
+      keyAlgorithm: "ed25519",
+      pairingMethod: "numeric_comparison",
+      requestedCapabilities: ["photo"],
+    },
+  },
+  pairing_response: {
+    sessionId: 0,
+    payload: {
+      accepted: true,
+      sessionId: SESSION,
+      phonePublicKeyHex: HEX64,
+      phoneFingerprintHex: HEX64,
+      keyAlgorithm: "ed25519",
+    },
+  },
+  auth_challenge: {
+    sessionId: SESSION,
+    payload: { challengeId: 7, nonceHex: HEX64, expiresInMs: 30000, keyAlgorithm: "ed25519" },
+  },
+  auth_response: {
+    sessionId: SESSION,
+    payload: { challengeId: 7, signatureHex: "cd".repeat(64), keyAlgorithm: "ed25519" },
+  },
+  session_ready: {
+    sessionId: SESSION,
+    payload: {
+      heartbeatIntervalMs: 5000,
+      maxFrameBytes: 16384,
+      maxChunkBytes: 8192,
+      authMethod: "paired_key_signature",
+    },
+  },
+  heartbeat: { sessionId: SESSION, payload: { uptimeMs: 123456 } },
+  device_status: {
+    sessionId: SESSION,
+    payload: {
+      batteryPercent: 87,
+      charging: false,
+      muteState: "muted",
+      captureState: "idle",
+      storageFreeBytes: 1048576,
+      temperatureCelsius: 36.5,
+    },
+  },
+  control_event: {
+    sessionId: SESSION,
+    payload: { event: "ask", requestId: 11, uptimeMs: 123000 },
+  },
+  capture_state: {
+    sessionId: SESSION,
+    payload: {
+      state: "capturing_photo",
+      requestId: 11,
+      muteState: "unmuted",
+      mediaKind: "photo",
+      startedAtUptimeMs: 123000,
+    },
+  },
+  media_metadata: {
+    sessionId: SESSION,
+    payload: {
+      transferId: 99,
+      requestId: 11,
+      kind: "photo",
+      mimeType: "image/jpeg",
+      totalBytes: 20000,
+      chunkSize: 8192,
+      chunkCount: 3,
+      sha256Hex: HEX64,
+      width: 1920,
+      height: 1080,
+    },
+  },
+  media_chunk: {
+    sessionId: SESSION,
+    payload: { transferId: 99, chunkIndex: 1, data: new Uint8Array([1, 2, 3, 4, 5]) },
+  },
+  ack: {
+    sessionId: SESSION,
+    payload: {
+      ackedSequence: 50,
+      status: "ok",
+      transferId: 99,
+      nextExpectedChunk: 2,
+      receivedBitmapHex: "03",
+    },
+  },
+  nack: {
+    sessionId: SESSION,
+    payload: {
+      nackedSequence: 51,
+      reason: "missing_chunk",
+      transferId: 99,
+      missingChunks: [2, 5],
+      nextExpectedChunk: 2,
+      retryAfterMs: 250,
+    },
+  },
+  cancel: {
+    sessionId: SESSION,
+    payload: { target: "transfer", reason: "user_cancelled", transferId: 99 },
+  },
+  error: {
+    sessionId: SESSION,
+    payload: { code: "muted", message: "microphone is muted", retryable: false, relatedSequence: 11 },
+  },
+  disconnect: {
+    sessionId: SESSION,
+    payload: { reason: "user_requested", willReconnect: true, retryAfterMs: 5000 },
+  },
+};
+
+function expectProtocolError(fn, code) {
+  assert.throws(fn, (error) => {
+    assert.ok(error instanceof ProtocolError, `expected ProtocolError, got ${error}`);
+    assert.equal(error.code, code);
+    return true;
+  });
+}
+
+/** Build a raw frame bypassing encode validation, with a correct CRC. */
+function buildRaw({
+  version = PROTOCOL_VERSION,
+  typeCode = MESSAGE_TYPES.heartbeat,
+  flags = 0,
+  reserved = 0,
+  sessionId = SESSION,
+  sequence = 1,
+  payloadBytes = new TextEncoder().encode('{"uptimeMs":1}'),
+  declaredLength = null,
+} = {}) {
+  const frame = new Uint8Array(HEADER_BYTES + payloadBytes.length + 4);
+  const view = new DataView(frame.buffer);
+  view.setUint16(0, 0x4c4d, false);
+  frame[2] = version;
+  frame[3] = typeCode;
+  frame[4] = flags;
+  frame[5] = reserved;
+  view.setUint32(6, sessionId, false);
+  view.setUint32(10, sequence, false);
+  view.setUint32(14, declaredLength ?? payloadBytes.length, false);
+  frame.set(payloadBytes, HEADER_BYTES);
+  view.setUint32(frame.length - 4, crc32(frame.subarray(0, frame.length - 4)), false);
+  return frame;
+}
+
+test("crc32 matches the standard check value", () => {
+  assert.equal(crc32(new TextEncoder().encode("123456789")), 0xcbf43926);
+  assert.equal(crc32(new Uint8Array(0)), 0);
+});
+
+test("every message type round-trips", () => {
+  assert.deepEqual(Object.keys(FIXTURES).sort(), Object.keys(MESSAGE_TYPES).sort());
+  let sequence = 0;
+  for (const [type, { sessionId, payload }] of Object.entries(FIXTURES)) {
+    sequence += 1;
+    const frame = encodeFrame({ type, sessionId, sequence, payload });
+    const decoded = decodeFrame(frame);
+    assert.equal(decoded.version, PROTOCOL_VERSION, type);
+    assert.equal(decoded.type, type);
+    assert.equal(decoded.typeCode, MESSAGE_TYPES[type]);
+    assert.equal(decoded.sessionId, sessionId, type);
+    assert.equal(decoded.sequence, sequence, type);
+    assert.equal(decoded.flags, 0, type);
+    assert.deepEqual(decoded.payload, payload, type);
+  }
+});
+
+test("wire layout is exact for a known frame", () => {
+  const frame = encodeFrame({
+    type: "heartbeat",
+    sessionId: 0x01020304,
+    sequence: 0x05060708,
+    flags: FLAGS.ackRequested,
+    payload: { uptimeMs: 1 },
+  });
+  const payload = new TextEncoder().encode('{"uptimeMs":1}');
+  assert.equal(frame.length, HEADER_BYTES + payload.length + 4);
+  assert.deepEqual([...frame.subarray(0, 18)], [
+    0x4c, 0x4d, 1, MESSAGE_TYPES.heartbeat, 1, 0,
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+    0, 0, 0, payload.length,
+  ]);
+  assert.deepEqual(frame.subarray(18, 18 + payload.length), payload);
+  const view = new DataView(frame.buffer);
+  assert.equal(
+    view.getUint32(frame.length - 4, false),
+    crc32(frame.subarray(0, frame.length - 4)),
+  );
+});
+
+test("media_chunk is binary with an 8-byte sub-header", () => {
+  const frame = encodeFrame({
+    type: "media_chunk",
+    sessionId: SESSION,
+    sequence: 3,
+    payload: { transferId: 0x01020304, chunkIndex: 5, data: new Uint8Array([9, 8, 7]) },
+  });
+  assert.deepEqual([...frame.subarray(HEADER_BYTES, HEADER_BYTES + 11)], [
+    1, 2, 3, 4, 0, 0, 0, 5, 9, 8, 7,
+  ]);
+});
+
+test("decoded chunk data is a copy, not a view of the receive buffer", () => {
+  const frame = encodeFrame({
+    type: "media_chunk",
+    sessionId: SESSION,
+    sequence: 1,
+    payload: { transferId: 1, chunkIndex: 0, data: new Uint8Array([1, 2, 3]) },
+  });
+  const decoded = decodeFrame(frame);
+  frame[HEADER_BYTES + 8] = 99;
+  assert.deepEqual([...decoded.payload.data], [1, 2, 3]);
+});
+
+test("corruption is caught by CRC", () => {
+  const frame = encodeFrame({
+    type: "heartbeat", sessionId: SESSION, sequence: 1, payload: { uptimeMs: 5 },
+  });
+  const corrupted = frame.slice();
+  corrupted[HEADER_BYTES + 2] ^= 0xff;
+  expectProtocolError(() => decodeFrame(corrupted), "ERR_CRC_MISMATCH");
+  const badCrc = frame.slice();
+  badCrc[badCrc.length - 1] ^= 0x01;
+  expectProtocolError(() => decodeFrame(badCrc), "ERR_CRC_MISMATCH");
+});
+
+test("truncation and trailing bytes are errors, never silent", () => {
+  const frame = encodeFrame({
+    type: "heartbeat", sessionId: SESSION, sequence: 1, payload: { uptimeMs: 5 },
+  });
+  expectProtocolError(() => decodeFrame(frame.subarray(0, frame.length - 1)), "ERR_TRUNCATED");
+  expectProtocolError(() => decodeFrame(frame.subarray(0, 10)), "ERR_TRUNCATED");
+  expectProtocolError(() => decodeFrame(new Uint8Array(0)), "ERR_TRUNCATED");
+  const longer = new Uint8Array(frame.length + 1);
+  longer.set(frame);
+  expectProtocolError(() => decodeFrame(longer), "ERR_TRAILING_BYTES");
+  // Declared length longer than supplied bytes.
+  expectProtocolError(
+    () => decodeFrame(buildRaw({ declaredLength: 1000 })),
+    "ERR_TRUNCATED",
+  );
+});
+
+test("bad magic, version, type, flags, and reserved byte are rejected", () => {
+  const badMagic = buildRaw();
+  badMagic[0] = 0x00;
+  expectProtocolError(() => decodeFrame(badMagic), "ERR_BAD_MAGIC");
+  expectProtocolError(() => decodeFrame(buildRaw({ version: 2 })), "ERR_UNSUPPORTED_VERSION");
+  expectProtocolError(() => decodeFrame(buildRaw({ version: 0 })), "ERR_UNSUPPORTED_VERSION");
+  expectProtocolError(() => decodeFrame(buildRaw({ typeCode: 200 })), "ERR_UNKNOWN_TYPE");
+  expectProtocolError(() => decodeFrame(buildRaw({ typeCode: 0 })), "ERR_UNKNOWN_TYPE");
+  expectProtocolError(() => decodeFrame(buildRaw({ flags: 0x80 })), "ERR_UNKNOWN_FLAGS");
+  expectProtocolError(() => decodeFrame(buildRaw({ reserved: 1 })), "ERR_RESERVED_NONZERO");
+});
+
+test("oversize frames and payloads are rejected with bounds", () => {
+  expectProtocolError(() => decodeFrame(new Uint8Array(MAX_FRAME_BYTES + 1)), "ERR_FRAME_TOO_LARGE");
+  // Header claims a huge payload: rejected from the declared length alone.
+  expectProtocolError(
+    () => decodeFrame(buildRaw({ declaredLength: MAX_FRAME_BYTES })),
+    "ERR_FRAME_TOO_LARGE",
+  );
+  // Control payload above the JSON cap, even though the frame itself fits.
+  const bigJson = new TextEncoder().encode(
+    JSON.stringify({ code: "busy", message: "x".repeat(MAX_CONTROL_PAYLOAD_BYTES), retryable: true }),
+  );
+  expectProtocolError(
+    () => decodeFrame(buildRaw({ typeCode: MESSAGE_TYPES.error, payloadBytes: bigJson })),
+    "ERR_PAYLOAD_TOO_LARGE",
+  );
+  // Chunk data above the chunk cap.
+  expectProtocolError(
+    () =>
+      encodeFrame({
+        type: "media_chunk",
+        sessionId: SESSION,
+        sequence: 1,
+        payload: { transferId: 1, chunkIndex: 0, data: new Uint8Array(MAX_CHUNK_DATA_BYTES + 1) },
+      }),
+    "ERR_VALIDATION",
+  );
+  expectProtocolError(
+    () =>
+      encodeFrame({
+        type: "media_chunk",
+        sessionId: SESSION,
+        sequence: 1,
+        payload: { transferId: 1, chunkIndex: 0, data: new Uint8Array(0) },
+      }),
+    "ERR_VALIDATION",
+  );
+});
+
+test("invalid JSON, duplicate keys, and invalid UTF-8 are rejected", () => {
+  const enc = new TextEncoder();
+  expectProtocolError(
+    () => decodeFrame(buildRaw({ payloadBytes: enc.encode("not json") })),
+    "ERR_INVALID_JSON",
+  );
+  expectProtocolError(
+    () => decodeFrame(buildRaw({ payloadBytes: enc.encode('{"uptimeMs":1,"uptimeMs":2}') })),
+    "ERR_INVALID_JSON",
+  );
+  expectProtocolError(
+    () => decodeFrame(buildRaw({ payloadBytes: enc.encode("[1,2]") })),
+    "ERR_VALIDATION",
+  );
+  expectProtocolError(
+    () => decodeFrame(buildRaw({ payloadBytes: new Uint8Array([0x7b, 0xff, 0x7d]) })),
+    "ERR_INVALID_UTF8",
+  );
+});
+
+test("session and sequence rules are enforced on encode and decode", () => {
+  expectProtocolError(
+    () => encodeFrame({ type: "heartbeat", sessionId: 0, sequence: 1, payload: { uptimeMs: 1 } }),
+    "ERR_INVALID_SESSION",
+  );
+  expectProtocolError(
+    () =>
+      encodeFrame({
+        type: "hello_request",
+        sessionId: SESSION,
+        sequence: 1,
+        payload: FIXTURES.hello_request.payload,
+      }),
+    "ERR_INVALID_SESSION",
+  );
+  expectProtocolError(() => decodeFrame(buildRaw({ sessionId: 0 })), "ERR_INVALID_SESSION");
+  expectProtocolError(
+    () => encodeFrame({ type: "heartbeat", sessionId: SESSION, sequence: 0, payload: { uptimeMs: 1 } }),
+    "ERR_VALIDATION",
+  );
+  expectProtocolError(() => decodeFrame(buildRaw({ sequence: 0 })), "ERR_VALIDATION");
+  // error/disconnect are legal before a session exists.
+  const preSessionError = encodeFrame({
+    type: "error",
+    sessionId: 0,
+    sequence: 1,
+    payload: { code: "unsupported_version", message: "no common version", retryable: false },
+  });
+  assert.equal(decodeFrame(preSessionError).sessionId, 0);
+});
+
+test("ack/nack must not request an ack", () => {
+  expectProtocolError(
+    () =>
+      encodeFrame({
+        type: "ack",
+        sessionId: SESSION,
+        sequence: 1,
+        flags: FLAGS.ackRequested,
+        payload: { ackedSequence: 1, status: "ok" },
+      }),
+    "ERR_UNKNOWN_FLAGS",
+  );
+  // Retransmit flag is fine and round-trips.
+  const frame = encodeFrame({
+    type: "media_chunk",
+    sessionId: SESSION,
+    sequence: 9,
+    flags: FLAGS.retransmit,
+    payload: { transferId: 1, chunkIndex: 0, data: new Uint8Array([1]) },
+  });
+  assert.equal(decodeFrame(frame).flags, FLAGS.retransmit);
+});
+
+test("unknown fields, missing fields, bad enums and ranges are rejected", () => {
+  const cases = [
+    ["heartbeat", { uptimeMs: 1, extra: true }],
+    ["heartbeat", {}],
+    ["heartbeat", { uptimeMs: -1 }],
+    ["heartbeat", { uptimeMs: 1.5 }],
+    ["heartbeat", { uptimeMs: "1" }],
+    ["device_status", { ...FIXTURES.device_status.payload, batteryPercent: 101 }],
+    ["device_status", { ...FIXTURES.device_status.payload, muteState: "sometimes" }],
+    ["control_event", { event: "record_everything", requestId: 1, uptimeMs: 1 }],
+    ["hello_request", { ...FIXTURES.hello_request.payload, deviceId: "x" }],
+    ["hello_request", { ...FIXTURES.hello_request.payload, supportedVersions: [2, 1] }],
+    ["hello_request", { ...FIXTURES.hello_request.payload, supportedVersions: [1, 1] }],
+    ["hello_request", { ...FIXTURES.hello_request.payload, capabilities: ["Photo"] }],
+    ["pairing_request", { ...FIXTURES.pairing_request.payload, fingerprintHex: HEX64.toUpperCase() }],
+    ["pairing_request", { ...FIXTURES.pairing_request.payload, publicKeyHex: "ab".repeat(10) }],
+    ["error", { code: "busy", message: "line\nbreak", retryable: true }],
+    ["error", { code: "busy", message: "x".repeat(257), retryable: true }],
+  ];
+  for (const [type, payload] of cases) {
+    expectProtocolError(() => validatePayload(type, payload), "ERR_VALIDATION");
+  }
+  expectProtocolError(() => validatePayload("nope", {}), "ERR_UNKNOWN_TYPE");
+  expectProtocolError(() => validatePayload("heartbeat", null), "ERR_VALIDATION");
+  expectProtocolError(() => validatePayload("heartbeat", [1]), "ERR_VALIDATION");
+});
+
+test("cross-field rules are enforced", () => {
+  const bad = [
+    // Pairing: accepted needs key material and non-zero session; rejected the opposite.
+    ["pairing_response", { accepted: true, sessionId: 0, phonePublicKeyHex: HEX64, phoneFingerprintHex: HEX64, keyAlgorithm: "ed25519" }],
+    ["pairing_response", { accepted: true, sessionId: 5 }],
+    ["pairing_response", { accepted: false, sessionId: 5, reason: "timeout" }],
+    ["pairing_response", { accepted: false, sessionId: 0 }],
+    ["pairing_response", { accepted: false, sessionId: 0, reason: "timeout", phonePublicKeyHex: HEX64 }],
+    // Media metadata arithmetic and kind rules.
+    ["media_metadata", { ...FIXTURES.media_metadata.payload, chunkCount: 2 }],
+    ["media_metadata", { ...FIXTURES.media_metadata.payload, mimeType: "video/mp4" }],
+    ["media_metadata", { ...FIXTURES.media_metadata.payload, durationMs: 1000 }],
+    ["media_metadata", { transferId: 1, requestId: 1, kind: "audio", mimeType: "audio/opus", totalBytes: 100, chunkSize: 100, chunkCount: 1, sha256Hex: HEX64, durationMs: 1000, width: 100 }],
+    ["media_metadata", { transferId: 1, requestId: 1, kind: "photo", mimeType: "image/jpeg", totalBytes: 40000000, chunkSize: 8192, chunkCount: 4883, sha256Hex: HEX64, width: 100, height: 100 }],
+    // Cancel target/id pairing.
+    ["cancel", { target: "transfer", reason: "timeout" }],
+    ["cancel", { target: "session", reason: "timeout", requestId: 1 }],
+    ["cancel", { target: "capture", reason: "muted", transferId: 1 }],
+    // Capture state consistency.
+    ["capture_state", { state: "recording_video", requestId: 1, muteState: "unmuted", mediaKind: "photo" }],
+    ["capture_state", { state: "idle", requestId: 3, muteState: "muted" }],
+    ["capture_state", { state: "listening", requestId: 0, muteState: "unmuted" }],
+    // Ack/nack resume pairing.
+    ["ack", { ackedSequence: 1, status: "ok", nextExpectedChunk: 2 }],
+    ["ack", { ackedSequence: 1, status: "ok", transferId: 9 }],
+    ["nack", { nackedSequence: 1, reason: "missing_chunk", transferId: 9, nextExpectedChunk: 1, missingChunks: [3, 3] }],
+    ["nack", { nackedSequence: 1, reason: "missing_chunk", missingChunks: [1] }],
+    // Disconnect retry only when reconnecting.
+    ["disconnect", { reason: "shutdown", willReconnect: false, retryAfterMs: 100 }],
+    // Negotiated limits must fit together.
+    ["hello_response", { ...FIXTURES.hello_response.payload, maxFrameBytes: 1024, maxChunkBytes: 8192 }],
+    ["session_ready", { ...FIXTURES.session_ready.payload, maxFrameBytes: 8192, maxChunkBytes: 8192 }],
+  ];
+  for (const [type, payload] of bad) {
+    expectProtocolError(() => validatePayload(type, payload), "ERR_VALIDATION");
+  }
+  // And the valid counterparts pass.
+  validatePayload("pairing_response", { accepted: false, sessionId: 0, reason: "user_rejected" });
+  validatePayload("cancel", { target: "session", reason: "timeout" });
+  validatePayload("capture_state", { state: "idle", requestId: 0, muteState: "muted" });
+});
+
+test("version negotiation picks the highest common version or null", () => {
+  assert.equal(negotiateVersion([1, 2, 3], [1, 2]), 2);
+  assert.equal(negotiateVersion([1], [1]), 1);
+  assert.equal(negotiateVersion([2], [1]), null);
+  expectProtocolError(() => negotiateVersion([], [1]), "ERR_VALIDATION");
+  expectProtocolError(() => negotiateVersion([1, 1], [1]), "ERR_VALIDATION");
+});
+
+test("resume bitmap encodes, decodes, and rejects bad padding/length", () => {
+  const hex = encodeResumeBitmap([0, 1, 9], 10);
+  assert.equal(hex, "0302"); // bits 0,1 in byte 0; bit 9 = byte 1 bit 1
+  assert.deepEqual(decodeResumeBitmap(hex, 10), {
+    receivedIndices: [0, 1, 9],
+    missingIndices: [2, 3, 4, 5, 6, 7, 8],
+    nextExpectedChunk: 2,
+  });
+  assert.equal(decodeResumeBitmap("ff", 8).nextExpectedChunk, 8);
+  expectProtocolError(() => decodeResumeBitmap("ff", 7), "ERR_VALIDATION"); // padding bit set
+  expectProtocolError(() => decodeResumeBitmap("03", 10), "ERR_VALIDATION"); // wrong length
+  expectProtocolError(() => decodeResumeBitmap("0A", 8), "ERR_VALIDATION"); // uppercase
+  expectProtocolError(() => encodeResumeBitmap([8], 8), "ERR_VALIDATION");
+});
+
+test("FrameDecoder handles fragmentation and coalescing", () => {
+  const a = encodeFrame({ type: "heartbeat", sessionId: SESSION, sequence: 1, payload: { uptimeMs: 1 } });
+  const b = encodeFrame({
+    type: "media_chunk", sessionId: SESSION, sequence: 2,
+    payload: { transferId: 1, chunkIndex: 0, data: new Uint8Array([7, 7, 7]) },
+  });
+  const decoder = new FrameDecoder();
+  const frames = [];
+  const stream = new Uint8Array(a.length + b.length);
+  stream.set(a);
+  stream.set(b, a.length);
+  for (const byte of stream) frames.push(...decoder.push(new Uint8Array([byte])));
+  assert.equal(frames.length, 2);
+  assert.equal(frames[0].type, "heartbeat");
+  assert.equal(frames[1].type, "media_chunk");
+  assert.equal(decoder.bufferedBytes, 0);
+
+  const coalesced = new FrameDecoder();
+  assert.equal(coalesced.push(stream).length, 2);
+  assert.equal(coalesced.push(a.subarray(0, 5)).length, 0);
+  assert.equal(coalesced.bufferedBytes, 5);
+  assert.equal(coalesced.push(a.subarray(5)).length, 1);
+});
+
+test("FrameDecoder fails fast on oversize and poisons until reset", () => {
+  const decoder = new FrameDecoder();
+  // Only a header, claiming a payload far beyond the frame cap.
+  const header = buildRaw({ declaredLength: 1000000 }).subarray(0, HEADER_BYTES);
+  expectProtocolError(() => decoder.push(header), "ERR_FRAME_TOO_LARGE");
+  expectProtocolError(
+    () => decoder.push(new Uint8Array([0x4c, 0x4d])),
+    "ERR_DECODER_POISONED",
+  );
+  decoder.reset();
+  const good = encodeFrame({ type: "heartbeat", sessionId: SESSION, sequence: 1, payload: { uptimeMs: 1 } });
+  assert.equal(decoder.push(good).length, 1);
+
+  const badMagic = new FrameDecoder();
+  expectProtocolError(() => badMagic.push(new Uint8Array([0x00, 0x01, 0x02])), "ERR_BAD_MAGIC");
+});
+
+test("constants.json and codec constants cannot drift", () => {
+  const constants = JSON.parse(readFileSync(new URL("../constants.json", import.meta.url), "utf8"));
+  assert.equal(constants.protocolVersion, PROTOCOL_VERSION);
+  assert.deepEqual(constants.messageTypes, { ...MESSAGE_TYPES });
+  assert.deepEqual(constants.flags, { ...FLAGS });
+  assert.equal(constants.limits.maxFrameBytes, MAX_FRAME_BYTES);
+  assert.equal(constants.limits.maxControlPayloadBytes, MAX_CONTROL_PAYLOAD_BYTES);
+  assert.equal(constants.limits.maxChunkDataBytes, MAX_CHUNK_DATA_BYTES);
+  for (const [name, values] of Object.entries(constants.enums)) {
+    assert.deepEqual([...ENUMS[name]], values, `enum ${name}`);
+  }
+});
+
+test("schema.json covers every type with strict objects and session rules", () => {
+  const schema = JSON.parse(readFileSync(new URL("../schema.json", import.meta.url), "utf8"));
+  assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
+  assert.deepEqual(Object.keys(schema.$defs).sort(), Object.keys(MESSAGE_TYPES).sort());
+  assert.deepEqual(schema.oneOf.map((v) => v.title).sort(), Object.keys(MESSAGE_TYPES).sort());
+  for (const [name, def] of Object.entries(schema.$defs)) {
+    assert.equal(def.additionalProperties, false, name);
+  }
+  const preSession = new Set(["hello_request", "hello_response", "pairing_request", "pairing_response"]);
+  for (const variant of schema.oneOf) {
+    assert.equal(variant.additionalProperties, false, variant.title);
+    assert.equal(variant.properties.version.const, PROTOCOL_VERSION, variant.title);
+    if (preSession.has(variant.title)) {
+      assert.equal(variant.properties.sessionId.const, 0, variant.title);
+    }
+  }
+});
+
+test("no capture-light, person-id, lie-detection, or secret fields exist", () => {
+  for (const file of ["../schema.json", "../constants.json", "./codec.mjs"]) {
+    const text = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.doesNotMatch(text, /captureLight|faceId|personId|voiceId|lieDetect|privateKeyHex|password/i, file);
+  }
+});

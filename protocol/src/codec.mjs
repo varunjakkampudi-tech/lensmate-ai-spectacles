@@ -1,0 +1,1091 @@
+/**
+ * LensMate glasses-to-phone protocol, version 1: binary framing + payload validation.
+ *
+ * Dependency-free and free of Node-specific APIs so the same logic can be
+ * ported line-for-line to C firmware (ESP32-S3) and reused in the phone app.
+ * Wire constants are mirrored from ../constants.json, which is the single
+ * source of truth; codec.test.mjs fails if the two drift apart.
+ *
+ * This module validates message *shape* only. It does not perform pairing
+ * cryptography, signature verification, or encryption, and it must never be
+ * described as doing so. Those are responsibilities of the secure transport
+ * (BLE bonding / Wi-Fi) and the app-layer auth exchange; see ../README.md.
+ *
+ * Product rules baked into the schema:
+ * - Deliberate capture only: control events exist, ambient capture does not.
+ * - No capture-light field exists anywhere.
+ * - Physical mute state is a first-class field.
+ * - No person-identification or lie-detection fields exist.
+ * - Pairing carries public keys and fingerprints only, never secrets.
+ */
+
+/** Protocol version implemented by this codec. */
+export const PROTOCOL_VERSION = 1;
+/** Frame magic, ASCII "LM", stored big-endian. */
+export const MAGIC = 0x4c4d;
+export const HEADER_BYTES = 18;
+export const CRC_BYTES = 4;
+export const FRAME_OVERHEAD_BYTES = HEADER_BYTES + CRC_BYTES;
+/** Hard cap on one whole frame. A receiver never buffers more than this. */
+export const MAX_FRAME_BYTES = 16384;
+/** Hard cap on a JSON control payload. */
+export const MAX_CONTROL_PAYLOAD_BYTES = 4096;
+/** Hard cap on the data portion of one media_chunk payload. */
+export const MAX_CHUNK_DATA_BYTES = 8192;
+/** Hard cap on chunks per transfer; bounds the resume bitmap to 1 KiB. */
+export const MAX_CHUNKS_PER_TRANSFER = 8192;
+/** Hard cap on one media item, whatever its kind. */
+export const MAX_MEDIA_BYTES = 67108864; // 64 MiB
+export const MAX_MEDIA_BYTES_BY_KIND = Object.freeze({
+  photo: 33554432, // 32 MiB
+  video: 67108864, // 64 MiB
+  audio: 16777216, // 16 MiB
+});
+export const MAX_DURATION_MS = 600000; // 10 minutes of video/audio
+export const MAX_RESUME_BITMAP_BYTES = 1024;
+
+/** Frame flag bits. Unknown bits are rejected in version 1. */
+export const FLAGS = Object.freeze({ ackRequested: 0x01, retransmit: 0x02 });
+const KNOWN_FLAGS_MASK = FLAGS.ackRequested | FLAGS.retransmit;
+
+/**
+ * Message type codes. Codes are never reused or renumbered; a retired type
+ * keeps its code forever and a new type takes a fresh code.
+ */
+export const MESSAGE_TYPES = Object.freeze({
+  hello_request: 1,
+  hello_response: 2,
+  pairing_request: 3,
+  pairing_response: 4,
+  auth_challenge: 5,
+  auth_response: 6,
+  session_ready: 7,
+  heartbeat: 8,
+  device_status: 9,
+  control_event: 10,
+  capture_state: 11,
+  media_metadata: 12,
+  media_chunk: 13,
+  ack: 14,
+  nack: 15,
+  cancel: 16,
+  error: 17,
+  disconnect: 18,
+});
+
+/** Reverse lookup: type code -> type name. */
+export const TYPE_NAMES = Object.freeze(
+  Object.fromEntries(Object.entries(MESSAGE_TYPES).map(([name, code]) => [code, name])),
+);
+
+/** The only type whose payload is binary instead of JSON. */
+export const BINARY_PAYLOAD_TYPES = Object.freeze(["media_chunk"]);
+
+/**
+ * Types allowed before an authenticated session exists. These must carry
+ * header sessionId 0. Every other type must carry a non-zero sessionId.
+ * `error` and `disconnect` may appear in either state.
+ */
+export const PRE_SESSION_TYPES = Object.freeze([
+  "hello_request",
+  "hello_response",
+  "pairing_request",
+  "pairing_response",
+  "error",
+  "disconnect",
+]);
+const SESSION_ZERO_ONLY = new Set([
+  "hello_request",
+  "hello_response",
+  "pairing_request",
+  "pairing_response",
+]);
+const SESSION_ANY = new Set(["error", "disconnect"]);
+
+/** Closed value sets. Adding a value is a protocol change; see README. */
+export const ENUMS = Object.freeze({
+  keyAlgorithm: Object.freeze(["ed25519", "ecdsa_p256_sha256"]),
+  pairingMethod: Object.freeze(["ble_oob", "qr_code", "numeric_comparison"]),
+  pairingRejectReason: Object.freeze([
+    "user_rejected",
+    "timeout",
+    "unsupported_key",
+    "already_paired",
+    "internal_error",
+  ]),
+  authMethod: Object.freeze(["paired_key_signature", "transport_bonded_plus_signature"]),
+  muteState: Object.freeze(["muted", "unmuted"]),
+  captureState: Object.freeze([
+    "idle",
+    "listening",
+    "capturing_photo",
+    "recording_video",
+    "recording_audio",
+    "processing",
+    "playing_answer",
+    "error",
+  ]),
+  controlEvent: Object.freeze([
+    "ask",
+    "photo",
+    "video_start",
+    "video_stop",
+    "cancel",
+    "stop_speech",
+    "remember",
+  ]),
+  mediaKind: Object.freeze(["photo", "video", "audio"]),
+  mimeType: Object.freeze(["image/jpeg", "image/png", "video/mp4", "audio/wav", "audio/opus"]),
+  ackStatus: Object.freeze(["ok", "complete"]),
+  nackReason: Object.freeze([
+    "missing_chunk",
+    "hash_mismatch",
+    "busy",
+    "unsupported",
+    "invalid_payload",
+    "expired",
+    "resource_limit",
+  ]),
+  cancelTarget: Object.freeze(["transfer", "request", "capture", "playback", "session"]),
+  cancelReason: Object.freeze([
+    "user_cancelled",
+    "timeout",
+    "disconnect",
+    "muted",
+    "superseded",
+    "error",
+  ]),
+  errorCode: Object.freeze([
+    "unsupported_version",
+    "invalid_frame",
+    "crc_mismatch",
+    "replay_detected",
+    "unauthenticated",
+    "pairing_rejected",
+    "muted",
+    "busy",
+    "capture_failed",
+    "transfer_failed",
+    "hash_mismatch",
+    "resource_limit",
+    "protocol_violation",
+    "internal_error",
+  ]),
+  disconnectReason: Object.freeze([
+    "user_requested",
+    "session_expired",
+    "auth_failed",
+    "protocol_error",
+    "low_battery",
+    "shutdown",
+    "transport_lost",
+  ]),
+});
+
+const UINT32_MAX = 0xffffffff;
+const MAX_UPTIME_MS = 315576000000; // 10 years; rejects nonsense clocks
+const MAX_EPOCH_MS = 4102444800000; // 2100-01-01T00:00:00Z
+const MAX_STORAGE_BYTES = 1099511627776; // 1 TiB
+const MAX_PIXELS = 100000000; // bounds image decode work on the phone
+
+/**
+ * Typed protocol failure. `code` is stable and machine-readable; `field`
+ * names the offending payload field when validation failed.
+ */
+export class ProtocolError extends Error {
+  /**
+   * @param {string} code Stable error code, e.g. "ERR_CRC_MISMATCH".
+   * @param {string} message Human-readable explanation.
+   * @param {{field?: string}} [details]
+   */
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = "ProtocolError";
+    this.code = code;
+    if (details.field !== undefined) this.field = details.field;
+  }
+}
+
+function fail(code, message, field) {
+  throw new ProtocolError(code, message, field === undefined ? {} : { field });
+}
+
+function validationFail(field, message) {
+  fail("ERR_VALIDATION", `${field}: ${message}`, field);
+}
+
+/* ------------------------------------------------------------------ CRC32 */
+
+// IEEE 802.3 CRC-32 (reflected, polynomial 0xEDB88320, init/xorout
+// 0xFFFFFFFF) — the same CRC as Ethernet/ZIP/PNG. Check value:
+// crc32("123456789") === 0xCBF43926. CRC detects corruption; it is not a
+// MAC and provides no authenticity. Authenticity comes from the secure
+// transport plus the app-layer auth exchange.
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+/**
+ * Compute CRC-32 over bytes.
+ * @param {Uint8Array} bytes
+ * @returns {number} Unsigned 32-bit CRC.
+ */
+export function crc32(bytes) {
+  if (!(bytes instanceof Uint8Array)) fail("ERR_VALIDATION", "crc32 expects a Uint8Array");
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/* --------------------------------------------------------- field checking */
+
+const PATTERNS = {
+  deviceId: /^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$/,
+  versionString: /^[0-9]+\.[0-9]+\.[0-9]+(?:[-.+][A-Za-z0-9.-]+)?$/,
+  hardwareRevision: /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/,
+  capability: /^[a-z][a-z0-9_]{0,31}$/,
+  hexLower: /^[0-9a-f]+$/,
+};
+
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Reject unknown fields and missing required fields. Unknown fields are
+ * never silently ignored in version 1: a peer sending one is speaking a
+ * different dialect and must be told, not guessed at.
+ */
+function checkFields(payload, type, required, optional) {
+  const allowed = new Set([...required, ...optional]);
+  for (const key of Object.keys(payload)) {
+    if (!allowed.has(key)) validationFail(`${type}.${key}`, "unknown field");
+  }
+  for (const key of required) {
+    if (!Object.hasOwn(payload, key)) validationFail(`${type}.${key}`, "missing required field");
+  }
+}
+
+function intField(payload, type, name, { min, max, optional = false }) {
+  const value = payload[name];
+  if (value === undefined) {
+    if (optional) return undefined;
+    validationFail(`${type}.${name}`, "missing required field");
+  }
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    validationFail(`${type}.${name}`, `must be an integer in [${min}, ${max}]`);
+  }
+  return value;
+}
+
+function boolField(payload, type, name, { optional = false } = {}) {
+  const value = payload[name];
+  if (value === undefined) {
+    if (optional) return undefined;
+    validationFail(`${type}.${name}`, "missing required field");
+  }
+  if (typeof value !== "boolean") validationFail(`${type}.${name}`, "must be a boolean");
+  return value;
+}
+
+function stringField(payload, type, name, { minLength, maxLength, pattern, optional = false }) {
+  const value = payload[name];
+  if (value === undefined) {
+    if (optional) return undefined;
+    validationFail(`${type}.${name}`, "missing required field");
+  }
+  if (
+    typeof value !== "string" ||
+    value.length < minLength ||
+    value.length > maxLength ||
+    (pattern !== undefined && !pattern.test(value))
+  ) {
+    validationFail(
+      `${type}.${name}`,
+      `must be a string of ${minLength}..${maxLength} chars matching ${pattern}`,
+    );
+  }
+  return value;
+}
+
+function enumField(payload, type, name, values, { optional = false } = {}) {
+  const value = payload[name];
+  if (value === undefined) {
+    if (optional) return undefined;
+    validationFail(`${type}.${name}`, "missing required field");
+  }
+  if (!values.includes(value)) {
+    validationFail(`${type}.${name}`, `must be one of: ${values.join(", ")}`);
+  }
+  return value;
+}
+
+/** Lowercase hex only, so one value has exactly one wire spelling. */
+function hexField(payload, type, name, { minChars, maxChars, optional = false }) {
+  const value = stringField(payload, type, name, {
+    minLength: minChars,
+    maxLength: maxChars,
+    pattern: PATTERNS.hexLower,
+    optional,
+  });
+  if (value !== undefined && value.length % 2 !== 0) {
+    validationFail(`${type}.${name}`, "hex string must have an even length");
+  }
+  return value;
+}
+
+function capabilityList(payload, type, name) {
+  const value = payload[name];
+  if (!Array.isArray(value) || value.length > 16) {
+    validationFail(`${type}.${name}`, "must be an array of at most 16 capabilities");
+  }
+  const seen = new Set();
+  for (const item of value) {
+    if (typeof item !== "string" || !PATTERNS.capability.test(item)) {
+      validationFail(`${type}.${name}`, "each capability must match ^[a-z][a-z0-9_]{0,31}$");
+    }
+    if (seen.has(item)) validationFail(`${type}.${name}`, "capabilities must be unique");
+    seen.add(item);
+  }
+  return value;
+}
+
+function versionList(payload, type, name) {
+  const value = payload[name];
+  if (!Array.isArray(value) || value.length < 1 || value.length > 16) {
+    validationFail(`${type}.${name}`, "must list 1..16 supported versions");
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Number.isInteger(value[i]) || value[i] < 1 || value[i] > 255) {
+      validationFail(`${type}.${name}`, "versions must be integers in [1, 255]");
+    }
+    if (i > 0 && value[i] <= value[i - 1]) {
+      validationFail(`${type}.${name}`, "versions must be unique and ascending");
+    }
+  }
+  return value;
+}
+
+/** Resume fields shared by ack and nack. Returns nothing; throws on misuse. */
+function checkResumeFields(payload, type) {
+  const hasTransfer = payload.transferId !== undefined;
+  intField(payload, type, "transferId", { min: 1, max: UINT32_MAX, optional: true });
+  intField(payload, type, "nextExpectedChunk", {
+    min: 0,
+    max: MAX_CHUNKS_PER_TRANSFER,
+    optional: true,
+  });
+  hexField(payload, type, "receivedBitmapHex", {
+    minChars: 2,
+    maxChars: MAX_RESUME_BITMAP_BYTES * 2,
+    optional: true,
+  });
+  const hasResume =
+    payload.nextExpectedChunk !== undefined || payload.receivedBitmapHex !== undefined;
+  if (hasResume && !hasTransfer) {
+    validationFail(`${type}.transferId`, "required when resume fields are present");
+  }
+  if (hasTransfer && !hasResume) {
+    validationFail(
+      `${type}.nextExpectedChunk`,
+      "transfer ack/nack must carry nextExpectedChunk and/or receivedBitmapHex",
+    );
+  }
+}
+
+/* ------------------------------------------------------ payload validators */
+
+const VALIDATORS = {
+  hello_request(p, t) {
+    checkFields(p, t, ["deviceId", "supportedVersions", "capabilities", "firmwareVersion", "hardwareRevision"], []);
+    stringField(p, t, "deviceId", { minLength: 8, maxLength: 64, pattern: PATTERNS.deviceId });
+    versionList(p, t, "supportedVersions");
+    capabilityList(p, t, "capabilities");
+    stringField(p, t, "firmwareVersion", { minLength: 5, maxLength: 32, pattern: PATTERNS.versionString });
+    stringField(p, t, "hardwareRevision", { minLength: 1, maxLength: 32, pattern: PATTERNS.hardwareRevision });
+  },
+
+  hello_response(p, t) {
+    checkFields(p, t, ["selectedVersion", "appVersion", "capabilities", "pairingRequired", "maxFrameBytes", "maxChunkBytes"], []);
+    intField(p, t, "selectedVersion", { min: 1, max: 255 });
+    stringField(p, t, "appVersion", { minLength: 5, maxLength: 32, pattern: PATTERNS.versionString });
+    capabilityList(p, t, "capabilities");
+    boolField(p, t, "pairingRequired");
+    intField(p, t, "maxFrameBytes", { min: 1024, max: MAX_FRAME_BYTES });
+    intField(p, t, "maxChunkBytes", { min: 256, max: MAX_CHUNK_DATA_BYTES });
+    if (p.maxChunkBytes + FRAME_OVERHEAD_BYTES + 8 > p.maxFrameBytes) {
+      validationFail(`${t}.maxChunkBytes`, "chunk plus framing must fit in maxFrameBytes");
+    }
+  },
+
+  pairing_request(p, t) {
+    // Public key and fingerprint only. A private key, PIN, or any other
+    // secret must never appear in this (or any) message.
+    checkFields(p, t, ["deviceId", "publicKeyHex", "fingerprintHex", "keyAlgorithm", "pairingMethod", "requestedCapabilities"], []);
+    stringField(p, t, "deviceId", { minLength: 8, maxLength: 64, pattern: PATTERNS.deviceId });
+    hexField(p, t, "publicKeyHex", { minChars: 64, maxChars: 256 });
+    hexField(p, t, "fingerprintHex", { minChars: 64, maxChars: 64 });
+    enumField(p, t, "keyAlgorithm", ENUMS.keyAlgorithm);
+    enumField(p, t, "pairingMethod", ENUMS.pairingMethod);
+    capabilityList(p, t, "requestedCapabilities");
+  },
+
+  pairing_response(p, t) {
+    checkFields(p, t, ["accepted", "sessionId"], ["phonePublicKeyHex", "phoneFingerprintHex", "keyAlgorithm", "reason"]);
+    boolField(p, t, "accepted");
+    intField(p, t, "sessionId", { min: 0, max: UINT32_MAX });
+    if (p.accepted) {
+      if (p.sessionId === 0) validationFail(`${t}.sessionId`, "accepted pairing must assign a non-zero sessionId");
+      hexField(p, t, "phonePublicKeyHex", { minChars: 64, maxChars: 256 });
+      hexField(p, t, "phoneFingerprintHex", { minChars: 64, maxChars: 64 });
+      enumField(p, t, "keyAlgorithm", ENUMS.keyAlgorithm);
+      if (p.reason !== undefined) validationFail(`${t}.reason`, "must be absent when accepted");
+    } else {
+      if (p.sessionId !== 0) validationFail(`${t}.sessionId`, "rejected pairing must use sessionId 0");
+      enumField(p, t, "reason", ENUMS.pairingRejectReason);
+      for (const key of ["phonePublicKeyHex", "phoneFingerprintHex", "keyAlgorithm"]) {
+        if (p[key] !== undefined) validationFail(`${t}.${key}`, "must be absent when rejected");
+      }
+    }
+  },
+
+  auth_challenge(p, t) {
+    // The nonce is public. Freshness and unpredictability are the job of
+    // the crypto layer that generates it; the codec only checks shape.
+    checkFields(p, t, ["challengeId", "nonceHex", "expiresInMs", "keyAlgorithm"], []);
+    intField(p, t, "challengeId", { min: 1, max: UINT32_MAX });
+    hexField(p, t, "nonceHex", { minChars: 64, maxChars: 64 });
+    intField(p, t, "expiresInMs", { min: 1000, max: 60000 });
+    enumField(p, t, "keyAlgorithm", ENUMS.keyAlgorithm);
+  },
+
+  auth_response(p, t) {
+    // Carries a signature produced by the device key. This codec does not
+    // verify it; verification against the paired public key is mandatory
+    // app-layer work before session_ready may be sent.
+    checkFields(p, t, ["challengeId", "signatureHex", "keyAlgorithm"], []);
+    intField(p, t, "challengeId", { min: 1, max: UINT32_MAX });
+    hexField(p, t, "signatureHex", { minChars: 128, maxChars: 1024 });
+    enumField(p, t, "keyAlgorithm", ENUMS.keyAlgorithm);
+  },
+
+  session_ready(p, t) {
+    checkFields(p, t, ["heartbeatIntervalMs", "maxFrameBytes", "maxChunkBytes", "authMethod"], []);
+    intField(p, t, "heartbeatIntervalMs", { min: 1000, max: 60000 });
+    intField(p, t, "maxFrameBytes", { min: 1024, max: MAX_FRAME_BYTES });
+    intField(p, t, "maxChunkBytes", { min: 256, max: MAX_CHUNK_DATA_BYTES });
+    enumField(p, t, "authMethod", ENUMS.authMethod);
+    if (p.maxChunkBytes + FRAME_OVERHEAD_BYTES + 8 > p.maxFrameBytes) {
+      validationFail(`${t}.maxChunkBytes`, "chunk plus framing must fit in maxFrameBytes");
+    }
+  },
+
+  heartbeat(p, t) {
+    checkFields(p, t, ["uptimeMs"], []);
+    intField(p, t, "uptimeMs", { min: 0, max: MAX_UPTIME_MS });
+  },
+
+  device_status(p, t) {
+    checkFields(
+      p,
+      t,
+      ["batteryPercent", "charging", "muteState", "captureState", "storageFreeBytes"],
+      ["temperatureCelsius", "lastErrorCode"],
+    );
+    intField(p, t, "batteryPercent", { min: 0, max: 100 });
+    boolField(p, t, "charging");
+    enumField(p, t, "muteState", ENUMS.muteState);
+    enumField(p, t, "captureState", ENUMS.captureState);
+    intField(p, t, "storageFreeBytes", { min: 0, max: MAX_STORAGE_BYTES });
+    if (p.temperatureCelsius !== undefined) {
+      const v = p.temperatureCelsius;
+      if (typeof v !== "number" || !Number.isFinite(v) || v < -20 || v > 80) {
+        validationFail(`${t}.temperatureCelsius`, "must be a number in [-20, 80]");
+      }
+    }
+    enumField(p, t, "lastErrorCode", ENUMS.errorCode, { optional: true });
+  },
+
+  control_event(p, t) {
+    // A deliberate owner action only (physical control or explicit phone
+    // UI). Receivers must refuse ask/photo/video/remember while muted or
+    // unauthenticated; the codec cannot enforce origin or mute by itself.
+    checkFields(p, t, ["event", "requestId", "uptimeMs"], []);
+    enumField(p, t, "event", ENUMS.controlEvent);
+    intField(p, t, "requestId", { min: 1, max: UINT32_MAX });
+    intField(p, t, "uptimeMs", { min: 0, max: MAX_UPTIME_MS });
+  },
+
+  capture_state(p, t) {
+    checkFields(p, t, ["state", "requestId", "muteState"], ["mediaKind", "startedAtUptimeMs"]);
+    enumField(p, t, "state", ENUMS.captureState);
+    intField(p, t, "requestId", { min: 0, max: UINT32_MAX });
+    enumField(p, t, "muteState", ENUMS.muteState);
+    enumField(p, t, "mediaKind", ENUMS.mediaKind, { optional: true });
+    intField(p, t, "startedAtUptimeMs", { min: 0, max: MAX_UPTIME_MS, optional: true });
+    const kindByState = {
+      capturing_photo: "photo",
+      recording_video: "video",
+      recording_audio: "audio",
+    };
+    const requiredKind = kindByState[p.state];
+    if (requiredKind !== undefined && p.mediaKind !== requiredKind) {
+      validationFail(`${t}.mediaKind`, `state ${p.state} requires mediaKind "${requiredKind}"`);
+    }
+    if (p.state === "idle" && p.requestId !== 0) {
+      validationFail(`${t}.requestId`, "idle state must use requestId 0");
+    }
+    if (p.state !== "idle" && p.state !== "error" && p.requestId === 0) {
+      validationFail(`${t}.requestId`, `state ${p.state} requires a non-zero requestId`);
+    }
+  },
+
+  media_metadata(p, t) {
+    checkFields(
+      p,
+      t,
+      ["transferId", "requestId", "kind", "mimeType", "totalBytes", "chunkSize", "chunkCount", "sha256Hex"],
+      ["width", "height", "durationMs", "capturedAtEpochMs"],
+    );
+    intField(p, t, "transferId", { min: 1, max: UINT32_MAX });
+    intField(p, t, "requestId", { min: 1, max: UINT32_MAX });
+    enumField(p, t, "kind", ENUMS.mediaKind);
+    enumField(p, t, "mimeType", ENUMS.mimeType);
+    const mimePrefix = { photo: "image/", video: "video/", audio: "audio/" }[p.kind];
+    if (!p.mimeType.startsWith(mimePrefix)) {
+      validationFail(`${t}.mimeType`, `kind ${p.kind} requires a ${mimePrefix}* mime type`);
+    }
+    intField(p, t, "totalBytes", { min: 1, max: MAX_MEDIA_BYTES_BY_KIND[p.kind] });
+    intField(p, t, "chunkSize", { min: 1, max: MAX_CHUNK_DATA_BYTES });
+    intField(p, t, "chunkCount", { min: 1, max: MAX_CHUNKS_PER_TRANSFER });
+    if (p.chunkCount !== Math.ceil(p.totalBytes / p.chunkSize)) {
+      validationFail(`${t}.chunkCount`, "must equal ceil(totalBytes / chunkSize)");
+    }
+    hexField(p, t, "sha256Hex", { minChars: 64, maxChars: 64 });
+    intField(p, t, "capturedAtEpochMs", { min: 0, max: MAX_EPOCH_MS, optional: true });
+    if (p.kind === "audio") {
+      if (p.width !== undefined || p.height !== undefined) {
+        validationFail(`${t}.width`, "audio must not carry width/height");
+      }
+    } else {
+      intField(p, t, "width", { min: 16, max: 16384 });
+      intField(p, t, "height", { min: 16, max: 16384 });
+      if (p.width * p.height > MAX_PIXELS) {
+        validationFail(`${t}.width`, `width*height must be at most ${MAX_PIXELS}`);
+      }
+    }
+    if (p.kind === "photo") {
+      if (p.durationMs !== undefined) validationFail(`${t}.durationMs`, "photo must not carry durationMs");
+    } else {
+      intField(p, t, "durationMs", { min: 1, max: MAX_DURATION_MS });
+    }
+  },
+
+  media_chunk(p, t) {
+    // Binary on the wire; this validates the decoded in-memory form.
+    checkFields(p, t, ["transferId", "chunkIndex", "data"], []);
+    intField(p, t, "transferId", { min: 1, max: UINT32_MAX });
+    intField(p, t, "chunkIndex", { min: 0, max: MAX_CHUNKS_PER_TRANSFER - 1 });
+    if (!(p.data instanceof Uint8Array)) {
+      validationFail(`${t}.data`, "must be a Uint8Array");
+    }
+    if (p.data.length < 1 || p.data.length > MAX_CHUNK_DATA_BYTES) {
+      validationFail(`${t}.data`, `must be 1..${MAX_CHUNK_DATA_BYTES} bytes`);
+    }
+  },
+
+  ack(p, t) {
+    checkFields(p, t, ["ackedSequence", "status"], ["transferId", "nextExpectedChunk", "receivedBitmapHex"]);
+    intField(p, t, "ackedSequence", { min: 1, max: UINT32_MAX });
+    enumField(p, t, "status", ENUMS.ackStatus);
+    checkResumeFields(p, t);
+  },
+
+  nack(p, t) {
+    checkFields(
+      p,
+      t,
+      ["nackedSequence", "reason"],
+      ["transferId", "nextExpectedChunk", "receivedBitmapHex", "missingChunks", "retryAfterMs"],
+    );
+    intField(p, t, "nackedSequence", { min: 1, max: UINT32_MAX });
+    enumField(p, t, "reason", ENUMS.nackReason);
+    checkResumeFields(p, t);
+    if (p.missingChunks !== undefined) {
+      if (p.transferId === undefined) {
+        validationFail(`${t}.transferId`, "required when missingChunks is present");
+      }
+      if (!Array.isArray(p.missingChunks) || p.missingChunks.length > 256) {
+        validationFail(`${t}.missingChunks`, "must be an array of at most 256 chunk indexes");
+      }
+      for (let i = 0; i < p.missingChunks.length; i += 1) {
+        const v = p.missingChunks[i];
+        if (!Number.isInteger(v) || v < 0 || v >= MAX_CHUNKS_PER_TRANSFER) {
+          validationFail(`${t}.missingChunks`, "indexes must be integers in range");
+        }
+        if (i > 0 && v <= p.missingChunks[i - 1]) {
+          validationFail(`${t}.missingChunks`, "indexes must be unique and ascending");
+        }
+      }
+    }
+    intField(p, t, "retryAfterMs", { min: 0, max: 60000, optional: true });
+  },
+
+  cancel(p, t) {
+    checkFields(p, t, ["target", "reason"], ["transferId", "requestId"]);
+    enumField(p, t, "target", ENUMS.cancelTarget);
+    enumField(p, t, "reason", ENUMS.cancelReason);
+    intField(p, t, "transferId", { min: 1, max: UINT32_MAX, optional: true });
+    intField(p, t, "requestId", { min: 1, max: UINT32_MAX, optional: true });
+    if (p.target === "transfer") {
+      if (p.transferId === undefined) validationFail(`${t}.transferId`, "required for target transfer");
+      if (p.requestId !== undefined) validationFail(`${t}.requestId`, "must be absent for target transfer");
+    } else if (p.target === "session") {
+      if (p.transferId !== undefined || p.requestId !== undefined) {
+        validationFail(`${t}.target`, "session cancel carries no transferId/requestId");
+      }
+    } else {
+      if (p.requestId === undefined) validationFail(`${t}.requestId`, `required for target ${p.target}`);
+      if (p.transferId !== undefined) validationFail(`${t}.transferId`, `must be absent for target ${p.target}`);
+    }
+  },
+
+  error(p, t) {
+    checkFields(p, t, ["code", "message", "retryable"], ["relatedSequence"]);
+    enumField(p, t, "code", ENUMS.errorCode);
+    // Free text is for diagnostics only: bounded, no control characters,
+    // and senders must never put personal data or secrets in it.
+    const message = stringField(p, t, "message", { minLength: 1, maxLength: 256 });
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u001f\u007f]/.test(message)) {
+      validationFail(`${t}.message`, "must not contain control characters");
+    }
+    boolField(p, t, "retryable");
+    intField(p, t, "relatedSequence", { min: 1, max: UINT32_MAX, optional: true });
+  },
+
+  disconnect(p, t) {
+    checkFields(p, t, ["reason", "willReconnect"], ["retryAfterMs"]);
+    enumField(p, t, "reason", ENUMS.disconnectReason);
+    boolField(p, t, "willReconnect");
+    intField(p, t, "retryAfterMs", { min: 0, max: 3600000, optional: true });
+    if (!p.willReconnect && p.retryAfterMs !== undefined) {
+      validationFail(`${t}.retryAfterMs`, "must be absent when willReconnect is false");
+    }
+  },
+};
+
+/**
+ * Validate a payload object for a message type. Throws ProtocolError with
+ * code ERR_VALIDATION (and `.field`) on the first problem found.
+ * @param {string} type Message type name, e.g. "device_status".
+ * @param {object} payload
+ * @returns {object} The same payload, for chaining.
+ */
+export function validatePayload(type, payload) {
+  if (!Object.hasOwn(MESSAGE_TYPES, type)) {
+    fail("ERR_UNKNOWN_TYPE", `unknown message type: ${String(type)}`);
+  }
+  if (!isPlainObject(payload)) validationFail(type, "payload must be a plain object");
+  VALIDATORS[type](payload, type);
+  return payload;
+}
+
+/**
+ * Pick the highest protocol version both sides support.
+ * @param {number[]} localSupported Ascending unique versions.
+ * @param {number[]} remoteSupported Ascending unique versions.
+ * @returns {number|null} Selected version, or null when there is no overlap
+ *   (the caller must then send error/unsupported_version and disconnect).
+ */
+export function negotiateVersion(localSupported, remoteSupported) {
+  versionList({ v: localSupported }, "negotiate", "v");
+  versionList({ v: remoteSupported }, "negotiate", "v");
+  const remote = new Set(remoteSupported);
+  let best = null;
+  for (const v of localSupported) if (remote.has(v) && (best === null || v > best)) best = v;
+  return best;
+}
+
+/* ------------------------------------------------------------ resume bitmap */
+
+/**
+ * Encode which chunks have been received as a bitmap hex string.
+ * Chunk i is byte floor(i/8), bit (i mod 8), least-significant bit first.
+ * @param {Iterable<number>} receivedIndices
+ * @param {number} chunkCount
+ * @returns {string} Lowercase hex, exactly ceil(chunkCount/8) bytes.
+ */
+export function encodeResumeBitmap(receivedIndices, chunkCount) {
+  if (!Number.isInteger(chunkCount) || chunkCount < 1 || chunkCount > MAX_CHUNKS_PER_TRANSFER) {
+    validationFail("chunkCount", `must be an integer in [1, ${MAX_CHUNKS_PER_TRANSFER}]`);
+  }
+  const bytes = new Uint8Array(Math.ceil(chunkCount / 8));
+  for (const index of receivedIndices) {
+    if (!Number.isInteger(index) || index < 0 || index >= chunkCount) {
+      validationFail("receivedIndices", `index ${index} out of range for ${chunkCount} chunks`);
+    }
+    bytes[index >> 3] |= 1 << (index & 7);
+  }
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Decode and strictly check a resume bitmap for a known chunk count.
+ * @param {string} bitmapHex
+ * @param {number} chunkCount
+ * @returns {{receivedIndices: number[], missingIndices: number[], nextExpectedChunk: number}}
+ *   nextExpectedChunk is the first missing index, or chunkCount when complete.
+ */
+export function decodeResumeBitmap(bitmapHex, chunkCount) {
+  if (!Number.isInteger(chunkCount) || chunkCount < 1 || chunkCount > MAX_CHUNKS_PER_TRANSFER) {
+    validationFail("chunkCount", `must be an integer in [1, ${MAX_CHUNKS_PER_TRANSFER}]`);
+  }
+  const expectedChars = Math.ceil(chunkCount / 8) * 2;
+  if (
+    typeof bitmapHex !== "string" ||
+    bitmapHex.length !== expectedChars ||
+    !PATTERNS.hexLower.test(bitmapHex)
+  ) {
+    validationFail(
+      "receivedBitmapHex",
+      `must be exactly ${expectedChars} lowercase hex chars for ${chunkCount} chunks`,
+    );
+  }
+  const receivedIndices = [];
+  const missingIndices = [];
+  for (let i = 0; i < chunkCount; i += 1) {
+    const byte = Number.parseInt(bitmapHex.slice((i >> 3) * 2, (i >> 3) * 2 + 2), 16);
+    if (byte & (1 << (i & 7))) receivedIndices.push(i);
+    else missingIndices.push(i);
+  }
+  // Padding bits beyond chunkCount must be zero, so one state has one spelling.
+  const usedBitsInLastByte = chunkCount % 8;
+  if (usedBitsInLastByte !== 0) {
+    const lastByte = Number.parseInt(bitmapHex.slice(-2), 16);
+    if (lastByte >> usedBitsInLastByte !== 0) {
+      validationFail("receivedBitmapHex", "padding bits beyond chunkCount must be zero");
+    }
+  }
+  return {
+    receivedIndices,
+    missingIndices,
+    nextExpectedChunk: missingIndices.length === 0 ? chunkCount : missingIndices[0],
+  };
+}
+
+/* ------------------------------------------------------------------ framing */
+
+function checkSessionAndSequence(type, sessionId, sequence) {
+  if (!Number.isInteger(sessionId) || sessionId < 0 || sessionId > UINT32_MAX) {
+    validationFail("sessionId", "must be an unsigned 32-bit integer");
+  }
+  if (!Number.isInteger(sequence) || sequence < 1 || sequence > UINT32_MAX) {
+    validationFail("sequence", "must be an integer in [1, 4294967295]; 0 is reserved");
+  }
+  if (SESSION_ZERO_ONLY.has(type) && sessionId !== 0) {
+    fail("ERR_INVALID_SESSION", `${type} is pre-session and must use sessionId 0`);
+  }
+  if (!SESSION_ZERO_ONLY.has(type) && !SESSION_ANY.has(type) && sessionId === 0) {
+    fail("ERR_INVALID_SESSION", `${type} requires a non-zero sessionId`);
+  }
+}
+
+function checkFlags(type, flags) {
+  if (!Number.isInteger(flags) || flags < 0 || flags > 255) {
+    validationFail("flags", "must be an integer in [0, 255]");
+  }
+  if (flags & ~KNOWN_FLAGS_MASK) {
+    fail("ERR_UNKNOWN_FLAGS", `unknown flag bits set: 0x${flags.toString(16)}`);
+  }
+  if ((type === "ack" || type === "nack") && flags & FLAGS.ackRequested) {
+    fail("ERR_UNKNOWN_FLAGS", `${type} must not request an ack (ack loop)`);
+  }
+}
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * Encode one frame.
+ * @param {{type: string, sessionId: number, sequence: number, flags?: number, payload: object}} frame
+ *   For media_chunk, payload is {transferId, chunkIndex, data: Uint8Array};
+ *   for every other type, payload is the JSON control object.
+ * @returns {Uint8Array} The complete frame, CRC included.
+ */
+export function encodeFrame({ type, sessionId, sequence, flags = 0, payload }) {
+  validatePayload(type, payload);
+  checkSessionAndSequence(type, sessionId, sequence);
+  checkFlags(type, flags);
+
+  let payloadBytes;
+  if (type === "media_chunk") {
+    payloadBytes = new Uint8Array(8 + payload.data.length);
+    const view = new DataView(payloadBytes.buffer);
+    view.setUint32(0, payload.transferId, false);
+    view.setUint32(4, payload.chunkIndex, false);
+    payloadBytes.set(payload.data, 8);
+  } else {
+    payloadBytes = textEncoder.encode(JSON.stringify(payload));
+    if (payloadBytes.length > MAX_CONTROL_PAYLOAD_BYTES) {
+      fail(
+        "ERR_PAYLOAD_TOO_LARGE",
+        `control payload is ${payloadBytes.length} bytes, limit is ${MAX_CONTROL_PAYLOAD_BYTES}`,
+      );
+    }
+  }
+  const frameLength = FRAME_OVERHEAD_BYTES + payloadBytes.length;
+  if (frameLength > MAX_FRAME_BYTES) {
+    fail("ERR_FRAME_TOO_LARGE", `frame is ${frameLength} bytes, limit is ${MAX_FRAME_BYTES}`);
+  }
+
+  const frame = new Uint8Array(frameLength);
+  const view = new DataView(frame.buffer);
+  view.setUint16(0, MAGIC, false);
+  frame[2] = PROTOCOL_VERSION;
+  frame[3] = MESSAGE_TYPES[type];
+  frame[4] = flags;
+  frame[5] = 0; // reserved, must be zero in version 1
+  view.setUint32(6, sessionId, false);
+  view.setUint32(10, sequence, false);
+  view.setUint32(14, payloadBytes.length, false);
+  frame.set(payloadBytes, HEADER_BYTES);
+  view.setUint32(frameLength - CRC_BYTES, crc32(frame.subarray(0, frameLength - CRC_BYTES)), false);
+  return frame;
+}
+
+/**
+ * Extract top-level keys of a JSON object text. Payloads are flat (nested
+ * objects are rejected by validation), so top-level duplicate detection is
+ * sufficient to stop "last key wins" ambiguity between parsers.
+ */
+function topLevelKeys(jsonText) {
+  const keys = [];
+  let i = 0;
+  const n = jsonText.length;
+  const skipWs = () => {
+    while (i < n && (jsonText[i] === " " || jsonText[i] === "\t" || jsonText[i] === "\n" || jsonText[i] === "\r")) i += 1;
+  };
+  const readString = () => {
+    // jsonText[i] === '"'; returns the decoded string.
+    let out = "";
+    i += 1;
+    while (i < n && jsonText[i] !== '"') {
+      if (jsonText[i] === "\\") {
+        const esc = jsonText[i + 1];
+        if (esc === "u") {
+          out += String.fromCharCode(Number.parseInt(jsonText.slice(i + 2, i + 6), 16));
+          i += 6;
+        } else {
+          out += esc;
+          i += 2;
+        }
+      } else {
+        out += jsonText[i];
+        i += 1;
+      }
+    }
+    i += 1; // closing quote
+    return out;
+  };
+  skipWs();
+  if (jsonText[i] !== "{") return keys;
+  i += 1;
+  skipWs();
+  if (jsonText[i] === "}") return keys;
+  for (;;) {
+    skipWs();
+    if (jsonText[i] !== '"') return keys; // malformed; JSON.parse will report it
+    keys.push(readString());
+    skipWs();
+    if (jsonText[i] !== ":") return keys;
+    i += 1;
+    // Skip the value, tracking nesting and strings.
+    let depth = 0;
+    while (i < n) {
+      const ch = jsonText[i];
+      if (ch === '"') {
+        readString();
+        continue;
+      }
+      if (ch === "{" || ch === "[") depth += 1;
+      else if (ch === "}" || ch === "]") {
+        if (depth === 0) break;
+        depth -= 1;
+      } else if (ch === "," && depth === 0) break;
+      i += 1;
+    }
+    if (jsonText[i] === ",") {
+      i += 1;
+      continue;
+    }
+    return keys;
+  }
+}
+
+function decodePayload(type, payloadBytes) {
+  if (type === "media_chunk") {
+    if (payloadBytes.length < 9) {
+      fail("ERR_TRUNCATED", "media_chunk payload needs 8 header bytes plus at least 1 data byte");
+    }
+    const view = new DataView(payloadBytes.buffer, payloadBytes.byteOffset, payloadBytes.byteLength);
+    const payload = {
+      transferId: view.getUint32(0, false),
+      chunkIndex: view.getUint32(4, false),
+      // Copy, so the caller cannot mutate (or retain) the receive buffer.
+      data: payloadBytes.slice(8),
+    };
+    validatePayload(type, payload);
+    return payload;
+  }
+  if (payloadBytes.length > MAX_CONTROL_PAYLOAD_BYTES) {
+    fail(
+      "ERR_PAYLOAD_TOO_LARGE",
+      `control payload is ${payloadBytes.length} bytes, limit is ${MAX_CONTROL_PAYLOAD_BYTES}`,
+    );
+  }
+  let text;
+  try {
+    text = textDecoder.decode(payloadBytes);
+  } catch {
+    fail("ERR_INVALID_UTF8", "control payload is not valid UTF-8");
+  }
+  const keys = topLevelKeys(text);
+  if (new Set(keys).size !== keys.length) {
+    fail("ERR_INVALID_JSON", "control payload contains duplicate keys");
+  }
+  let payload;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    fail("ERR_INVALID_JSON", "control payload is not valid JSON");
+  }
+  validatePayload(type, payload);
+  return payload;
+}
+
+/**
+ * Decode exactly one complete frame. Trailing or missing bytes are errors;
+ * nothing is ever silently truncated or padded.
+ * @param {Uint8Array} bytes
+ * @returns {{version: number, type: string, typeCode: number, flags: number,
+ *   sessionId: number, sequence: number, payload: object}}
+ */
+export function decodeFrame(bytes) {
+  if (!(bytes instanceof Uint8Array)) fail("ERR_VALIDATION", "decodeFrame expects a Uint8Array");
+  if (bytes.length > MAX_FRAME_BYTES) {
+    fail("ERR_FRAME_TOO_LARGE", `frame is ${bytes.length} bytes, limit is ${MAX_FRAME_BYTES}`);
+  }
+  if (bytes.length < FRAME_OVERHEAD_BYTES + 1) {
+    fail("ERR_TRUNCATED", `frame is ${bytes.length} bytes, minimum is ${FRAME_OVERHEAD_BYTES + 1}`);
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint16(0, false) !== MAGIC) fail("ERR_BAD_MAGIC", "frame does not start with magic 0x4C4D");
+  const version = bytes[2];
+  if (version !== PROTOCOL_VERSION) {
+    fail("ERR_UNSUPPORTED_VERSION", `unsupported protocol version ${version}`);
+  }
+  const typeCode = bytes[3];
+  const type = TYPE_NAMES[typeCode];
+  if (type === undefined) fail("ERR_UNKNOWN_TYPE", `unknown message type code ${typeCode}`);
+  const flags = bytes[4];
+  checkFlags(type, flags);
+  if (bytes[5] !== 0) fail("ERR_RESERVED_NONZERO", "reserved header byte must be zero in version 1");
+  const sessionId = view.getUint32(6, false);
+  const sequence = view.getUint32(10, false);
+  const payloadLength = view.getUint32(14, false);
+  const expectedLength = FRAME_OVERHEAD_BYTES + payloadLength;
+  if (expectedLength > MAX_FRAME_BYTES) {
+    fail("ERR_FRAME_TOO_LARGE", `declared frame length ${expectedLength} exceeds limit ${MAX_FRAME_BYTES}`);
+  }
+  if (bytes.length < expectedLength) {
+    fail("ERR_TRUNCATED", `frame declares ${expectedLength} bytes but only ${bytes.length} supplied`);
+  }
+  if (bytes.length > expectedLength) {
+    fail("ERR_TRAILING_BYTES", `frame declares ${expectedLength} bytes but ${bytes.length} supplied`);
+  }
+  const expectedCrc = view.getUint32(bytes.length - CRC_BYTES, false);
+  const actualCrc = crc32(bytes.subarray(0, bytes.length - CRC_BYTES));
+  if (actualCrc !== expectedCrc) fail("ERR_CRC_MISMATCH", "frame CRC-32 mismatch");
+  checkSessionAndSequence(type, sessionId, sequence);
+  const payload = decodePayload(type, bytes.subarray(HEADER_BYTES, HEADER_BYTES + payloadLength));
+  return { version, type, typeCode, flags, sessionId, sequence, payload };
+}
+
+/**
+ * Streaming decoder for transports that fragment or coalesce frames
+ * (BLE notifications, TCP). Feed bytes as they arrive; complete frames are
+ * returned in order. The internal remainder is always smaller than one
+ * maximum frame, and an oversize declared length fails as soon as the
+ * header arrives instead of after buffering the whole claim.
+ *
+ * There is deliberately no resynchronisation scanning: on any error the
+ * decoder is poisoned and the caller must drop the connection (or call
+ * reset() after a deliberate, authenticated reconnect). Scanning for the
+ * next magic inside attacker-controlled bytes would invite frame smuggling.
+ */
+export class FrameDecoder {
+  #buffer = new Uint8Array(0);
+  #poisoned = false;
+
+  /** Bytes currently buffered awaiting the rest of a frame. */
+  get bufferedBytes() {
+    return this.#buffer.length;
+  }
+
+  /** Clear buffered bytes and the poisoned state. */
+  reset() {
+    this.#buffer = new Uint8Array(0);
+    this.#poisoned = false;
+  }
+
+  /**
+   * @param {Uint8Array} chunk Bytes from the transport, any size up to 1 MiB.
+   * @returns {Array<ReturnType<typeof decodeFrame>>} Frames completed by this chunk.
+   */
+  push(chunk) {
+    if (this.#poisoned) {
+      fail("ERR_DECODER_POISONED", "decoder saw a bad frame; drop the connection or call reset()");
+    }
+    if (!(chunk instanceof Uint8Array)) fail("ERR_VALIDATION", "push expects a Uint8Array");
+    if (chunk.length > 1048576) fail("ERR_FRAME_TOO_LARGE", "single push exceeds 1 MiB");
+    try {
+      const merged = new Uint8Array(this.#buffer.length + chunk.length);
+      merged.set(this.#buffer, 0);
+      merged.set(chunk, this.#buffer.length);
+      const frames = [];
+      let offset = 0;
+      for (;;) {
+        const available = merged.length - offset;
+        if (available >= 2) {
+          const magic = (merged[offset] << 8) | merged[offset + 1];
+          if (magic !== MAGIC) fail("ERR_BAD_MAGIC", "stream does not start with magic 0x4C4D");
+        }
+        if (available < HEADER_BYTES) break;
+        const view = new DataView(merged.buffer, merged.byteOffset + offset, available);
+        const payloadLength = view.getUint32(14, false);
+        const frameLength = FRAME_OVERHEAD_BYTES + payloadLength;
+        if (frameLength > MAX_FRAME_BYTES) {
+          fail("ERR_FRAME_TOO_LARGE", `declared frame length ${frameLength} exceeds limit ${MAX_FRAME_BYTES}`);
+        }
+        if (available < frameLength) break;
+        frames.push(decodeFrame(merged.slice(offset, offset + frameLength)));
+        offset += frameLength;
+      }
+      this.#buffer = merged.slice(offset);
+      return frames;
+    } catch (error) {
+      this.#poisoned = true;
+      this.#buffer = new Uint8Array(0);
+      throw error;
+    }
+  }
+}

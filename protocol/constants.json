@@ -1,0 +1,171 @@
+{
+  "$comment": "Single source of truth for wire constants shared by phone and firmware. protocol/src/codec.mjs mirrors these values and protocol/src/codec.test.mjs fails if they drift. Firmware must generate its header from this file (or be checked against it) rather than copying numbers by hand. Type codes and field meanings are never reused; incompatible changes get a new protocol version.",
+  "binaryPayloadTypes": [
+    "media_chunk"
+  ],
+  "crcBytes": 4,
+  "enums": {
+    "ackStatus": [
+      "ok",
+      "complete"
+    ],
+    "authMethod": [
+      "paired_key_signature",
+      "transport_bonded_plus_signature"
+    ],
+    "cancelReason": [
+      "user_cancelled",
+      "timeout",
+      "disconnect",
+      "muted",
+      "superseded",
+      "error"
+    ],
+    "cancelTarget": [
+      "transfer",
+      "request",
+      "capture",
+      "playback",
+      "session"
+    ],
+    "captureState": [
+      "idle",
+      "listening",
+      "capturing_photo",
+      "recording_video",
+      "recording_audio",
+      "processing",
+      "playing_answer",
+      "error"
+    ],
+    "controlEvent": [
+      "ask",
+      "photo",
+      "video_start",
+      "video_stop",
+      "cancel",
+      "stop_speech",
+      "remember"
+    ],
+    "disconnectReason": [
+      "user_requested",
+      "session_expired",
+      "auth_failed",
+      "protocol_error",
+      "low_battery",
+      "shutdown",
+      "transport_lost"
+    ],
+    "errorCode": [
+      "unsupported_version",
+      "invalid_frame",
+      "crc_mismatch",
+      "replay_detected",
+      "unauthenticated",
+      "pairing_rejected",
+      "muted",
+      "busy",
+      "capture_failed",
+      "transfer_failed",
+      "hash_mismatch",
+      "resource_limit",
+      "protocol_violation",
+      "internal_error"
+    ],
+    "keyAlgorithm": [
+      "ed25519",
+      "ecdsa_p256_sha256"
+    ],
+    "mediaKind": [
+      "photo",
+      "video",
+      "audio"
+    ],
+    "mimeType": [
+      "image/jpeg",
+      "image/png",
+      "video/mp4",
+      "audio/wav",
+      "audio/opus"
+    ],
+    "muteState": [
+      "muted",
+      "unmuted"
+    ],
+    "nackReason": [
+      "missing_chunk",
+      "hash_mismatch",
+      "busy",
+      "unsupported",
+      "invalid_payload",
+      "expired",
+      "resource_limit"
+    ],
+    "pairingMethod": [
+      "ble_oob",
+      "qr_code",
+      "numeric_comparison"
+    ],
+    "pairingRejectReason": [
+      "user_rejected",
+      "timeout",
+      "unsupported_key",
+      "already_paired",
+      "internal_error"
+    ]
+  },
+  "flags": {
+    "ackRequested": 1,
+    "retransmit": 2
+  },
+  "frameOverheadBytes": 22,
+  "headerBytes": 18,
+  "limits": {
+    "maxChunkDataBytes": 8192,
+    "maxChunksPerTransfer": 8192,
+    "maxControlPayloadBytes": 4096,
+    "maxDurationMs": 600000,
+    "maxFrameBytes": 16384,
+    "maxMediaBytes": 67108864,
+    "maxMediaBytesByKind": {
+      "audio": 16777216,
+      "photo": 33554432,
+      "video": 67108864
+    },
+    "maxResumeBitmapBytes": 1024
+  },
+  "magic": "0x4C4D",
+  "magicBytes": [
+    76,
+    77
+  ],
+  "messageTypes": {
+    "ack": 14,
+    "auth_challenge": 5,
+    "auth_response": 6,
+    "cancel": 16,
+    "capture_state": 11,
+    "control_event": 10,
+    "device_status": 9,
+    "disconnect": 18,
+    "error": 17,
+    "heartbeat": 8,
+    "hello_request": 1,
+    "hello_response": 2,
+    "media_chunk": 13,
+    "media_metadata": 12,
+    "nack": 15,
+    "pairing_request": 3,
+    "pairing_response": 4,
+    "session_ready": 7
+  },
+  "preSessionTypes": [
+    "hello_request",
+    "hello_response",
+    "pairing_request",
+    "pairing_response",
+    "error",
+    "disconnect"
+  ],
+  "protocolVersion": 1
+}

@@ -43,13 +43,23 @@ saves, or sends to the cloud.
 
 ## Current status
 
-Clean restart. The software prototype and phone-app PWA prototype prove deliberate capture, mute
-refusal, private-audio fail-closed behaviour, and encrypted remember/recall/delete in simulation.
-No physical glasses, firmware, production mobile app, or wireless link exists yet. The authenticated AI broker exists in mock/OpenRouter-ready form. Hardware
-purchase is deferred until the delivered total is confirmed and approved.
+Software-complete, hardware-pending. Implemented and test-covered: the versioned glasses-to-phone
+protocol codec (framing, replay window, chunk reassembly), the hardened AI broker (auth, consent,
+durable quota/spend accounting, claim checking against owner-supplied sources, deployment
+artifacts), the phone companion PWA (encrypted memories with search/edit/export, device state,
+diagnostics, broker integration), and the ESP32-S3 firmware skeleton with host-tested state
+machine. A real OpenRouter sign-reading answer is verified with `openai/gpt-4o-mini` under
+zero-data-retention privacy settings.
 
+Not done, and not claimed: physical glasses, ESP-IDF compilation or flashing, wireless pairing/
+transport, native mobile app with secure key storage and verified private-audio routing, broker
+deployment, and every physical acceptance check. The PWA glasses link, mute, and private audio are
+simulated and labelled as such. Hardware purchase is deferred until the delivered total is
+confirmed and approved.
+
+Run everything with `npm run check` (software) and `npm run test:firmware` (firmware host tests).
 Start with [`docs/product.md`](docs/product.md), then
-[`docs/prototype-before-hardware.md`](docs/prototype-before-hardware.md) and
+[`docs/security.md`](docs/security.md), [`docs/testing.md`](docs/testing.md), and
 [`docs/roadmap.md`](docs/roadmap.md).
 
 ## Branch rule

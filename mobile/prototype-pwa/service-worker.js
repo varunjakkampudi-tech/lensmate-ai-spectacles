@@ -1,10 +1,83 @@
-const CACHE = "lensmate-prototype-v1";
-const ASSETS = ["./", "index.html", "styles.css", "app.js", "state.mjs", "manifest.webmanifest"];
+// Offline shell for the LensMate companion prototype.
+//
+// Versioning: bump CACHE_VERSION on every shipped change. The page detects
+// a waiting worker and offers an explicit "Update available" action; the
+// worker only activates (skipWaiting) after that user action, then the page
+// reloads once on controllerchange. Old caches are deleted on activate.
+//
+// Only same-origin GET requests are cached. Broker traffic (cross-origin or
+// POST) always goes to the network and is never stored.
+
+const CACHE_VERSION = "v2";
+const CACHE = `lensmate-prototype-${CACHE_VERSION}`;
+const ASSETS = [
+  "./",
+  "index.html",
+  "styles.css",
+  "app.js",
+  "state.mjs",
+  "device.mjs",
+  "memory.mjs",
+  "broker.mjs",
+  "flows.mjs",
+  "diagnostics.mjs",
+  "manifest.webmanifest",
+  "icons/icon-192.png",
+  "icons/icon-512.png",
+  "icons/icon-maskable-512.png",
+  "icons/apple-touch-icon.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
 });
 
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))),
+      )
+      .then(() => self.clients.claim()),
+  );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "SKIP_WAITING") self.skipWaiting();
+});
+
 self.addEventListener("fetch", (event) => {
-  event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request)));
+  const { request } = event;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return; // broker: network only
+
+  if (request.mode === "navigate") {
+    // Fresh shell when online, cached shell when offline.
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put("index.html", copy));
+          return response;
+        })
+        .catch(() => caches.match("index.html")),
+    );
+    return;
+  }
+
+  event.respondWith(
+    caches.match(request).then(
+      (cached) =>
+        cached ||
+        fetch(request).then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        }),
+    ),
+  );
 });

@@ -16,20 +16,20 @@
 ## Phase 1 — Bench proof
 
 - [ ] Assemble camera, microphone, speaker, button, mute, battery, and charging.
-- [ ] Implement minimal firmware for deliberate capture and controls.
-- [ ] Implement authenticated phone link for one photo and one voice question.
+- [x] Firmware skeleton: state machine, pin config, module boundaries, host tests (ESP-IDF build/flash pending hardware).
+- [x] Protocol codec: framing, validation, replay window, chunk reassembly (transport pairing/crypto pending).
 - [ ] Return a private spoken answer through the glasses speaker.
 - [ ] Prove disconnect cannot leak audio to the phone speaker.
 - [ ] Prove “remember this” survives restart and can be recalled and deleted.
 
 ## Phase 2 — Phone companion and broker
 
-- [ ] Pairing, device status, privacy controls, and diagnostics.
-- [ ] Encrypted photo/video/note storage with recall, search, edit, export, and delete.
-- [x] Minimal authenticated broker with provider credentials, model allowlist, and request limits.
+- [x] Pairing/device-status/privacy/diagnostics UI state in PWA (glasses link simulated; native pairing pending).
+- [x] Encrypted memory storage with recall, search, edit, export, import, and delete in PWA (production key storage pending native app).
+- [x] Hardened authenticated broker: multi-token auth, consent, durable quota/spend accounting, claim check, deployment artifacts.
 - [ ] Deploy broker over HTTPS with durable quota/spend accounting and OpenRouter key.
-- [ ] Sign/page reading with uncertainty handling.
-- [ ] Bus and claim checks with reliable cited data and refusal on uncertainty.
+- [x] Sign/page reading verified once against real OpenRouter; uncertainty handling in prompt and flows.
+- [x] Bus refusal logic and claim check against owner-supplied cited sources; live transit data source still pending.
 
 ## Phase 3 — Wearable spectacles
 

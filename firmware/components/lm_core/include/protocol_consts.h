@@ -1,0 +1,81 @@
+#ifndef LM_PROTOCOL_CONSTS_H
+#define LM_PROTOCOL_CONSTS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/*
+ * Glasses-to-phone protocol constants (C side).
+ *
+ * SOURCE OF TRUTH: protocol/constants.json. The generated section below is
+ * produced by scripts/generate-firmware-protocol.mjs and CI fails if it
+ * drifts. Message groups map onto these types as: pairing/session/replay/
+ * disconnect = hello/pairing/auth/session_ready/heartbeat/disconnect;
+ * control/state = control_event/capture_state/device_status/error;
+ * voice + media = media_metadata/media_chunk with media kind
+ * audio/photo/video; reliability = ack/nack/cancel.
+ */
+
+/* BEGIN GENERATED PROTOCOL CONSTANTS */
+/* GENERATED from protocol/constants.json by
+ * scripts/generate-firmware-protocol.mjs. Do not edit by hand.
+ * If this file and protocol/constants.json disagree, the JSON wins and
+ * CI fails until this header is regenerated. Type codes and field
+ * meanings are never reused; incompatible changes get a new version. */
+
+#define LM_PROTOCOL_VERSION 1u
+#define LM_PROTOCOL_MAGIC 0x4C4Du /* "LM" */
+#define LM_PROTOCOL_HEADER_BYTES 18u
+#define LM_PROTOCOL_CRC_BYTES 4u
+#define LM_PROTOCOL_FRAME_OVERHEAD_BYTES 22u
+
+typedef enum {
+    LM_MSG_HELLO_REQUEST = 1,
+    LM_MSG_HELLO_RESPONSE = 2,
+    LM_MSG_PAIRING_REQUEST = 3,
+    LM_MSG_PAIRING_RESPONSE = 4,
+    LM_MSG_AUTH_CHALLENGE = 5,
+    LM_MSG_AUTH_RESPONSE = 6,
+    LM_MSG_SESSION_READY = 7,
+    LM_MSG_HEARTBEAT = 8,
+    LM_MSG_DEVICE_STATUS = 9,
+    LM_MSG_CONTROL_EVENT = 10,
+    LM_MSG_CAPTURE_STATE = 11,
+    LM_MSG_MEDIA_METADATA = 12,
+    LM_MSG_MEDIA_CHUNK = 13,
+    LM_MSG_ACK = 14,
+    LM_MSG_NACK = 15,
+    LM_MSG_CANCEL = 16,
+    LM_MSG_ERROR = 17,
+    LM_MSG_DISCONNECT = 18
+} lm_msg_type_t;
+
+enum {
+    LM_PROTOCOL_FLAG_ACK_REQUESTED = 1,
+    LM_PROTOCOL_FLAG_RETRANSMIT = 2
+};
+
+#define LM_PROTOCOL_MAX_CHUNK_DATA_BYTES 8192u
+#define LM_PROTOCOL_MAX_CHUNKS_PER_TRANSFER 8192u
+#define LM_PROTOCOL_MAX_CONTROL_PAYLOAD_BYTES 4096u
+#define LM_PROTOCOL_MAX_DURATION_MS 600000u
+#define LM_PROTOCOL_MAX_FRAME_BYTES 16384u
+#define LM_PROTOCOL_MAX_MEDIA_BYTES 67108864u
+#define LM_PROTOCOL_MAX_AUDIO_BYTES 16777216u
+#define LM_PROTOCOL_MAX_PHOTO_BYTES 33554432u
+#define LM_PROTOCOL_MAX_VIDEO_BYTES 67108864u
+#define LM_PROTOCOL_MAX_RESUME_BITMAP_BYTES 1024u
+/* END GENERATED PROTOCOL CONSTANTS */
+
+/* Firmware-local policy limits (not wire constants): bounded recording
+ * and playback regardless of what a peer asks for.
+ * TODO(bench): tune with measured quality/latency/heat. */
+#define LM_LOCAL_MAX_QUESTION_SECONDS 30u
+#define LM_LOCAL_MAX_ANSWER_SECONDS 60u
+#define LM_LOCAL_MAX_VIDEO_SECONDS 60u
+#define LM_LOCAL_MAX_RETRIES 3u
+
+/* True if the value is one of the message types above. */
+bool lm_protocol_is_known_type(uint16_t msg_type);
+
+#endif /* LM_PROTOCOL_CONSTS_H */

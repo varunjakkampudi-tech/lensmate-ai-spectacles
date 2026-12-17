@@ -1,0 +1,57 @@
+# LensMate firmware defaults: Seeed XIAO ESP32S3 Sense (ESP32-S3R8).
+# Every value here is a starting point to verify on the bench; this file
+# has not yet been through a real ESP-IDF build. Unknown/renamed options
+# produce warnings in idf.py menuconfig/build, not silent success: check
+# the build log on first compile and fix names for the IDF version in use.
+
+# Target
+CONFIG_IDF_TARGET="esp32s3"
+
+# Flash: 8 MB on the Sense board. TODO(bench): confirm delivered board.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# PSRAM: ESP32-S3R8 has 8 MB octal PSRAM; camera frame buffers need it.
+# TODO(bench): verify PSRAM mode/speed on the delivered board; wrong mode
+# can fail boot. If boot loops, drop to 40 MHz / quad and re-check.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+
+# CPU: 240 MHz for camera/audio headroom. TODO(bench): heat + battery
+# measurement may argue for 160 MHz in the wearable build.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# BLE: NimBLE (lighter than Bluedroid). Pairing/auth not implemented yet;
+# see radio.c. TODO(security): bonding, MITM protection, key storage.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_BLUEDROID_ENABLED=n
+
+# Wi-Fi: STA burst transfer candidate. No credentials in firmware, ever;
+# provisioning design is TODO. TODO(bench): BLE-vs-Wi-Fi power/throughput
+# measurement decides whether Wi-Fi stays enabled in v1.
+CONFIG_ESP_WIFI_ENABLED=y
+
+# Camera (espressif/esp32-camera component options).
+# TODO(bench): option names/values depend on component version and sensor
+# variant (OV2640 vs OV3660); verify in menuconfig on first build.
+CONFIG_CAMERA_OV2640_SUPPORT=y
+CONFIG_CAMERA_OV3660_SUPPORT=y
+
+# I2S: driver defaults are fine for the skeleton.
+# TODO(bench): DMA buffer tuning from latency/underrun measurements.
+
+# Logging: info level for bench bring-up; reduce before wearable use.
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+# Watchdog: keep task WDT on. TODO(bench): feed points in long transfers.
+CONFIG_ESP_TASK_WDT_EN=y
+
+# Security placeholders, deliberately NOT enabled in this skeleton:
+# secure boot and flash encryption need a key-management/OTA design and
+# eFuse decisions that are one-way. TODO(security): design before enabling.
+# CONFIG_SECURE_BOOT=y
+# CONFIG_SECURE_FLASH_ENC_ENABLED=y

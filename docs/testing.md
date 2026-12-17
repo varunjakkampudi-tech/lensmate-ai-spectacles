@@ -1,0 +1,51 @@
+# Test strategy
+
+LensMate quality rule: a behaviour counts as done only when an automated test or a recorded physical
+check proves it. Simulation proves logic, never hardware. This document defines the layers and what
+each layer is allowed to claim.
+
+## Layers
+
+| Layer | Command | Proves | Does not prove |
+| --- | --- | --- | --- |
+| Foundation + repo checks | `npm run check:repo` | Required docs exist, product rules present, no secret-shaped strings, formatting hygiene | Behaviour |
+| Software prototype | `node --test prototype/` | Deliberate capture, mute refusal, private-audio fail-closed, encrypted remember/recall/delete in simulation | Camera, mic, speaker, radio, battery, fit |
+| Protocol codec | `node --test protocol/` | Framing, bounds, CRC, validation, replay window, chunk reassembly integrity/resume | Radio behaviour, pairing ceremony, session crypto |
+| Broker | `node --test broker/` | Auth, consent, quota/spend persistence, provider error mapping, headers, log redaction with stub provider | Real provider behaviour, deployed TLS/host hardening |
+| Phone PWA logic | `node --test mobile/` | Device state machine, memory records/search/edit/export shape, bus refusal, claim formatting, broker client errors | Native BLE, OS audio routing, secure key storage |
+| Firmware host tests | `make -C firmware/host-tests` (see firmware README) | State-machine invariants, debounce, battery thresholds on the host compiler | ESP-IDF build, pin behaviour, peripherals, power, heat |
+| Physical acceptance | [`acceptance.md`](acceptance.md) | The spectacles actually work for the owner | Anything not recorded with commit, hardware revision, and conditions |
+
+`npm run check` runs every software layer. CI runs the same command on every push to `develop` and
+every pull request, plus the firmware host tests.
+
+## Rules
+
+- **No fake green.** Tests must assert behaviour, not implementation echoes. A test that cannot fail
+  is deleted or fixed.
+- **Privacy invariants are tests, not comments.** Mute refusal, no phone-speaker fallback, consent
+  requirement, ciphertext-only storage, and log redaction each have a failing-if-broken test.
+- **Bounds are tested at the boundary.** Oversize frames, bodies, questions, images, and quotas are
+  rejected in tests, including one-over-the-limit cases.
+- **Failure paths are first-class.** Provider timeout/429/5xx, corrupt chunks, replayed sequences,
+  disconnect mid-playback, and corrupt quota state all have tests.
+- **No real secrets or personal data in tests.** Fake tokens only; generated images only; no captures
+  from real life in the repo.
+- **Deterministic and offline.** The software suite needs no network, no provider account, and no
+  hardware. Live provider tests are manual, recorded with model and cost, and never required for CI.
+- **Coverage is a signal, not a target.** New logic ships with tests for its invariants and failure
+  modes; chasing a percentage with shallow tests is not accepted.
+
+## Manual and physical evidence
+
+Record for every physical run: date, commit, hardware revision, firmware version, phone model/OS,
+conditions, result, and failures. Keep captures and recordings out of source control; reference them
+by description. Bench-module results are development evidence and never pass the
+physical-spectacles acceptance checks.
+
+## Release gate
+
+A release candidate must have: `npm run check` green locally and in CI, firmware host tests green,
+broker deployment checklist complete, acceptance table filled for the exact hardware revision, and
+the release checklist in [`release-checklist.md`](release-checklist.md) signed off item by item.
+Anything unchecked is listed as a known limitation in the release notes, not silently shipped.

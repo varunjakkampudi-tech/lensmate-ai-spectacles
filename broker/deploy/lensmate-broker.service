@@ -1,0 +1,55 @@
+# LensMate broker — systemd unit (alternative to Docker).
+#
+# Install:
+#   sudo mkdir -p /opt/lensmate-broker /etc/lensmate-broker
+#   sudo cp -r broker/src /opt/lensmate-broker/
+#   sudo cp broker/.env.example /etc/lensmate-broker/broker.env  # then edit
+#   sudo chmod 600 /etc/lensmate-broker/broker.env
+#   sudo cp broker/deploy/lensmate-broker.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now lensmate-broker
+#
+# Requires Node 24 at /usr/bin/node (adjust ExecStart if installed elsewhere).
+# Set BROKER_DATA_DIR=/var/lib/lensmate-broker in broker.env; StateDirectory
+# below creates it owned by the dynamic user.
+
+[Unit]
+Description=LensMate AI broker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/node /opt/lensmate-broker/src/server.mjs
+EnvironmentFile=/etc/lensmate-broker/broker.env
+Environment=BROKER_ENV=production
+Environment=BROKER_HOST=127.0.0.1
+Environment=BROKER_PORT=8787
+Environment=BROKER_DATA_DIR=/var/lib/lensmate-broker
+StateDirectory=lensmate-broker
+StateDirectoryMode=0700
+DynamicUser=yes
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

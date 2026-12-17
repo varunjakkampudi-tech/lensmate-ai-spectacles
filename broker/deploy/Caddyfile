@@ -1,0 +1,38 @@
+# LensMate broker — Caddy reverse proxy (automatic HTTPS via Let's Encrypt).
+# Replace the domain with the real one and point its DNS A/AAAA record at the
+# VPS first. Caddy must be the only public entry; the broker stays on
+# 127.0.0.1:8787 and the firewall opens only 80/443 (+ SSH).
+
+broker.example.com {
+	encode zstd gzip
+
+	request_body {
+		max_size 8MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:8787 {
+		transport http {
+			# Provider calls can take up to AI_PROVIDER_TIMEOUT_MS (30s default).
+			response_header_timeout 75s
+			read_timeout 75s
+			write_timeout 75s
+		}
+	}
+
+	log {
+		output file /var/log/caddy/lensmate-broker.log {
+			roll_size 10mb
+			roll_keep 5
+		}
+		# Access logs only: never log request bodies or Authorization headers.
+		format json
+	}
+}

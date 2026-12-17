@@ -1,0 +1,77 @@
+/* global console, process */
+// Generates firmware protocol constants from protocol/constants.json, the
+// single source of truth. Run after any protocol constant change; CI runs
+// with --check and fails if the committed header has drifted.
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const constants = JSON.parse(readFileSync(join(root, "protocol/constants.json"), "utf8"));
+const headerPath = join(root, "firmware/components/lm_core/include/protocol_consts.h");
+
+const screaming = (name) => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase();
+
+const messageTypes = Object.entries(constants.messageTypes).sort((a, b) => a[1] - b[1]);
+const flags = Object.entries(constants.flags).sort((a, b) => a[1] - b[1]);
+const limits = constants.limits;
+
+const generated = `/* GENERATED from protocol/constants.json by
+ * scripts/generate-firmware-protocol.mjs. Do not edit by hand.
+ * If this file and protocol/constants.json disagree, the JSON wins and
+ * CI fails until this header is regenerated. Type codes and field
+ * meanings are never reused; incompatible changes get a new version. */
+
+#define LM_PROTOCOL_VERSION ${constants.protocolVersion}u
+#define LM_PROTOCOL_MAGIC ${constants.magic}u /* "LM" */
+#define LM_PROTOCOL_HEADER_BYTES ${constants.headerBytes}u
+#define LM_PROTOCOL_CRC_BYTES ${constants.crcBytes}u
+#define LM_PROTOCOL_FRAME_OVERHEAD_BYTES ${constants.frameOverheadBytes}u
+
+typedef enum {
+${messageTypes.map(([name, code]) => `    LM_MSG_${screaming(name)} = ${code}`).join(",\n")}
+} lm_msg_type_t;
+
+enum {
+${flags.map(([name, value]) => `    LM_PROTOCOL_FLAG_${screaming(name)} = ${value}`).join(",\n")}
+};
+
+#define LM_PROTOCOL_MAX_CHUNK_DATA_BYTES ${limits.maxChunkDataBytes}u
+#define LM_PROTOCOL_MAX_CHUNKS_PER_TRANSFER ${limits.maxChunksPerTransfer}u
+#define LM_PROTOCOL_MAX_CONTROL_PAYLOAD_BYTES ${limits.maxControlPayloadBytes}u
+#define LM_PROTOCOL_MAX_DURATION_MS ${limits.maxDurationMs}u
+#define LM_PROTOCOL_MAX_FRAME_BYTES ${limits.maxFrameBytes}u
+#define LM_PROTOCOL_MAX_MEDIA_BYTES ${limits.maxMediaBytes}u
+#define LM_PROTOCOL_MAX_AUDIO_BYTES ${limits.maxMediaBytesByKind.audio}u
+#define LM_PROTOCOL_MAX_PHOTO_BYTES ${limits.maxMediaBytesByKind.photo}u
+#define LM_PROTOCOL_MAX_VIDEO_BYTES ${limits.maxMediaBytesByKind.video}u
+#define LM_PROTOCOL_MAX_RESUME_BITMAP_BYTES ${limits.maxResumeBitmapBytes}u
+`;
+
+const begin = "/* BEGIN GENERATED PROTOCOL CONSTANTS */";
+const end = "/* END GENERATED PROTOCOL CONSTANTS */";
+const current = readFileSync(headerPath, "utf8");
+const beginIndex = current.indexOf(begin);
+const endIndex = current.indexOf(end);
+if (beginIndex === -1 || endIndex === -1 || endIndex < beginIndex) {
+  console.error("protocol_consts.h is missing generated-section markers");
+  process.exit(1);
+}
+
+const next =
+  current.slice(0, beginIndex + begin.length) +
+  "\n" +
+  generated +
+  current.slice(endIndex);
+
+if (process.argv.includes("--check")) {
+  if (next !== current) {
+    console.error("firmware protocol header has drifted from protocol/constants.json");
+    console.error("Run: node scripts/generate-firmware-protocol.mjs");
+    process.exit(1);
+  }
+  console.log("LensMate protocol constants OK: firmware header matches constants.json");
+} else {
+  writeFileSync(headerPath, next);
+  console.log("Regenerated firmware/components/lm_core/include/protocol_consts.h");
+}

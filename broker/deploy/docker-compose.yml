@@ -1,0 +1,41 @@
+# LensMate broker behind a host reverse proxy (Caddy/nginx) that terminates
+# HTTPS. The broker itself binds localhost only and is never exposed directly.
+#
+#   cp ../.env.example ../.env   # then fill in real values on the server
+#   docker compose -f deploy/docker-compose.yml up -d --build
+services:
+  broker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: lensmate-broker
+    container_name: lensmate-broker
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      BROKER_ENV: production
+      BROKER_HOST: 0.0.0.0
+      BROKER_PORT: "8787"
+      BROKER_DATA_DIR: /data
+    ports:
+      # Localhost only: the reverse proxy on the host is the public entry.
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - broker-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  broker-data:
+    name: lensmate-broker-data

@@ -4,110 +4,350 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0b1020" />
-    <title>LensMate Prototype</title>
+    <meta
+      name="description"
+      content="LensMate phone companion prototype. Glasses link, mute, and private audio are simulated; encrypted memories and the AI broker connection are real."
+    />
+    <title>LensMate Companion Prototype</title>
     <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/icon-192.png" type="image/png" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <main class="app">
+    <a class="skip-link" href="#main">Skip to main content</a>
+    <div class="app">
       <header>
         <div>
           <p class="eyebrow">Phone companion prototype</p>
           <h1>LensMate</h1>
+          <p class="sim-note">
+            Simulated glasses link: no real Bluetooth, mute switch, or private-audio route in this
+            web prototype.
+          </p>
         </div>
-        <div class="battery" aria-label="Simulated glasses battery">82%</div>
+        <div id="batteryBadge" class="battery" aria-label="Simulated glasses battery">--%</div>
       </header>
 
-      <section class="card status-card" aria-live="polite">
-        <div>
-          <span class="label">Status</span>
-          <strong id="status">Ready</strong>
-        </div>
-        <span id="connectionPill" class="pill ok">Glasses connected</span>
-      </section>
+      <div id="updateBanner" class="banner" hidden>
+        <p>A new version of this prototype is ready.</p>
+        <button id="updateButton" type="button">Update now</button>
+      </div>
+      <div id="installBanner" class="banner" hidden>
+        <p>Install LensMate on this device for offline use.</p>
+        <button id="installButton" type="button">Install</button>
+      </div>
 
-      <section class="card">
-        <h2>Ask about what you see</h2>
-        <label class="photo-box" for="photoInput">
-          <img id="photoPreview" alt="Captured preview" hidden />
-          <span id="photoPlaceholder">Tap to capture or choose a photo</span>
-        </label>
-        <input id="photoInput" type="file" accept="image/*" capture="environment" hidden />
+      <main id="main" tabindex="-1">
+        <section class="card status-card" aria-labelledby="statusHeading">
+          <div>
+            <h2 id="statusHeading" class="label">Status</h2>
+            <strong id="statusText" aria-live="polite">Ready</strong>
+          </div>
+          <span id="connectionPill" class="pill warn">Not paired (simulated link)</span>
+        </section>
 
-        <label class="field">
-          <span>Question</span>
-          <textarea id="question" rows="3" placeholder="What does that sign say?"></textarea>
-        </label>
-
-        <div class="quick-row">
-          <button type="button" data-question="What does that sign say?">Read sign</button>
-          <button type="button" data-question="Explain this page">Explain page</button>
-          <button type="button" data-question="Is that my bus?">Bus check</button>
+        <div id="errorSummary" class="error-summary" role="alert" tabindex="-1" hidden>
+          <h2>Please fix the following</h2>
+          <ul id="errorList"></ul>
         </div>
 
-        <button id="askButton" class="primary" type="button">Ask LensMate</button>
-        <div id="answerBox" class="answer" hidden>
-          <span class="label">Answer</span>
-          <p id="answer"></p>
-          <small id="delivery"></small>
-        </div>
-      </section>
+        <section class="card" aria-labelledby="deviceHeading">
+          <h2 id="deviceHeading">Glasses (simulated link)</h2>
+          <p class="note">
+            Pairing, battery, firmware, mute, and private audio below are simulated states for
+            testing the flow. They do not connect to real glasses.
+          </p>
+          <dl class="meta-grid">
+            <div><dt>Link state</dt><dd id="deviceStateLabel">Not paired</dd></div>
+            <div><dt>Battery</dt><dd id="deviceBattery">—</dd></div>
+            <div><dt>Firmware</dt><dd id="deviceFirmware">—</dd></div>
+            <div><dt>Capture</dt><dd id="deviceCapture">Idle</dd></div>
+            <div><dt>Microphone</dt><dd id="deviceMute">Unmuted (simulated)</dd></div>
+            <div><dt>Private audio</dt><dd id="deviceAudio">Not connected (simulated)</dd></div>
+          </dl>
+          <div class="button-row">
+            <button id="pairButton" type="button" class="primary-inline">Pair glasses (simulated)</button>
+            <button id="cancelPairButton" type="button" hidden>Cancel pairing</button>
+            <button id="disconnectButton" type="button" hidden>Disconnect (simulate)</button>
+            <button id="reconnectButton" type="button" hidden>Reconnect (simulate)</button>
+            <button id="forgetButton" type="button" class="danger" hidden>Forget device</button>
+          </div>
+          <label class="switch-row">
+            <span>
+              <strong>Simulate pairing failure</strong>
+              <small>Testing control: the next simulated pairing attempt fails.</small>
+            </span>
+            <input id="simulateFailToggle" type="checkbox" />
+          </label>
+          <label class="switch-row">
+            <span>
+              <strong>Physical mic mute (simulated)</strong>
+              <small>On the real glasses this switch cuts mic power. Here it refuses questions before capture.</small>
+            </span>
+            <input id="muteToggle" type="checkbox" disabled />
+          </label>
+          <label class="switch-row">
+            <span>
+              <strong>Private audio connected (simulated)</strong>
+              <small>Off means text only. The phone speaker is never used.</small>
+            </span>
+            <input id="privateAudioToggle" type="checkbox" disabled />
+          </label>
+          <p class="note">No capture light. Deliberate capture only. No always-on recording.</p>
+        </section>
 
-      <section class="card">
-        <h2>AI broker</h2>
-        <label class="field">
-          <span>Broker URL</span>
-          <textarea id="brokerUrl" rows="1" placeholder="http://127.0.0.1:8787"></textarea>
-        </label>
-        <label class="field">
-          <span>Device token</span>
-          <textarea id="brokerToken" rows="1" placeholder="Prototype device token"></textarea>
-        </label>
-        <label class="switch-row">
-          <span>
-            <strong>Send photo to AI broker</strong>
-            <small>Off keeps answers mocked on this device.</small>
-          </span>
-          <input id="cloudConsent" type="checkbox" />
-        </label>
-      </section>
+        <section class="card" aria-labelledby="askHeading">
+          <h2 id="askHeading">Ask about what you see</h2>
+          <form id="askForm" novalidate>
+            <label class="photo-box" for="photoInput">
+              <img id="photoPreview" alt="Photo you selected for this question" hidden />
+              <span id="photoPlaceholder">Tap to capture or choose a photo</span>
+            </label>
+            <input id="photoInput" type="file" accept="image/*" capture="environment" class="visually-hidden" />
+            <p id="photoMeta" class="note" aria-live="polite"></p>
 
-      <section class="card">
-        <h2>Privacy controls</h2>
-        <label class="switch-row">
-          <span>
-            <strong>Physical mic mute</strong>
-            <small>Simulates the glasses mute switch cutting mic power.</small>
-          </span>
-          <input id="muteToggle" type="checkbox" />
-        </label>
-        <label class="switch-row">
-          <span>
-            <strong>Private audio connected</strong>
-            <small>Off means text only. Phone speaker is never used.</small>
-          </span>
-          <input id="privateAudioToggle" type="checkbox" checked />
-        </label>
-        <p class="note">No capture light. Deliberate capture only. No always-on recording.</p>
-      </section>
+            <label class="field" for="question">
+              <span>Question</span>
+            </label>
+            <textarea
+              id="question"
+              rows="3"
+              placeholder="What does that sign say?"
+              aria-describedby="questionError"
+            ></textarea>
+            <p id="questionError" class="field-error" hidden></p>
 
-      <section class="card">
-        <h2>Remember this</h2>
-        <label class="field">
-          <span>Note</span>
-          <textarea id="memoryNote" rows="2" placeholder="Add a note to save with the photo"></textarea>
-        </label>
-        <button id="rememberButton" class="secondary" type="button">Save encrypted memory</button>
-        <div id="memoryList" class="memory-list"></div>
-      </section>
+            <div class="quick-row" role="group" aria-label="Quick questions">
+              <button type="button" data-preset="sign">Read sign</button>
+              <button type="button" data-preset="page">Explain page</button>
+              <button type="button" data-preset="scene">Describe view</button>
+            </div>
 
-      <section class="card">
-        <h2>Prototype event log</h2>
-        <ol id="eventLog" class="event-log"></ol>
-      </section>
+            <label class="switch-row">
+              <span>
+                <strong>Send this photo and question to the AI broker</strong>
+                <small>
+                  Consent is per-send and switches off after each ask. Off keeps answers mocked on
+                  this device. The broker copy is resized to a 1280px long edge; the original
+                  stays on this device.
+                </small>
+              </span>
+              <input id="cloudConsent" type="checkbox" />
+            </label>
 
-      <p class="footer">Prototype only: AI, glasses radio, and private audio route are simulated. Saved memories use browser encryption for testing, not production key storage.</p>
-    </main>
+            <div class="button-row">
+              <button id="askButton" class="primary-inline" type="submit">Ask LensMate</button>
+              <button id="cancelAskButton" type="button" hidden>Cancel ask</button>
+            </div>
+          </form>
+
+          <div id="answerBox" class="answer" hidden>
+            <h3 id="answerHeading" tabindex="-1">Answer</h3>
+            <p id="answerText" aria-live="polite"></p>
+            <p id="deliveryText" class="note"></p>
+            <div id="playbackControls" hidden>
+              <label for="playbackProgress" id="playbackLabel">Simulated private-audio playback</label>
+              <progress id="playbackProgress" max="100" value="0">0%</progress>
+              <div class="button-row">
+                <button id="pauseButton" type="button">Pause</button>
+                <button id="resumeButton" type="button" hidden>Resume</button>
+                <button id="stopButton" type="button">Stop</button>
+              </div>
+              <p class="note">
+                Playback is simulated — no sound is produced, because a web page cannot prove the
+                answer would stay on a private route. The text above is the real answer.
+              </p>
+            </div>
+            <button id="saveAnswerButton" type="button">Remember this answer</button>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="busHeading">
+          <h2 id="busHeading">Is that my bus?</h2>
+          <p class="note">
+            LensMate confirms only when the visible route, your location, and current route data
+            agree. This prototype has no live route-data source, so it will refuse to confirm —
+            that refusal is the correct behaviour.
+          </p>
+          <form id="busForm" novalidate>
+            <label class="field" for="busRoute"><span>Route you are waiting for</span></label>
+            <input id="busRoute" type="text" autocomplete="off" placeholder="e.g. 12A" aria-describedby="busRouteError" />
+            <p id="busRouteError" class="field-error" hidden></p>
+
+            <label class="field" for="busVisibleRoute"><span>Route shown on the bus (if you can read it)</span></label>
+            <input id="busVisibleRoute" type="text" autocomplete="off" placeholder="e.g. 12A" />
+
+            <label class="field" for="busLocation"><span>Where you are waiting</span></label>
+            <input id="busLocation" type="text" autocomplete="off" placeholder="Stop or area name" aria-describedby="busLocationError" />
+            <p id="busLocationError" class="field-error" hidden></p>
+
+            <button class="primary-inline" type="submit">Check bus</button>
+          </form>
+          <p id="busResult" class="result" aria-live="polite" hidden></p>
+        </section>
+
+        <section class="card" aria-labelledby="claimHeading">
+          <h2 id="claimHeading">Check a claim</h2>
+          <p class="note">
+            Compare something you heard against sources you provide. Uncertainty is kept separate
+            from contradiction. LensMate never judges whether a person is lying or what they
+            intended.
+          </p>
+          <form id="claimForm" novalidate>
+            <label class="field" for="claimText"><span>Claim you heard</span></label>
+            <textarea id="claimText" rows="2" placeholder="Type the claim exactly as you heard it" aria-describedby="claimError"></textarea>
+            <p id="claimError" class="field-error" hidden></p>
+
+            <label class="field" for="claimSources"><span>Sources to check against (one per line)</span></label>
+            <textarea
+              id="claimSources"
+              rows="3"
+              placeholder="Official notice, report, or page title — one per line"
+              aria-describedby="claimSourcesError"
+            ></textarea>
+            <p id="claimSourcesError" class="field-error" hidden></p>
+
+            <label class="switch-row">
+              <span>
+                <strong>I consent to checking this claim</strong>
+                <small>The claim and sources are sent to the broker only with this consent and the per-send consent above.</small>
+              </span>
+              <input id="claimConsent" type="checkbox" aria-describedby="claimConsentError" />
+            </label>
+            <p id="claimConsentError" class="field-error" hidden></p>
+
+            <button class="primary-inline" type="submit">Check claim</button>
+          </form>
+          <div id="claimResult" class="result" aria-live="polite" hidden></div>
+        </section>
+
+        <section class="card" aria-labelledby="brokerHeading">
+          <h2 id="brokerHeading">AI broker</h2>
+          <p class="note">
+            The broker holds the AI provider key; this app only holds a device token, kept in
+            session storage for this tab only and cleared when you lock or close the tab. The
+            broker URL (not a secret) is remembered on this device.
+          </p>
+          <label class="field" for="brokerUrl"><span>Broker URL</span></label>
+          <input
+            id="brokerUrl"
+            type="url"
+            inputmode="url"
+            autocomplete="off"
+            placeholder="https://broker.example.com or http://127.0.0.1:8787"
+            aria-describedby="brokerUrlError brokerUrlHint"
+          />
+          <p id="brokerUrlHint" class="note">Must be https, except http on localhost for development.</p>
+          <p id="brokerUrlError" class="field-error" hidden></p>
+
+          <label class="field" for="brokerToken"><span>Device token (session only)</span></label>
+          <input
+            id="brokerToken"
+            type="password"
+            autocomplete="off"
+            placeholder="Prototype device token"
+            aria-describedby="brokerTokenError"
+          />
+          <p id="brokerTokenError" class="field-error" hidden></p>
+
+          <div class="button-row">
+            <button id="healthButton" type="button">Check broker health</button>
+            <button id="lockButton" type="button">Lock (clear token)</button>
+          </div>
+          <p id="healthResult" class="result" aria-live="polite" hidden></p>
+        </section>
+
+        <section class="card" aria-labelledby="memoryHeading">
+          <h2 id="memoryHeading">Remember this</h2>
+          <p class="note">
+            Memories are encrypted with AES-GCM before storage; only ciphertext is kept. Prototype
+            warning: the key is stored in this browser, so this tests the flow, not production
+            security. Production must use Keychain/Keystore-backed keys. Clearing browser data
+            deletes memories — export first if you need them.
+          </p>
+          <form id="memoryForm" novalidate>
+            <label class="field" for="memoryTitle"><span>Title</span></label>
+            <input id="memoryTitle" type="text" autocomplete="off" placeholder="Short title" />
+
+            <label class="field" for="memoryNote"><span>Note</span></label>
+            <textarea id="memoryNote" rows="2" placeholder="Add a note to save with the photo"></textarea>
+
+            <label class="field" for="memoryTags"><span>Tags (comma separated)</span></label>
+            <input id="memoryTags" type="text" autocomplete="off" placeholder="e.g. parking, home" />
+
+            <p id="memoryError" class="field-error" hidden></p>
+            <button class="secondary" type="submit">Save encrypted memory</button>
+          </form>
+
+          <div class="filter-row">
+            <div>
+              <label class="field" for="memorySearch"><span>Search memories</span></label>
+              <input id="memorySearch" type="search" autocomplete="off" placeholder="Search title, note, tags" />
+            </div>
+            <div>
+              <label class="field" for="memoryKindFilter"><span>Kind</span></label>
+              <select id="memoryKindFilter">
+                <option value="all">All kinds</option>
+                <option value="photo">Photo</option>
+                <option value="note">Note</option>
+                <option value="answer">Answer</option>
+              </select>
+            </div>
+            <div>
+              <label class="field" for="memoryTagFilter"><span>Tag</span></label>
+              <select id="memoryTagFilter">
+                <option value="">All tags</option>
+              </select>
+            </div>
+          </div>
+
+          <p id="memoryCount" class="note" aria-live="polite"></p>
+          <div id="memoryList" class="memory-list"></div>
+
+          <div class="button-row">
+            <button id="exportAllButton" type="button">Export all (decrypted JSON)</button>
+            <label class="button-like" for="importInput">Import export file</label>
+            <input id="importInput" type="file" accept="application/json,.json" class="visually-hidden" />
+            <button id="deleteAllButton" type="button" class="danger">Delete all memories</button>
+          </div>
+          <p class="note">
+            Export is plaintext: anyone with the file can read it. You will be asked to confirm
+            before every export. There is no key export by design.
+          </p>
+          <p id="storageInfo" class="note"></p>
+        </section>
+
+        <section class="card" aria-labelledby="diagnosticsHeading">
+          <h2 id="diagnosticsHeading">Diagnostics</h2>
+          <dl class="meta-grid">
+            <div><dt>App version</dt><dd id="diagVersion">—</dd></div>
+            <div><dt>Broker health</dt><dd id="diagBroker">Not checked</dd></div>
+            <div><dt>Memory storage</dt><dd id="diagStorage">—</dd></div>
+            <div><dt>Glasses link</dt><dd>Simulated</dd></div>
+          </dl>
+          <h3>Event log</h3>
+          <p class="note">
+            The log never contains your token, photos, questions, answers, or notes, and the
+            export is redacted again before download.
+          </p>
+          <ol id="eventLog" class="event-log" aria-label="Prototype event log"></ol>
+          <div class="button-row">
+            <button id="exportLogButton" type="button">Export diagnostics (redacted)</button>
+            <button id="clearLogButton" type="button">Clear log</button>
+          </div>
+        </section>
+      </main>
+
+      <footer>
+        <p class="footer">
+          Prototype only: the glasses link, mute, battery, firmware, and private-audio playback are
+          simulated. Real here: AES-GCM encrypted memories, the 1280px cloud-photo resize, and
+          broker requests when you consent. Production needs a native companion for Bluetooth,
+          verified private-audio routing, and Keychain/Keystore key storage.
+        </p>
+      </footer>
+    </div>
     <script type="module" src="app.js"></script>
   </body>
 </html>

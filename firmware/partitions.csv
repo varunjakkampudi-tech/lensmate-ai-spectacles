@@ -1,0 +1,11 @@
+# LensMate partition table for 8 MB flash (XIAO ESP32S3 Sense, ESP32-S3R8).
+# Deliberately NO media/storage partition: unsaved media lives in RAM only,
+# saved media belongs in encrypted phone storage (storage_none module).
+# No OTA partitions in this skeleton; add ota_0/ota_1 + otadata with a
+# signed-update design before any field update path exists.
+# TODO(bench): confirm flash size on the delivered board; adjust if 16 MB.
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x9000,   0x6000,
+phy_init,   data, phy,     0xf000,   0x1000,
+factory,    app,  factory, 0x10000,  0x300000,
+# Remaining flash intentionally unallocated.

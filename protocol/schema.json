@@ -1,0 +1,1953 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lensmate.tech/protocol/v1/schema.json",
+  "title": "LensMate glasses-to-phone protocol v1 control-plane messages",
+  "description": "JSON representation of one protocol frame envelope {version,type,flags,sessionId,sequence,payload}. On the wire the envelope is the 18-byte binary header plus CRC-32 trailer in README.md, control payloads are UTF-8 JSON, and media_chunk payload is binary (dataBase64 here is a tooling representation only). The codec in src/codec.mjs enforces everything here plus arithmetic/cross-field rules JSON Schema cannot express (chunkCount arithmetic, resume-field pairing, bitmap padding, duplicate JSON keys). Unknown fields are rejected everywhere. No capture-light, person-identification, lie-detection, or secret fields exist by design.",
+  "oneOf": [
+    {
+      "title": "hello_request",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "hello_request"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "const": 0
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/hello_request"
+        }
+      }
+    },
+    {
+      "title": "hello_response",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "hello_response"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "const": 0
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/hello_response"
+        }
+      }
+    },
+    {
+      "title": "pairing_request",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "pairing_request"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "const": 0
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/pairing_request"
+        }
+      }
+    },
+    {
+      "title": "pairing_response",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "pairing_response"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "const": 0
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/pairing_response"
+        }
+      }
+    },
+    {
+      "title": "auth_challenge",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "auth_challenge"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/auth_challenge"
+        }
+      }
+    },
+    {
+      "title": "auth_response",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "auth_response"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/auth_response"
+        }
+      }
+    },
+    {
+      "title": "session_ready",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "session_ready"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/session_ready"
+        }
+      }
+    },
+    {
+      "title": "heartbeat",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "heartbeat"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/heartbeat"
+        }
+      }
+    },
+    {
+      "title": "device_status",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "device_status"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/device_status"
+        }
+      }
+    },
+    {
+      "title": "control_event",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "control_event"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/control_event"
+        }
+      }
+    },
+    {
+      "title": "capture_state",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "capture_state"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/capture_state"
+        }
+      }
+    },
+    {
+      "title": "media_metadata",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "media_metadata"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/media_metadata"
+        }
+      }
+    },
+    {
+      "title": "media_chunk",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "media_chunk"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/media_chunk"
+        }
+      }
+    },
+    {
+      "title": "ack",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "ack"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/ack"
+        }
+      }
+    },
+    {
+      "title": "nack",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "nack"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/nack"
+        }
+      }
+    },
+    {
+      "title": "cancel",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "cancel"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/cancel"
+        }
+      }
+    },
+    {
+      "title": "error",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "error"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/error"
+        }
+      }
+    },
+    {
+      "title": "disconnect",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "disconnect"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/disconnect"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "hello_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "supportedVersions",
+        "capabilities",
+        "firmwareVersion",
+        "hardwareRevision"
+      ],
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$"
+        },
+        "supportedVersions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255
+          },
+          "description": "Unique and ascending (codec-enforced)."
+        },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "firmwareVersion": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-.+][A-Za-z0-9.-]+)?$"
+        },
+        "hardwareRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$"
+        }
+      }
+    },
+    "hello_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selectedVersion",
+        "appVersion",
+        "capabilities",
+        "pairingRequired",
+        "maxFrameBytes",
+        "maxChunkBytes"
+      ],
+      "properties": {
+        "selectedVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
+        },
+        "appVersion": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-.+][A-Za-z0-9.-]+)?$"
+        },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "pairingRequired": {
+          "type": "boolean"
+        },
+        "maxFrameBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 16384
+        },
+        "maxChunkBytes": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 8192
+        }
+      }
+    },
+    "pairing_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "publicKeyHex",
+        "fingerprintHex",
+        "keyAlgorithm",
+        "pairingMethod",
+        "requestedCapabilities"
+      ],
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$"
+        },
+        "publicKeyHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 256,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Public key only. Private keys and other secrets must never be sent."
+        },
+        "fingerprintHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Lowercase hex, even length (codec-enforced)."
+        },
+        "keyAlgorithm": {
+          "type": "string",
+          "enum": [
+            "ed25519",
+            "ecdsa_p256_sha256"
+          ]
+        },
+        "pairingMethod": {
+          "type": "string",
+          "enum": [
+            "ble_oob",
+            "qr_code",
+            "numeric_comparison"
+          ]
+        },
+        "requestedCapabilities": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        }
+      }
+    },
+    "pairing_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accepted",
+        "sessionId"
+      ],
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "phonePublicKeyHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 256,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Lowercase hex, even length (codec-enforced)."
+        },
+        "phoneFingerprintHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Lowercase hex, even length (codec-enforced)."
+        },
+        "keyAlgorithm": {
+          "type": "string",
+          "enum": [
+            "ed25519",
+            "ecdsa_p256_sha256"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "user_rejected",
+            "timeout",
+            "unsupported_key",
+            "already_paired",
+            "internal_error"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "accepted": {
+                "const": true
+              }
+            },
+            "required": [
+              "accepted"
+            ]
+          },
+          "then": {
+            "required": [
+              "phonePublicKeyHex",
+              "phoneFingerprintHex",
+              "keyAlgorithm"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295
+              }
+            },
+            "not": {
+              "required": [
+                "reason"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "accepted": {
+                "const": false
+              }
+            },
+            "required": [
+              "accepted"
+            ]
+          },
+          "then": {
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "sessionId": {
+                "const": 0
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "phonePublicKeyHex"
+                  ]
+                },
+                {
+                  "required": [
+                    "phoneFingerprintHex"
+                  ]
+                },
+                {
+                  "required": [
+                    "keyAlgorithm"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "auth_challenge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "challengeId",
+        "nonceHex",
+        "expiresInMs",
+        "keyAlgorithm"
+      ],
+      "properties": {
+        "challengeId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "nonceHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "32-byte public nonce; freshness/unpredictability is the crypto layer's job."
+        },
+        "expiresInMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 60000
+        },
+        "keyAlgorithm": {
+          "type": "string",
+          "enum": [
+            "ed25519",
+            "ecdsa_p256_sha256"
+          ]
+        }
+      }
+    },
+    "auth_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "challengeId",
+        "signatureHex",
+        "keyAlgorithm"
+      ],
+      "properties": {
+        "challengeId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "signatureHex": {
+          "type": "string",
+          "minLength": 128,
+          "maxLength": 1024,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Signature over the challenge, produced and verified by the crypto layer; the codec only checks shape."
+        },
+        "keyAlgorithm": {
+          "type": "string",
+          "enum": [
+            "ed25519",
+            "ecdsa_p256_sha256"
+          ]
+        }
+      }
+    },
+    "session_ready": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "heartbeatIntervalMs",
+        "maxFrameBytes",
+        "maxChunkBytes",
+        "authMethod"
+      ],
+      "properties": {
+        "heartbeatIntervalMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 60000
+        },
+        "maxFrameBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 16384
+        },
+        "maxChunkBytes": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 8192
+        },
+        "authMethod": {
+          "type": "string",
+          "enum": [
+            "paired_key_signature",
+            "transport_bonded_plus_signature"
+          ]
+        }
+      }
+    },
+    "heartbeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uptimeMs"
+      ],
+      "properties": {
+        "uptimeMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 315576000000
+        }
+      }
+    },
+    "device_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "batteryPercent",
+        "charging",
+        "muteState",
+        "captureState",
+        "storageFreeBytes"
+      ],
+      "properties": {
+        "batteryPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "charging": {
+          "type": "boolean"
+        },
+        "muteState": {
+          "type": "string",
+          "enum": [
+            "muted",
+            "unmuted"
+          ]
+        },
+        "captureState": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "listening",
+            "capturing_photo",
+            "recording_video",
+            "recording_audio",
+            "processing",
+            "playing_answer",
+            "error"
+          ]
+        },
+        "storageFreeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1099511627776
+        },
+        "temperatureCelsius": {
+          "type": "number",
+          "minimum": -20,
+          "maximum": 80
+        },
+        "lastErrorCode": {
+          "type": "string",
+          "enum": [
+            "unsupported_version",
+            "invalid_frame",
+            "crc_mismatch",
+            "replay_detected",
+            "unauthenticated",
+            "pairing_rejected",
+            "muted",
+            "busy",
+            "capture_failed",
+            "transfer_failed",
+            "hash_mismatch",
+            "resource_limit",
+            "protocol_violation",
+            "internal_error"
+          ]
+        }
+      }
+    },
+    "control_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "requestId",
+        "uptimeMs"
+      ],
+      "properties": {
+        "event": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "photo",
+            "video_start",
+            "video_stop",
+            "cancel",
+            "stop_speech",
+            "remember"
+          ]
+        },
+        "requestId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "uptimeMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 315576000000
+        }
+      }
+    },
+    "capture_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "requestId",
+        "muteState"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "listening",
+            "capturing_photo",
+            "recording_video",
+            "recording_audio",
+            "processing",
+            "playing_answer",
+            "error"
+          ]
+        },
+        "requestId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "muteState": {
+          "type": "string",
+          "enum": [
+            "muted",
+            "unmuted"
+          ]
+        },
+        "mediaKind": {
+          "type": "string",
+          "enum": [
+            "photo",
+            "video",
+            "audio"
+          ]
+        },
+        "startedAtUptimeMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 315576000000
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "capturing_photo"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "mediaKind": {
+                "const": "photo"
+              }
+            },
+            "required": [
+              "mediaKind"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "recording_video"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "mediaKind": {
+                "const": "video"
+              }
+            },
+            "required": [
+              "mediaKind"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "recording_audio"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "mediaKind": {
+                "const": "audio"
+              }
+            },
+            "required": [
+              "mediaKind"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "idle"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "requestId": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "media_metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "transferId",
+        "requestId",
+        "kind",
+        "mimeType",
+        "totalBytes",
+        "chunkSize",
+        "chunkCount",
+        "sha256Hex"
+      ],
+      "properties": {
+        "transferId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "requestId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "photo",
+            "video",
+            "audio"
+          ]
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": [
+            "image/jpeg",
+            "image/png",
+            "video/mp4",
+            "audio/wav",
+            "audio/opus"
+          ]
+        },
+        "totalBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 67108864,
+          "description": "Per-kind caps (photo 32MiB, video 64MiB, audio 16MiB) and chunkCount = ceil(totalBytes/chunkSize) are codec-enforced."
+        },
+        "chunkSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "chunkCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "sha256Hex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Lowercase hex, even length (codec-enforced)."
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 16384
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 16384
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600000
+        },
+        "capturedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "photo"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "width",
+              "height"
+            ],
+            "properties": {
+              "mimeType": {
+                "type": "string",
+                "enum": [
+                  "image/jpeg",
+                  "image/png"
+                ]
+              }
+            },
+            "not": {
+              "required": [
+                "durationMs"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "video"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "width",
+              "height",
+              "durationMs"
+            ],
+            "properties": {
+              "mimeType": {
+                "const": "video/mp4"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "audio"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "durationMs"
+            ],
+            "properties": {
+              "mimeType": {
+                "type": "string",
+                "enum": [
+                  "audio/wav",
+                  "audio/opus"
+                ]
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "width"
+                  ]
+                },
+                {
+                  "required": [
+                    "height"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "media_chunk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "transferId",
+        "chunkIndex",
+        "dataBase64"
+      ],
+      "properties": {
+        "transferId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8191
+        },
+        "dataBase64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 10924,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+          "description": "TOOLING REPRESENTATION ONLY. On the wire media_chunk payload is binary: transferId u32 BE, chunkIndex u32 BE, then 1..8192 raw data bytes. Decoded length bounds are codec-enforced."
+        }
+      }
+    },
+    "ack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ackedSequence",
+        "status"
+      ],
+      "properties": {
+        "ackedSequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "complete"
+          ]
+        },
+        "transferId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "nextExpectedChunk": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8192
+        },
+        "receivedBitmapHex": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2048,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Lowercase hex, even length (codec-enforced)."
+        }
+      }
+    },
+    "nack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nackedSequence",
+        "reason"
+      ],
+      "properties": {
+        "nackedSequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "missing_chunk",
+            "hash_mismatch",
+            "busy",
+            "unsupported",
+            "invalid_payload",
+            "expired",
+            "resource_limit"
+          ]
+        },
+        "missingChunks": {
+          "type": "array",
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8191
+          },
+          "description": "Unique and ascending; requires transferId (codec-enforced)."
+        },
+        "retryAfterMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000
+        },
+        "transferId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "nextExpectedChunk": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8192
+        },
+        "receivedBitmapHex": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2048,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Lowercase hex, even length (codec-enforced)."
+        }
+      }
+    },
+    "cancel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "reason"
+      ],
+      "properties": {
+        "target": {
+          "type": "string",
+          "enum": [
+            "transfer",
+            "request",
+            "capture",
+            "playback",
+            "session"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "user_cancelled",
+            "timeout",
+            "disconnect",
+            "muted",
+            "superseded",
+            "error"
+          ]
+        },
+        "transferId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "requestId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "const": "transfer"
+              }
+            },
+            "required": [
+              "target"
+            ]
+          },
+          "then": {
+            "required": [
+              "transferId"
+            ],
+            "not": {
+              "required": [
+                "requestId"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "const": "session"
+              }
+            },
+            "required": [
+              "target"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "transferId"
+                  ]
+                },
+                {
+                  "required": [
+                    "requestId"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "enum": [
+                  "request",
+                  "capture",
+                  "playback"
+                ]
+              }
+            },
+            "required": [
+              "target"
+            ]
+          },
+          "then": {
+            "required": [
+              "requestId"
+            ],
+            "not": {
+              "required": [
+                "transferId"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "unsupported_version",
+            "invalid_frame",
+            "crc_mismatch",
+            "replay_detected",
+            "unauthenticated",
+            "pairing_rejected",
+            "muted",
+            "busy",
+            "capture_failed",
+            "transfer_failed",
+            "hash_mismatch",
+            "resource_limit",
+            "protocol_violation",
+            "internal_error"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Diagnostics only; no control characters (codec-enforced), never personal data or secrets."
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "relatedSequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      }
+    },
+    "disconnect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason",
+        "willReconnect"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "user_requested",
+            "session_expired",
+            "auth_failed",
+            "protocol_error",
+            "low_battery",
+            "shutdown",
+            "transport_lost"
+          ]
+        },
+        "willReconnect": {
+          "type": "boolean"
+        },
+        "retryAfterMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600000
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "willReconnect": {
+                "const": false
+              }
+            },
+            "required": [
+              "willReconnect"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "retryAfterMs"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

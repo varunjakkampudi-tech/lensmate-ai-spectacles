@@ -1,0 +1,7 @@
+# ESP-IDF component manager manifest for lm_core.
+# First idf.py build downloads this dependency (network required).
+# TODO(bench): pin/verify the esp32-camera version against the delivered
+# sensor (OV2640 vs OV3660) and the ESP-IDF version in use; "^2.0.0" is a
+# starting guess, not a verified combination.
+dependencies:
+  espressif/esp32-camera: "^2.0.0"
