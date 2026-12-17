@@ -28,7 +28,7 @@ and secure-context rules.
 ## What it does not prove
 
 - Real glasses camera, microphone, speaker, radio, battery, heat, or frame comfort.
-- Real AI vision answers; responses are mocked until the broker is connected.
+- Real AI vision answers unless the broker is running with a configured OpenRouter key and the user enables “Send photo to AI broker” in the prototype.
 - Verified private audio routing on a phone.
 - Production key storage. The prototype key is stored in browser local storage only to test the
   encrypted-memory flow across reloads. Production must use platform secure storage / Keychain /

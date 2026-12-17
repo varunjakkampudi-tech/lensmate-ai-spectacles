@@ -45,7 +45,7 @@ saves, or sends to the cloud.
 
 Clean restart. The software prototype and phone-app PWA prototype prove deliberate capture, mute
 refusal, private-audio fail-closed behaviour, and encrypted remember/recall/delete in simulation.
-No physical glasses, firmware, production mobile app, broker, or wireless link exists yet. Hardware
+No physical glasses, firmware, production mobile app, or wireless link exists yet. The authenticated AI broker exists in mock/OpenRouter-ready form. Hardware
 purchase is deferred until the delivered total is confirmed and approved.
 
 Start with [`docs/product.md`](docs/product.md), then

@@ -52,11 +52,53 @@ document.querySelectorAll("[data-question]").forEach((button) => {
   });
 });
 
-$("askButton").addEventListener("click", () => {
+$("askButton").addEventListener("click", async () => {
+  const question = $("question").value;
   state = askLensMate(state, {
     hasPhoto: Boolean(photoDataUrl),
-    question: $("question").value,
+    question,
   });
+  render();
+
+  const brokerUrl = $("brokerUrl").value.trim().replace(/\/$/, "");
+  const brokerToken = $("brokerToken").value.trim();
+  if (!state.answer || !$("cloudConsent").checked) return;
+  if (!brokerUrl || !brokerToken) {
+    state = {
+      ...state,
+      status: "Broker URL/token missing; mock answer kept",
+      events: [...state.events, "Broker not configured; mock answer kept"],
+    };
+    render();
+    return;
+  }
+
+  state = { ...state, status: "Asking AI broker…", events: [...state.events, "Photo and question sent to broker with consent"] };
+  render();
+  try {
+    const response = await fetch(`${brokerUrl}/v1/ask`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${brokerToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ question, imageDataUrl: photoDataUrl, consentToCloud: true }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || `Broker returned ${response.status}`);
+    state = {
+      ...state,
+      status: state.privateAudioConnected ? "Broker answer sent to private audio" : "Broker answer shown as text",
+      answer: payload.answer,
+      events: [...state.events, `Broker answer received (${payload.providerMode || "unknown"} mode)`],
+    };
+  } catch (error) {
+    state = {
+      ...state,
+      status: "Broker request failed; mock answer kept",
+      events: [...state.events, `Broker request failed: ${error.message}`],
+    };
+  }
   render();
 });
 

@@ -26,7 +26,8 @@
 
 - [ ] Pairing, device status, privacy controls, and diagnostics.
 - [ ] Encrypted photo/video/note storage with recall, search, edit, export, and delete.
-- [ ] Minimal authenticated broker with provider credentials, quotas, and spend limits.
+- [x] Minimal authenticated broker with provider credentials, model allowlist, and request limits.
+- [ ] Deploy broker over HTTPS with durable quota/spend accounting and OpenRouter key.
 - [ ] Sign/page reading with uncertainty handling.
 - [ ] Bus and claim checks with reliable cited data and refusal on uncertainty.
 

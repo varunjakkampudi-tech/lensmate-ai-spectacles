@@ -54,6 +54,25 @@
       </section>
 
       <section class="card">
+        <h2>AI broker</h2>
+        <label class="field">
+          <span>Broker URL</span>
+          <textarea id="brokerUrl" rows="1" placeholder="http://127.0.0.1:8787"></textarea>
+        </label>
+        <label class="field">
+          <span>Device token</span>
+          <textarea id="brokerToken" rows="1" placeholder="Prototype device token"></textarea>
+        </label>
+        <label class="switch-row">
+          <span>
+            <strong>Send photo to AI broker</strong>
+            <small>Off keeps answers mocked on this device.</small>
+          </span>
+          <input id="cloudConsent" type="checkbox" />
+        </label>
+      </section>
+
+      <section class="card">
         <h2>Privacy controls</h2>
         <label class="switch-row">
           <span>
