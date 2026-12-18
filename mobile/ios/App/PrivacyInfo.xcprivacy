@@ -18,7 +18,7 @@
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
 		<dict>
-			<!-- UserDefaults: broker base URL only (not a secret). -->
+			<!-- UserDefaults: broker base URL and the opaque paired-peripheral identifier record (neither is a secret; see PeripheralIdentifierStore.swift). -->
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>

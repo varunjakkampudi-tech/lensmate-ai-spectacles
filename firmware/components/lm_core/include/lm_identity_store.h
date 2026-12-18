@@ -29,7 +29,8 @@
  *    mistaken for a production one. Flash encryption alone does NOT
  *    encrypt NVS; see the design doc.
  *  - One versioned blob record (magic, version, flags, seed, local
- *    public, peer public, CRC32). A single blob avoids torn multi-key
+ *    public, peer public, pairing failure count + lockout remaining,
+ *    CRC32). A single blob avoids torn multi-key
  *    updates; the CRC detects corruption/torn writes only -- it is not
  *    a MAC and gives no authenticity against an attacker who can write
  *    flash. Authenticity must come from NVS encryption + secure boot.
@@ -44,7 +45,7 @@
  *    soon as signing/pairing is done; the seed must not sit in RAM for
  *    the whole session.
  *  - Unpair (clear peer, keep local identity) and factory reset
- *    (destroy local identity + peer + BLE bonds) are different
+ *    (destroy local identity + peer + failure accounting + BLE bonds) are different
  *    operations with different zeroization levels; see below.
  *
  * Key generation is NOT here: the pairing layer generates the seed
@@ -57,11 +58,21 @@
 
 #define LM_IDENTITY_SEED_BYTES 32u
 #define LM_IDENTITY_PUBLIC_BYTES LM_PROTOCOL_IDENTITY_PUBLIC_KEY_BYTES
-#define LM_IDENTITY_RECORD_VERSION 1u
-/* Serialized record size: magic(4) version(1) flags(1) reserved(2)
- * seed(32) local_public(32) peer_public(32) crc32(4). Fixed size so a
- * truncated or padded blob is corruption, not a variant to accept. */
-#define LM_IDENTITY_RECORD_BYTES 108u
+#define LM_IDENTITY_RECORD_VERSION 2u
+/* Serialized v2 record size: magic(4) version(1) flags(1) reserved(2)
+ * seed(32) local_public(32) peer_public(32)
+ * pairing_failure_count u32 BE(4) pairing_lockout_remaining_ms u32
+ * BE(4) crc32(4). Fixed size so a truncated or padded blob is
+ * corruption, not a variant to accept. Version 1 records (108 bytes,
+ * no failure fields) load as a migration source with count/remaining
+ * 0; loading never rewrites storage -- migration to v2 happens only
+ * through an explicit save (lm_identity_store_migrate or any other
+ * save), under the same no-silent-plaintext rule. */
+#define LM_IDENTITY_RECORD_BYTES 116u
+#define LM_IDENTITY_RECORD_V1_BYTES 108u
+/* Lockout cap mirrored from lm_pairing.h (D4: 15 min); a persisted
+ * remaining above it is corruption, never a longer lockout. */
+#define LM_IDENTITY_MAX_PAIRING_LOCKOUT_MS (15u * 60000u)
 
 typedef struct {
     bool has_local; /* seed + local_public valid */
@@ -69,6 +80,13 @@ typedef struct {
     uint8_t local_public[LM_IDENTITY_PUBLIC_BYTES];
     bool has_peer; /* peer_public valid (paired phone identity) */
     uint8_t peer_public[LM_IDENTITY_PUBLIC_BYTES];
+    /* Pairing failure accounting (D4), persisted so reboot cannot
+     * reset the lockout backoff. lockout_remaining_ms is the full
+     * remaining duration to re-apply from boot; 0 = served/none.
+     * A successful pairing clears both. Factory reset erases both
+     * with the record. */
+    uint32_t pairing_failure_count;
+    uint32_t pairing_lockout_remaining_ms;
 } lm_identity_record_t;
 
 /* Zeroize a record (seed included). Idempotent; NULL-safe. */
@@ -164,6 +182,40 @@ lm_err_t lm_identity_store_save_verified(const lm_identity_store_t *store,
 lm_err_t lm_identity_store_set_peer(const lm_identity_store_t *store,
                                     const uint8_t peer_public[32]);
 
+/*
+ * Explicit v1 -> v2 migration: load (either version) and save back
+ * as v2, preserving identity, peer, and failure fields. Loading
+ * alone never migrates. Refuses plaintext storage exactly like
+ * save (LM_ERR_NOT_SUPPORTED) and writes nothing then; a missing
+ * record returns LM_ERR_NOT_FOUND. Safe to call on a v2 record
+ * (rewrites identical v2 bytes).
+ */
+lm_err_t lm_identity_store_migrate(const lm_identity_store_t *store);
+
+/*
+ * Persist pairing failure accounting with the identity record
+ * (load-modify-save; local identity must exist). The caller passes
+ * the pairing policy's current count and lockout remaining
+ * (lm_pairing_flow_failure_count / _lockout_remaining_ms) after a
+ * failed attempt. If this fails, the caller must fail closed --
+ * never silently continue with RAM-only lockout. A remaining above
+ * the D4 cap is refused.
+ */
+lm_err_t lm_identity_store_record_pairing_failure(
+    const lm_identity_store_t *store, uint32_t failure_count,
+    uint32_t lockout_remaining_ms);
+
+/* Successful pairing: clear failure count + lockout (load-modify-
+ * save). No-op success when already clear. */
+lm_err_t lm_identity_store_clear_pairing_failures(
+    const lm_identity_store_t *store);
+
+/* Lockout served in RAM: persist remaining=0 while preserving the
+ * failure count, so a later reboot does not re-apply a served
+ * lockout. No-op success when already 0. */
+lm_err_t lm_identity_store_mark_pairing_lockout_served(
+    const lm_identity_store_t *store);
+
 /* Unpair: drop the peer, keep the local identity. The caller must also
  * forget BLE bonds (lm_radio_forget_bonds); either alone is not an
  * unpair (docs/ble-gatt.md). No-op success when no peer is pinned. */
@@ -184,7 +236,7 @@ typedef enum {
 } lm_identity_reset_level_t;
 
 /*
- * Factory reset: destroy local identity + peer. Steps: overwrite the
+ * Factory reset: destroy local identity + peer + pairing failure accounting. Steps: overwrite the
  * blob with zeros and commit (best effort), erase the key and commit,
  * then erase the whole store when the backend supports it, then verify
  * the record reads back absent. *level_out (may be NULL) reports the

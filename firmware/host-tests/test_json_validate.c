@@ -43,6 +43,12 @@ static long g_fuzz_iterations = 0;
 #define H64_44 "4444444444444444" "4444444444444444" "4444444444444444" "4444444444444444"
 #define H64_55 "5555555555555555" "5555555555555555" "5555555555555555" "5555555555555555"
 #define BS "\\"
+/* Valid wire mediaCaps suffix for hello/pairing payloads. */
+#define CAPS                                                              \
+    ",\"mediaCaps\":{\"version\":1,\"photo\":[{\"codec\":\"jpeg\"," \
+    "\"maxWidth\":1920,\"maxHeight\":1440,\"maxBytes\":2097152}],"    \
+    "\"audio\":[{\"codec\":\"opus\",\"sampleRateHz\":16000,"          \
+    "\"channels\":1,\"bitrateBps\":24000}]}"
 
 typedef struct {
     lm_msg_type_t type;
@@ -95,33 +101,33 @@ static const valid_case_t VALID_CASES[] = {
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[1,2],"
      "\"capabilities\":[\"photo\",\"audio_request\"],"
-     "\"firmwareVersion\":\"0.1.0\",\"hardwareRevision\":\"bench-1\"}"},
+     "\"firmwareVersion\":\"0.1.0\",\"hardwareRevision\":\"bench-1\"" CAPS "}"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"A._-bcdef\",\"supportedVersions\":[2],"
      "\"capabilities\":[],\"firmwareVersion\":\"10.20.30+build-1\","
-     "\"hardwareRevision\":\"r\"}"},
+     "\"hardwareRevision\":\"r\"" CAPS "}"},
     {LM_MSG_HELLO_RESPONSE,
      "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
      "\"capabilities\":[\"photo\"],\"pairingRequired\":true,"
-     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192}"},
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192" CAPS "}"},
     {LM_MSG_HELLO_RESPONSE, /* chunk exactly fits the sealed frame */
      "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
      "\"capabilities\":[],\"pairingRequired\":false,"
-     "\"maxFrameBytes\":1024,\"maxChunkBytes\":956}"},
+     "\"maxFrameBytes\":1024,\"maxChunkBytes\":956" CAPS "}"},
     {LM_MSG_PAIRING_REQUEST,
      "{\"deviceId\":\"device-0001\",\"publicKeyHex\":\"" H64 "\","
      "\"fingerprintHex\":\"" H64 "\",\"keyAlgorithm\":\"ed25519\","
      "\"pairingMethod\":\"numeric_comparison\","
-     "\"requestedCapabilities\":[\"photo\"]}"},
+     "\"requestedCapabilities\":[\"photo\"]" CAPS "}"},
     {LM_MSG_PAIRING_REQUEST,
      "{\"deviceId\":\"device-0001\",\"publicKeyHex\":\"" H128 H128 "\","
      "\"fingerprintHex\":\"" H64
      "\",\"keyAlgorithm\":\"ecdsa_p256_sha256\","
-     "\"pairingMethod\":\"qr_code\",\"requestedCapabilities\":[]}"},
+     "\"pairingMethod\":\"qr_code\",\"requestedCapabilities\":[]" CAPS "}"},
     {LM_MSG_PAIRING_RESPONSE,
      "{\"accepted\":true,\"sessionId\":4294967295,"
      "\"phonePublicKeyHex\":\"" H64 "\",\"phoneFingerprintHex\":\"" H64
-     "\",\"keyAlgorithm\":\"ed25519\"}"},
+     "\",\"keyAlgorithm\":\"ed25519\"" CAPS "}"},
     {LM_MSG_PAIRING_RESPONSE,
      "{\"accepted\":false,\"sessionId\":0,\"reason\":\"user_rejected\"}"},
     {LM_MSG_PAIRING_CONFIRMATION,
@@ -138,6 +144,13 @@ static const valid_case_t VALID_CASES[] = {
      "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
      "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
      "\"expiresInMs\":1000,\"attemptDigestHex\":\"" H64_55 "\"}"},
+    {LM_MSG_PAIRING_REPEAT_REQUEST,
+     "{\"sessionId\":424242,\"requestId\":1,"
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_22 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
+     "\"expiresInMs\":30000,\"requestDigestHex\":\"" H64_55 "\"}"},
     {LM_MSG_AUTH_CHALLENGE,
      "{\"challengeId\":1,\"nonceHex\":\"" H64
      "\",\"expiresInMs\":1000,\"keyAlgorithm\":\"ed25519\","
@@ -280,161 +293,161 @@ static const invalid_case_t INVALID_CASES[] = {
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"short\",\"supportedVersions\":[1,2],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "deviceId"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"-device-0001\",\"supportedVersions\":[1,2],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "deviceId"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device 0001\",\"supportedVersions\":[1,2],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "deviceId"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "supportedVersions"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[2,1],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "supportedVersions"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[2,2],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "supportedVersions"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[0,2],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "supportedVersions"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[256],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "supportedVersions"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[1.5,2],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "supportedVersions"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":\"1,2\","
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "supportedVersions"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[1,2],"
      "\"capabilities\":[\"photo\",\"photo\"],"
-     "\"firmwareVersion\":\"0.1.0\",\"hardwareRevision\":\"bench-1\"}",
+     "\"firmwareVersion\":\"0.1.0\",\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "capabilities"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[1,2],"
      "\"capabilities\":[\"Photo\"],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "capabilities"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[1,2],"
      "\"capabilities\":[1],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "capabilities"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[1,2],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "firmwareVersion"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[1,2],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0-\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "firmwareVersion"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[1,2],"
      "\"capabilities\":[],\"firmwareVersion\":\"v0.1.0\","
-     "\"hardwareRevision\":\"bench-1\"}",
+     "\"hardwareRevision\":\"bench-1\"" CAPS "}",
      V, "firmwareVersion"},
     {LM_MSG_HELLO_REQUEST,
      "{\"deviceId\":\"device-0001\",\"supportedVersions\":[1,2],"
      "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
-     "\"hardwareRevision\":\"\"}",
+     "\"hardwareRevision\":\"\"" CAPS "}",
      V, "hardwareRevision"},
     /* hello_response: no version 1 session fallback, negotiated fit. */
     {LM_MSG_HELLO_RESPONSE,
      "{\"selectedVersion\":1,\"appVersion\":\"1.2.3\","
      "\"capabilities\":[],\"pairingRequired\":false,"
-     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192}",
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192" CAPS "}",
      V, "selectedVersion"},
     {LM_MSG_HELLO_RESPONSE,
      "{\"selectedVersion\":\"2\",\"appVersion\":\"1.2.3\","
      "\"capabilities\":[],\"pairingRequired\":false,"
-     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192}",
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192" CAPS "}",
      V, "selectedVersion"},
     {LM_MSG_HELLO_RESPONSE,
      "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
      "\"capabilities\":[],\"pairingRequired\":\"no\","
-     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192}",
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192" CAPS "}",
      V, "pairingRequired"},
     {LM_MSG_HELLO_RESPONSE,
      "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
      "\"capabilities\":[],\"pairingRequired\":false,"
-     "\"maxFrameBytes\":1023,\"maxChunkBytes\":256}",
+     "\"maxFrameBytes\":1023,\"maxChunkBytes\":256" CAPS "}",
      V, "maxFrameBytes"},
     {LM_MSG_HELLO_RESPONSE,
      "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
      "\"capabilities\":[],\"pairingRequired\":false,"
-     "\"maxFrameBytes\":16385,\"maxChunkBytes\":8192}",
+     "\"maxFrameBytes\":16385,\"maxChunkBytes\":8192" CAPS "}",
      V, "maxFrameBytes"},
     {LM_MSG_HELLO_RESPONSE,
      "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
      "\"capabilities\":[],\"pairingRequired\":false,"
-     "\"maxFrameBytes\":1024,\"maxChunkBytes\":957}",
+     "\"maxFrameBytes\":1024,\"maxChunkBytes\":957" CAPS "}",
      V, "maxChunkBytes"}, /* 957 + 68 > 1024: chunk does not fit */
     {LM_MSG_HELLO_RESPONSE,
      "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
      "\"capabilities\":[],\"pairingRequired\":false,"
-     "\"maxFrameBytes\":16384,\"maxChunkBytes\":255}",
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":255" CAPS "}",
      V, "maxChunkBytes"},
     /* pairing: hex shape, enums, accepted/rejected shape. */
     {LM_MSG_PAIRING_REQUEST,
      "{\"deviceId\":\"device-0001\",\"publicKeyHex\":\"" H64 "AB\","
      "\"fingerprintHex\":\"" H64 "\",\"keyAlgorithm\":\"ed25519\","
-     "\"pairingMethod\":\"ble_oob\",\"requestedCapabilities\":[]}",
+     "\"pairingMethod\":\"ble_oob\",\"requestedCapabilities\":[]" CAPS "}",
      V, "publicKeyHex"}, /* uppercase hex rejected */
     {LM_MSG_PAIRING_REQUEST,
      "{\"deviceId\":\"device-0001\",\"publicKeyHex\":\"" H64 "a\","
      "\"fingerprintHex\":\"" H64 "\",\"keyAlgorithm\":\"ed25519\","
-     "\"pairingMethod\":\"ble_oob\",\"requestedCapabilities\":[]}",
+     "\"pairingMethod\":\"ble_oob\",\"requestedCapabilities\":[]" CAPS "}",
      V, "publicKeyHex"}, /* odd length */
     {LM_MSG_PAIRING_REQUEST,
      "{\"deviceId\":\"device-0001\",\"publicKeyHex\":\"abcd\","
      "\"fingerprintHex\":\"" H64 "\",\"keyAlgorithm\":\"ed25519\","
-     "\"pairingMethod\":\"ble_oob\",\"requestedCapabilities\":[]}",
+     "\"pairingMethod\":\"ble_oob\",\"requestedCapabilities\":[]" CAPS "}",
      V, "publicKeyHex"},
     {LM_MSG_PAIRING_REQUEST,
      "{\"deviceId\":\"device-0001\",\"publicKeyHex\":\"" H64 "\","
      "\"fingerprintHex\":\"" H64 "\",\"keyAlgorithm\":\"rsa\","
-     "\"pairingMethod\":\"ble_oob\",\"requestedCapabilities\":[]}",
+     "\"pairingMethod\":\"ble_oob\",\"requestedCapabilities\":[]" CAPS "}",
      V, "keyAlgorithm"},
     {LM_MSG_PAIRING_REQUEST,
      "{\"deviceId\":\"device-0001\",\"publicKeyHex\":\"" H64 "\","
      "\"fingerprintHex\":\"" H64 "\",\"keyAlgorithm\":\"ed25519\","
-     "\"pairingMethod\":\"password\",\"requestedCapabilities\":[]}",
+     "\"pairingMethod\":\"password\",\"requestedCapabilities\":[]" CAPS "}",
      V, "pairingMethod"},
     {LM_MSG_PAIRING_RESPONSE,
      "{\"accepted\":true,\"sessionId\":0,\"phonePublicKeyHex\":\"" H64
      "\",\"phoneFingerprintHex\":\"" H64
-     "\",\"keyAlgorithm\":\"ed25519\"}",
+     "\",\"keyAlgorithm\":\"ed25519\"" CAPS "}",
      V, "sessionId"},
     {LM_MSG_PAIRING_RESPONSE, "{\"accepted\":true,\"sessionId\":5}", V,
      "phonePublicKeyHex"},
     {LM_MSG_PAIRING_RESPONSE,
      "{\"accepted\":true,\"sessionId\":5,\"phonePublicKeyHex\":\"" H64
      "\",\"phoneFingerprintHex\":\"" H64
-     "\",\"keyAlgorithm\":\"ed25519\",\"reason\":\"timeout\"}",
+     "\",\"keyAlgorithm\":\"ed25519\"" CAPS ",\"reason\":\"timeout\"}",
      V, "reason"},
     {LM_MSG_PAIRING_RESPONSE,
      "{\"accepted\":false,\"sessionId\":5,\"reason\":\"timeout\"}", V,
@@ -443,7 +456,7 @@ static const invalid_case_t INVALID_CASES[] = {
      "reason"},
     {LM_MSG_PAIRING_RESPONSE,
      "{\"accepted\":false,\"sessionId\":0,\"reason\":\"timeout\","
-     "\"keyAlgorithm\":\"ed25519\"}",
+     "\"keyAlgorithm\":\"ed25519\"" CAPS "}",
      V, "keyAlgorithm"},
     {LM_MSG_PAIRING_RESPONSE,
      "{\"accepted\":\"yes\",\"sessionId\":0,\"reason\":\"timeout\"}", V,
@@ -506,6 +519,92 @@ static const invalid_case_t INVALID_CASES[] = {
      "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
      "\"expiresInMs\":30000,\"attemptDigestHex\":\"abcd\"}",
      V, "attemptDigestHex"},
+    /* mediaCaps: absent/unknown/duplicate/irrelevant/OOB/version
+     * fail closed; rejected pairing must not carry caps. */
+    {LM_MSG_HELLO_REQUEST,
+     "{\"deviceId\":\"device-0001\",\"supportedVersions\":[1,2],"
+     "\"capabilities\":[],\"firmwareVersion\":\"0.1.0\","
+     "\"hardwareRevision\":\"bench-1\"}",
+     V, "mediaCaps"}, /* absent caps never default */
+    {LM_MSG_HELLO_RESPONSE,
+     "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
+     "\"capabilities\":[],\"pairingRequired\":false,"
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192,"
+     "\"mediaCaps\":{\"version\":2,\"photo\":[{\"codec\":\"jpeg\","
+     "\"maxWidth\":1920,\"maxHeight\":1440,\"maxBytes\":2097152}]}}",
+     V, "mediaCaps"}, /* unknown caps version */
+    {LM_MSG_HELLO_RESPONSE,
+     "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
+     "\"capabilities\":[],\"pairingRequired\":false,"
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192,"
+     "\"mediaCaps\":{\"version\":1,\"lidar\":[]}}",
+     V, "mediaCaps"}, /* unknown kind */
+    {LM_MSG_HELLO_RESPONSE,
+     "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
+     "\"capabilities\":[],\"pairingRequired\":false,"
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192,"
+     "\"mediaCaps\":{\"version\":1,\"photo\":[]}}",
+     V, "mediaCaps"}, /* empty offer list */
+    {LM_MSG_HELLO_RESPONSE,
+     "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
+     "\"capabilities\":[],\"pairingRequired\":false,"
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192,"
+     "\"mediaCaps\":{\"version\":1,\"photo\":[{\"codec\":\"jpeg\","
+     "\"maxWidth\":1920,\"maxHeight\":1440,\"maxBytes\":2097152},"
+     "{\"codec\":\"jpeg\",\"maxWidth\":1280,\"maxHeight\":960,"
+     "\"maxBytes\":1048576}]}}",
+     V, "mediaCaps"}, /* duplicate codec offer */
+    {LM_MSG_HELLO_RESPONSE,
+     "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
+     "\"capabilities\":[],\"pairingRequired\":false,"
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192,"
+     "\"mediaCaps\":{\"version\":1,\"photo\":[{\"codec\":\"jpeg\","
+     "\"maxWidth\":1920,\"maxHeight\":1440,\"maxBytes\":2097152,"
+     "\"maxFps\":30}]}}",
+     V, "mediaCaps"}, /* irrelevant cap field */
+    {LM_MSG_HELLO_RESPONSE,
+     "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
+     "\"capabilities\":[],\"pairingRequired\":false,"
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192,"
+     "\"mediaCaps\":{\"version\":1,\"photo\":[{\"codec\":\"webp\","
+     "\"maxWidth\":1920,\"maxHeight\":1440,\"maxBytes\":2097152}]}}",
+     V, "mediaCaps"}, /* unknown codec */
+    {LM_MSG_HELLO_RESPONSE,
+     "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
+     "\"capabilities\":[],\"pairingRequired\":false,"
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192,"
+     "\"mediaCaps\":{\"version\":1,\"photo\":[{\"codec\":\"jpeg\","
+     "\"maxWidth\":99999,\"maxHeight\":1440,\"maxBytes\":2097152}]}}",
+     V, "mediaCaps"}, /* out of bounds */
+    {LM_MSG_HELLO_RESPONSE,
+     "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
+     "\"capabilities\":[],\"pairingRequired\":false,"
+     "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192,"
+     "\"mediaCaps\":{\"version\":1,\"photo\":[{\"codec\":\"jpeg\","
+     "\"maxWidth\":1920,\"maxWidth\":640,\"maxHeight\":1440,"
+     "\"maxBytes\":2097152}]}}",
+     IJ, NULL}, /* duplicate nested key */
+    {LM_MSG_PAIRING_RESPONSE,
+     "{\"accepted\":false,\"sessionId\":0,\"reason\":\"timeout\""
+     CAPS "}",
+     V, "mediaCaps"}, /* rejected must not carry caps */
+    /* pairing_repeat_request: ordinal cap, expiry, no code. */
+    {LM_MSG_PAIRING_REPEAT_REQUEST,
+     "{\"sessionId\":5,\"requestId\":3,"
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_22 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
+     "\"expiresInMs\":30000,\"requestDigestHex\":\"" H64_55 "\"}",
+     V, "requestId"},
+    {LM_MSG_PAIRING_REPEAT_REQUEST,
+     "{\"sessionId\":5,\"requestId\":1,\"code\":\"12345678\","
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_22 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
+     "\"expiresInMs\":30000,\"requestDigestHex\":\"" H64_55 "\"}",
+     V, NULL},
     /* auth: constant algorithms and exact hex lengths. */
     {LM_MSG_AUTH_CHALLENGE,
      "{\"challengeId\":0,\"nonceHex\":\"" H64
@@ -852,10 +951,10 @@ static void test_generated_bounds(void)
         n += snprintf(buf + n, sizeof(buf) - (size_t)n, "%s\"c%d\"",
                       i == 0 ? "" : ",", i);
         if (i == 15) {
-            char tail[128];
+            char tail[512];
             snprintf(tail, sizeof(tail),
                      "],\"firmwareVersion\":\"0.1.0\","
-                     "\"hardwareRevision\":\"bench-1\"}");
+                     "\"hardwareRevision\":\"bench-1\"" CAPS "}");
             size_t saved = strlen(buf);
             strcpy(buf + saved, tail);
             err = lm_json_validate_payload(
@@ -868,7 +967,7 @@ static void test_generated_bounds(void)
     }
     strcpy(buf + n,
            "],\"firmwareVersion\":\"0.1.0\","
-           "\"hardwareRevision\":\"bench-1\"}");
+           "\"hardwareRevision\":\"bench-1\"" CAPS "}");
     err = lm_json_validate_payload(LM_MSG_HELLO_REQUEST,
                                    (const uint8_t *)buf, strlen(buf),
                                    &field);
@@ -998,7 +1097,7 @@ static const char *const KNOWN_FIELDS[] = {
     "retryable", "relatedSequence", "willReconnect",
     "confirmed", "glassesFingerprintHex", "phoneFingerprintHex",
     "glassesEphemeralPublicKeyHex", "phoneEphemeralPublicKeyHex",
-    "attemptDigestHex",
+    "attemptDigestHex", "mediaCaps", "requestDigestHex",
 };
 
 static uint32_t g_rng_state = 0x4C4D5632u; /* fixed seed: reproducible */
@@ -1082,7 +1181,7 @@ static void test_mutation_fuzz(void)
         /* Occasionally validate the mutant as a different type. */
         lm_msg_type_t type = seed->type;
         if (rng_next() % 8 == 0) {
-            type = (lm_msg_type_t)(1 + rng_next() % 19);
+            type = (lm_msg_type_t)(1 + rng_next() % 21);
         }
         const char *field = "sentinel";
         lm_codec_err_t err =
@@ -1119,7 +1218,7 @@ static void test_mutation_fuzz(void)
         for (size_t i = 0; i < len; i++) {
             buf[i] = (uint8_t)rng_next();
         }
-        lm_msg_type_t type = (lm_msg_type_t)(1 + rng_next() % 19);
+        lm_msg_type_t type = (lm_msg_type_t)(1 + rng_next() % 21);
         const char *field = "sentinel";
         lm_codec_err_t err =
             lm_json_validate_payload(type, buf, len, &field);
@@ -1134,6 +1233,38 @@ static void test_mutation_fuzz(void)
     }
 }
 
+static void test_extract_media_caps(void)
+{
+    const char *hello =
+        "{\"selectedVersion\":2,\"appVersion\":\"1.2.3\","
+        "\"capabilities\":[],\"pairingRequired\":true,"
+        "\"maxFrameBytes\":16384,\"maxChunkBytes\":8192" CAPS "}";
+    lm_media_caps_t caps;
+    const char *field = NULL;
+    CHECK(lm_json_extract_media_caps(LM_MSG_HELLO_RESPONSE,
+                                     (const uint8_t *)hello,
+                                     strlen(hello), &caps,
+                                     &field) == LM_CODEC_OK);
+    CHECK(caps.version == 1 && caps.photo_count == 1 &&
+          caps.photo[0].codec == LM_MEDIA_CODEC_JPEG &&
+          caps.photo[0].max_width == 1920 && caps.audio_count == 1 &&
+          caps.audio[0].codec == LM_MEDIA_CODEC_OPUS &&
+          caps.audio[0].bitrate_bps == 24000 && caps.video_count == 0);
+    /* Wrong type / rejected pairing: no caps, zeroed output. */
+    CHECK(lm_json_extract_media_caps(LM_MSG_HEARTBEAT,
+                                     (const uint8_t *)hello,
+                                     strlen(hello), &caps,
+                                     &field) == V);
+    CHECK(caps.version == 0 && caps.photo_count == 0);
+    const char *rejected =
+        "{\"accepted\":false,\"sessionId\":0,\"reason\":\"timeout\"}";
+    CHECK(lm_json_extract_media_caps(LM_MSG_PAIRING_RESPONSE,
+                                     (const uint8_t *)rejected,
+                                     strlen(rejected), &caps,
+                                     &field) == V);
+    CHECK(field != NULL && strcmp(field, "mediaCaps") == 0);
+}
+
 int lm_test_json_validate(void)
 {
     for (size_t i = 0; i < sizeof(VALID_CASES) / sizeof(VALID_CASES[0]);
@@ -1145,6 +1276,7 @@ int lm_test_json_validate(void)
         check_invalid(&INVALID_CASES[i]);
     }
     test_generated_bounds();
+    test_extract_media_caps();
     test_js_vector_payloads();
     test_mutation_fuzz();
     printf("json-validate: %d checks, %d failures (fuzz iterations: "

@@ -23,35 +23,6 @@ import CoreBluetooth
 // concurrent iterators would split frames). Buffered frames yielded
 // during the handoff are retained by the stream.
 
-/// Persistence for the opaque CBPeripheral identifier used to reconnect
-/// without scanning. The identifier is per-phone, is not the glasses'
-/// MAC address, and must never leave the phone (no broker, no logs).
-/// The app injects storage; the default keeps it in memory only, so
-/// reconnect across app launches needs app-provided persistence.
-/// TODO(bench): decide UserDefaults vs Keychain with the app target.
-public protocol PeripheralIdentifierStoring: Sendable {
-    func load() -> String?
-    func save(_ identifier: String?)
-}
-
-public final class InMemoryPeripheralIdentifierStore: PeripheralIdentifierStoring,
-    @unchecked Sendable
-{
-    private let lock = NSLock()
-    private var identifier: String?
-    public init() {}
-    public func load() -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return identifier
-    }
-    public func save(_ identifier: String?) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.identifier = identifier
-    }
-}
-
 public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
     CBCentralManagerDelegate, CBPeripheralDelegate, @unchecked Sendable
 {
@@ -80,10 +51,9 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
     private var inboundContinuation: AsyncStream<Data>.Continuation?
     private var inboundStream: AsyncStream<Data>!
 
-    /// - Parameter restoreIdentifier: pass a stable identifier only if
-    ///   the app enables the bluetooth-central background mode and state
-    ///   restoration after device testing proves it is needed
-    ///   (mobile/ios/App/README.md). Nil means foreground only.
+    /// - Parameter restoreIdentifier: `BackgroundBLE.restoreIdentifier`
+    ///   in production, together with the bluetooth-central background
+    ///   mode. Nil means foreground only (tests/previews).
     public init(
         authenticator: (any GlassesSessionAuthenticating)? = nil,
         identifierStore: any PeripheralIdentifierStoring =
@@ -158,7 +128,8 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
 
     public func pair(
         _ device: DiscoveredGlasses,
-        confirmCode: @Sendable (String) async -> Bool
+        ownerDecision: @Sendable (PairingConfirmationPrompt) async
+            -> PairingOwnerDecision
     ) async throws -> DeviceState {
         guard let authenticator else {
             // Fail closed: without the protocol session layer there is
@@ -177,8 +148,18 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
             // no display/keyboard). Bonding alone authorizes nothing;
             // the authenticator's owner confirmation + mutual auth do.
             let deviceID = try await authenticator.runHandshake(
-                link: self, isFirstPairing: true, confirmCode: confirmCode)
-            identifierStore.save(target.identifier.uuidString)
+                link: self, isFirstPairing: true, ownerDecision: ownerDecision)
+            // No silent replacement: pairing different glasses over an
+            // existing record refuses here. The owner must forget the
+            // old glasses first, then pair again.
+            guard identifierStore.save(
+                identifier: target.identifier.uuidString,
+                identityFingerprint: deviceID,
+                replacingExisting: false)
+            else {
+                throw GlassesLinkError.protocolViolation(
+                    "different glasses already paired; forget them first")
+            }
             return queue.sync {
                 deviceState = deviceTransition(
                     deviceState, .pairSuccess(deviceID: deviceID, batteryPercent: nil))
@@ -198,8 +179,8 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
         guard let authenticator else {
             throw GlassesLinkError.sessionLayerUnavailable
         }
-        guard let stored = identifierStore.load(),
-              let uuid = UUID(uuidString: stored)
+        guard let stored = identifierStore.loadRecord(),
+              let uuid = UUID(uuidString: stored.identifier)
         else { throw GlassesLinkError.notPaired }
         // Direct retrieval first; a service-UUID scan is the fallback
         // the app drives via scan()/pair() when this throws notPaired
@@ -212,7 +193,15 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
             // ephemerals, mutual auth on every reconnection.
             let deviceID = try await authenticator.runHandshake(
                 link: self, isFirstPairing: false,
-                confirmCode: { _ in false }) // never confirm on reconnect
+                // Never confirm (or repeat) on reconnect.
+                ownerDecision: { _ in .codesMismatch })
+            // The reconnected glasses must be the stored glasses. A
+            // fingerprint mismatch fails closed and never rewrites
+            // the stored record to the new device.
+            if let expected = stored.identityFingerprint,
+               expected != deviceID {
+                throw GlassesLinkError.fingerprintMismatch
+            }
             return queue.sync {
                 if deviceState.link == .disconnected {
                     deviceState = deviceTransition(deviceState, .reconnect)
@@ -241,7 +230,7 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
 
     public func forget() async throws {
         await disconnect()
-        identifierStore.save(nil)
+        identifierStore.clear()
         queue.sync { deviceState = deviceTransition(deviceState, .forget) }
         // Delete protocol pairing material (peer identity + local
         // identity seed). Local state above is already forgotten if
@@ -414,20 +403,28 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
     public func centralManager(
         _ central: CBCentralManager, willRestoreState dict: [String: Any]
     ) {
-        // State restoration (only with a restore identifier + background
-        // mode): re-adopt the peripheral and re-run discovery + mutual
-        // auth; a restored link is never an authenticated session.
-        // TODO(bench): verify restoration behaviour on device before
-        // enabling the background mode.
-        if let restored = dict[CBCentralManagerRestoredStatePeripheralsKey]
-            as? [CBPeripheral], let first = restored.first
-        {
-            peripheral = first
-            first.delegate = self
-            if first.state == .connected {
-                first.discoverServices(
-                    [CBUUID(string: LensMateGATT.serviceUUIDString)])
+        // State restoration (restore identifier + bluetooth-central
+        // background mode, BackgroundBLE.swift): adopt only the exact
+        // stored paired peripheral, and only as an unauthenticated
+        // handle. Nothing is paired, captured, or spoken until
+        // reconnect() re-runs discovery + mutual authentication +
+        // fingerprint check. Any other restored peripheral is
+        // cancelled, never silently substituted.
+        // TODO(bench): verify restoration/relaunch behaviour and
+        // reconnect latency on a physical iPhone before claiming
+        // background reconnect works.
+        let restored = dict[CBCentralManagerRestoredStatePeripheralsKey]
+            as? [CBPeripheral] ?? []
+        for candidate in restored {
+            guard BackgroundBLE.mayAdoptRestoredPeripheral(
+                restoredIdentifier: candidate.identifier.uuidString,
+                stored: identifierStore.loadRecord())
+            else {
+                central.cancelPeripheralConnection(candidate)
+                continue
             }
+            peripheral = candidate
+            candidate.delegate = self
         }
     }
 

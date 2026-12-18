@@ -15,12 +15,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var discovered: [DiscoveredGlasses] = []
     @Published private(set) var isBusy = false
     @Published var message = ""
-    /// Numeric comparison code awaiting the owner's decision, if any.
-    @Published private(set) var pendingPairingCode: String?
+    /// Numeric comparison prompt awaiting the owner's decision.
+    @Published private(set) var pendingPairingPrompt: PairingConfirmationPrompt?
+    var pendingPairingCode: String? { pendingPairingPrompt?.code }
 
     let dependencies: AppDependencies
     private var link: (any GlassesLink)?
-    private var pairingContinuation: CheckedContinuation<Bool, Never>?
+    private var pairingContinuation: CheckedContinuation<PairingOwnerDecision, Never>?
 
     init(dependencies: AppDependencies) {
         self.dependencies = dependencies
@@ -70,8 +71,8 @@ final class AppModel: ObservableObject {
         isBusy = true
         defer { isBusy = false }
         do {
-            device = try await link.pair(item) { code in
-                await self.requestPairingConfirmation(code: code)
+            device = try await link.pair(item) { prompt in
+                await self.requestPairingConfirmation(prompt: prompt)
             }
             discovered = []
             message = "Glasses paired."
@@ -122,16 +123,18 @@ final class AppModel: ObservableObject {
 
     // MARK: Pairing confirmation (numeric comparison)
 
-    private func requestPairingConfirmation(code: String) async -> Bool {
+    private func requestPairingConfirmation(
+        prompt: PairingConfirmationPrompt
+    ) async -> PairingOwnerDecision {
         await withCheckedContinuation { continuation in
-            pendingPairingCode = code
+            pendingPairingPrompt = prompt
             pairingContinuation = continuation
         }
     }
 
-    func resolvePairingConfirmation(approved: Bool) {
-        pendingPairingCode = nil
-        pairingContinuation?.resume(returning: approved)
+    func resolvePairingConfirmation(_ decision: PairingOwnerDecision) {
+        pendingPairingPrompt = nil
+        pairingContinuation?.resume(returning: decision)
         pairingContinuation = nil
     }
 

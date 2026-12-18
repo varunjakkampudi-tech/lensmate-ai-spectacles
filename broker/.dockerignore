@@ -20,7 +20,9 @@ credentials*.json
 **/credentials*.json
 secrets*.json
 **/secrets*.json
-# Tests and the host-side deployment validator are not runtime code; the
-# validator needs deploy/ artifacts that are deliberately not in the image.
+# Tests and the host-side deployment validator / container verifier are
+# not runtime code; both need deploy/ artifacts that are deliberately
+# not in the image.
 src/*.test.mjs
 scripts/validate-deployment.mjs
+scripts/verify-container.mjs

@@ -89,6 +89,15 @@ function syntheticJpeg(totalBytes = 9000) {
 // opened by the peer; nothing is passed by reference. `innerLog` records
 // every opened inner frame in order for assertions.
 
+const MEDIA_CAPS = {
+  version: 1,
+  photo: [{ codec: "jpeg", maxWidth: 1920, maxHeight: 1440, maxBytes: 2097152 }],
+  video: [{
+    codec: "mp4", maxWidth: 1280, maxHeight: 720, maxFps: 30,
+    maxDurationMs: 60000, maxBitrateBps: 4000000, maxBytes: 33554432,
+  }],
+  audio: [{ codec: "opus", sampleRateHz: 16000, channels: 1, bitrateBps: 24000 }],
+};
 function makeLink() {
   const glassesIdentity = generateIdentityKeyPair();
   const phoneIdentity = generateIdentityKeyPair();
@@ -106,6 +115,7 @@ function makeLink() {
       capabilities: ["photo", "audio_request", "remember"],
       firmwareVersion: "0.1.0",
       hardwareRevision: "simulated-1",
+      mediaCaps: MEDIA_CAPS,
     },
   });
   assert.equal(decodeFrame(hello).type, "hello_request");

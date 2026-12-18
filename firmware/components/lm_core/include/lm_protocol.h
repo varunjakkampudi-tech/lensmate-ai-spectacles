@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "lm_codec.h"
+#include "lm_media_negotiation.h"
 #include "lm_err.h"
 #include "lm_session_crypto.h"
 #include "protocol_consts.h"
@@ -62,6 +63,26 @@
  *    Outside the window a peer asking to pair is refused; a pairing
  *    response naming a different identity than the pinned one is
  *    refused unless the window is open and the owner confirms.
+ *  - Media caps travel on the wire in hello/pairing (mediaCaps).
+ *    The glasses advertise config.local_media_caps in hello_request
+ *    and pairing_request (identical values); the phone's caps from
+ *    hello_response are negotiated immediately (glasses-offered
+ *    kinds, glasses preference order) and an accepted
+ *    pairing_response must repeat them exactly. Unknown/duplicate/
+ *    irrelevant/out-of-bounds caps, a mid-attempt caps change, no
+ *    common codec, or a below-floor intersection tears the attempt
+ *    down: there is no silent downgrade and no partial selection.
+ *    The negotiated result (with preference rank / unavailable /
+ *    below-floor / caps-reduced reporting) is delivered in
+ *    SESSION_READY and via lm_protocol_media_negotiation(); the app
+ *    must accept that reported selection before capture.
+ *  - D3 repeat-code requests (pairing_repeat_request) are accepted
+ *    only while awaiting confirmation, bound to the live attempt by
+ *    digest, at most twice, at least 1 s apart, inside the window.
+ *    A valid request emits PAIRING_REPEAT_REQUESTED; the caller
+ *    replays the digits only on the private glasses speaker, never
+ *    the phone speaker. An invalid/duplicate/over-cap/too-soon
+ *    request replays nothing and does not by itself abort pairing.
  *  - Any codec, JSON-validation, auth, replay, expiry, or transport
  *    failure is fatal to the attempt: handshake aborted, session keys
  *    zeroized, session_ready deasserted, transport disconnect
@@ -174,6 +195,12 @@ typedef enum {
      * pairing_confirmation_deadline_ms; after it the decision is
      * expired and must abort, never confirm. */
     LM_PROTOCOL_EVENT_PAIRING_PHONE_CONFIRMATION,
+    /* Valid D3 repeat-code request for this attempt (digest-bound,
+     * ordinal, rate/time bounded). The caller must replay the
+     * pairing digits only on the private glasses speaker -- never
+     * the phone speaker -- or fail closed. pairing_repeat_request_id
+     * is 1 or 2; act before pairing_repeat_deadline_ms. */
+    LM_PROTOCOL_EVENT_PAIRING_REPEAT_REQUESTED,
     /* Mutual auth + sealed session_ready accepted. Sends are allowed
      * from inside this callback. When new_pairing is true the caller
      * should now persist peer_public as the pinned phone identity. */
@@ -203,6 +230,16 @@ typedef struct {
     /* PAIRING_PHONE_CONFIRMATION */
     bool pairing_phone_confirmed;
     uint32_t pairing_confirmation_deadline_ms;
+
+    /* PAIRING_REPEAT_REQUESTED */
+    uint32_t pairing_repeat_request_id;
+    uint32_t pairing_repeat_deadline_ms;
+
+    /* SESSION_READY negotiated media selection (see header contract:
+     * accept the reported selection before capture; no silent
+     * downgrade). media_negotiated is false before hello. */
+    bool media_negotiated;
+    lm_media_negotiation_result_t media_negotiation;
 
     /* SESSION_READY negotiated limits (already clamped to protocol
      * caps; outbound frames/chunks are enforced against these). */
@@ -306,6 +343,14 @@ typedef struct {
     /* "ble_oob" | "qr_code" | "numeric_comparison" (pairing_request). */
     const char *pairing_method;
 
+    /* Local media caps advertised as mediaCaps in hello_request and
+     * pairing_request. Required and validated at init (at least one
+     * kind offered): absent/invalid caps fail init rather than
+     * emitting a hello the peer must refuse. These are configured
+     * claims; the caller must not advertise codec capability the
+     * hardware has not been verified to have. */
+    lm_media_caps_t local_media_caps;
+
     /* 0 selects the default. auth_timeout bounds the whole
      * link-encrypted -> session_ready exchange. challenge_expires is
      * the expiry stamped on our auth_challenge (1000..60000) and
@@ -342,6 +387,15 @@ typedef struct {
     bool pairing_flow;       /* this attempt used pairing_request */
     bool pairing_confirmed;  /* dual gate consumed; challenge issued */
     bool pairing_phone_confirmation_received; /* one per attempt */
+    uint32_t pairing_repeat_requests_accepted; /* D3, max 2 */
+    uint32_t pairing_code_presented_ms; /* repeat interval anchor */
+    uint32_t pairing_last_repeat_ms;
+
+    /* Wire media negotiation for this attempt. */
+    lm_media_caps_t peer_media_caps;
+    bool media_negotiated;
+    lm_media_negotiation_result_t media_negotiation;
+    lm_media_negotiation_error_detail_t media_negotiation_error;
 
     /* Attempt state. */
     uint32_t attempt_started_ms;
@@ -400,6 +454,16 @@ lm_protocol_state_t lm_protocol_state(const lm_protocol_t *proto);
 bool lm_protocol_session_ready(const lm_protocol_t *proto);
 bool lm_protocol_pairing_window_open(const lm_protocol_t *proto);
 uint32_t lm_protocol_session_id(const lm_protocol_t *proto);
+
+/*
+ * Negotiated media selection for the current attempt, once hello
+ * caps have negotiated successfully. Returns false (and zeroes
+ * *out) before that or after teardown. The caller must accept the
+ * reported selection (rank/unavailable/below-floor/caps-reduced)
+ * before capture; there is no silent downgrade path around it.
+ */
+bool lm_protocol_media_negotiation(
+    const lm_protocol_t *proto, lm_media_negotiation_result_t *out);
 
 /*
  * Open the single-attempt pairing window for duration_ms (owner's

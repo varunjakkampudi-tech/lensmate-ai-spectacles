@@ -22,14 +22,24 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<!-- Bluetooth only: the phone pairs with the glasses. There is no
-	     camera or microphone usage string because the phone never
-	     captures; capture is deliberate and starts on the glasses. -->
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>LensMate uses Bluetooth to pair with your glasses, receive captures you deliberately take, and play answers privately through them.</string>
-	<!-- No UIBackgroundModes yet: bluetooth-central state restoration is
-	     added only if device testing proves it is needed. Do not request
-	     unused background modes. -->
+	<!-- Deliberate phone photo only: one photo the owner explicitly
+	     takes in Ask. No video, no microphone usage string (the phone
+	     never records audio), and no photo-library string (the system
+	     picker is out of process and grants no library access). -->
+	<key>NSCameraUsageDescription</key>
+	<string>LensMate uses the camera only when you tap Take one photo in Ask, to attach that one photo to your question.</string>
+	<!-- bluetooth-central: state restoration / reconnect events for the
+	     paired glasses only. No capture, microphone, or speech starts
+	     in the background; a restored link is unauthenticated until
+	     mutual authentication re-runs. Remove this mode together with
+	     the restore identifier if device testing shows foreground-only
+	     reconnect is enough. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

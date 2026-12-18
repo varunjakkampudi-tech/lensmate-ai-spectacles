@@ -142,3 +142,92 @@ test("duplicate active env entries are rejected", (t) => {
   const { errors } = validateDeployment(root);
   assert.ok(errors.some((error) => /BROKER_PORT is set more than once/.test(error)), errors.join(" | "));
 });
+
+test("running the container as root is rejected", (t) => {
+  expectError(t, "deploy/Dockerfile", "USER node", "USER root",
+    /non-root USER|USER must be/);
+});
+
+test("a secret baked into the image via ENV is rejected", (t) => {
+  expectError(t, "deploy/Dockerfile", "WORKDIR /app",
+    "ENV AI_PROVIDER_API_KEY=not-a-real-value-but-baked-in\nWORKDIR /app",
+    /secret-named ENV\/ARG|never carry a literal secret/);
+});
+
+test("a secret baked into the image via space-form ENV is rejected", (t) => {
+  expectError(t, "deploy/Dockerfile", "WORKDIR /app",
+    "ENV AI_PROVIDER_API_KEY not-a-real-value-but-baked-in\nWORKDIR /app",
+    /secret-named ENV\/ARG/);
+});
+
+test("a build ARG is rejected (image-history leak)", (t) => {
+  expectError(t, "deploy/Dockerfile", "WORKDIR /app",
+    "ARG BUILD_TOKEN\nWORKDIR /app", /ARG is forbidden/);
+});
+
+test("ADD instead of COPY is rejected", (t) => {
+  expectError(t, "deploy/Dockerfile", "COPY src ./src", "ADD src ./src",
+    /ADD is forbidden/);
+});
+
+test("an extra RUN (package install) is rejected", (t) => {
+  expectError(t, "deploy/Dockerfile", "USER node",
+    "RUN apt-get update && apt-get install -y curl\nUSER node",
+    /only RUN allowed/);
+});
+
+test("an ENTRYPOINT shell wrapper is rejected", (t) => {
+  expectError(t, "deploy/Dockerfile", 'CMD ["node", "src/server.mjs"]',
+    'ENTRYPOINT ["/bin/sh", "-c"]\nCMD ["node", "src/server.mjs"]',
+    /ENTRYPOINT wrapper is forbidden/);
+});
+
+test("COPY of a new top-level dir is rejected", (t) => {
+  expectError(t, "deploy/Dockerfile", "COPY scripts ./scripts",
+    "COPY scripts ./scripts\nCOPY docs ./docs",
+    /not src\/ or scripts\//);
+});
+
+test("privileged compose service is rejected", (t) => {
+  expectError(t, "deploy/docker-compose.yml", "read_only: true",
+    "read_only: true\n    privileged: true", /privileged must never/);
+});
+
+test("cap_add around cap_drop ALL is rejected", (t) => {
+  expectError(t, "deploy/docker-compose.yml", "cap_drop:",
+    "cap_add:\n      - NET_ADMIN\n    cap_drop:", /cap_add must stay absent/);
+});
+
+test("host networking is rejected", (t) => {
+  expectError(t, "deploy/docker-compose.yml", "read_only: true",
+    "read_only: true\n    network_mode: host", /network_mode host/);
+});
+
+test("dropping tmpfs /tmp is rejected", (t) => {
+  expectError(t, "deploy/docker-compose.yml", "    tmpfs:\n      - /tmp\n",
+    "", /tmpfs \/tmp must stay/);
+});
+
+test("dropping pids_limit is rejected", (t) => {
+  expectError(t, "deploy/docker-compose.yml", "    pids_limit: 128\n", "",
+    /pids_limit must stay/);
+});
+
+test("a root user override in compose is rejected", (t) => {
+  expectError(t, "deploy/docker-compose.yml", "read_only: true",
+    'read_only: true\n    user: "0"', /user override must stay non-root/);
+});
+
+test("letting the container verifier into the image is rejected", (t) => {
+  const root = fixture(t);
+  const path = join(root, ".dockerignore");
+  writeFileSync(path, readFileSync(path, "utf8")
+    .split("\n")
+    .filter((line) => line !== "scripts/verify-container.mjs")
+    .join("\n"));
+  const { errors } = validateDeployment(root);
+  assert.ok(
+    errors.some((error) => /verify-container\.mjs must be excluded/.test(error)),
+    errors.join(" | "),
+  );
+});

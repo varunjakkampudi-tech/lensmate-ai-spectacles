@@ -56,7 +56,8 @@
       "pairing_request": 3,
       "pairing_response": 4,
       "sealed_frame": 19,
-      "session_ready": 7
+      "session_ready": 7,
+      "pairing_repeat_request": 21
     },
     "binaryPayloadTypes": [
       "media_chunk",
@@ -67,7 +68,8 @@
       "hello_response",
       "pairing_request",
       "pairing_response",
-      "pairing_confirmation"
+      "pairing_confirmation",
+      "pairing_repeat_request"
     ],
     "authTypes": [
       "auth_challenge",
@@ -79,6 +81,7 @@
       "pairing_request",
       "pairing_response",
       "pairing_confirmation",
+      "pairing_repeat_request",
       "error",
       "disconnect"
     ],
@@ -208,6 +211,50 @@
         "unsupported_key",
         "already_paired",
         "internal_error"
+      ]
+    },
+    "pairingConfirmation": {
+      "domain": "lensmate-pairing-confirmation-v1",
+      "attemptDigestBytes": 32,
+      "minExpiresInMs": 1000,
+      "maxExpiresInMs": 60000
+    },
+    "pairingRepeatRequest": {
+      "domain": "lensmate-pairing-repeat-request-v1",
+      "digestBytes": 32,
+      "minExpiresInMs": 1000,
+      "maxExpiresInMs": 60000,
+      "maxRequestsPerAttempt": 2,
+      "minIntervalMs": 1000
+    },
+    "mediaCaps": {
+      "version": 1,
+      "kinds": [
+        "photo",
+        "video",
+        "audio"
+      ],
+      "codecs": {
+        "photo": [
+          "jpeg",
+          "png"
+        ],
+        "video": [
+          "mp4"
+        ],
+        "audio": [
+          "opus",
+          "pcm-wav"
+        ]
+      },
+      "maxOffersPerKind": 4,
+      "audioSampleRateHz": 16000,
+      "audioChannels": 1,
+      "pcmBitsPerSample": 16,
+      "opusBitratesBps": [
+        16000,
+        24000,
+        32000
       ]
     }
   },

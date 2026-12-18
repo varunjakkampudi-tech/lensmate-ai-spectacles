@@ -2,9 +2,13 @@
 
 #include <string.h>
 
-/* See lm_audio_codec.h and docs/audio-pipeline.md. Structure only:
- * PCM fallback is real; Opus is a vtable seam with no vendored codec
- * and no component linked yet, so every built-in Opus path refuses. */
+#include "lm_opus_backend.h"
+
+/* See lm_audio_codec.h and docs/audio-pipeline.md. PCM fallback is
+ * real; Opus sits behind the vtable in lm_opus_backend.c (libopus
+ * adapter, no vendored codec), compile-guarded and disabled by
+ * default, so the built-in Opus path refuses until a verified
+ * component is pinned and the build opts in (docs/opus-backend.md). */
 
 static void secure_zero(void *ptr, size_t len)
 {
@@ -173,15 +177,15 @@ lm_err_t lm_audio_codec_init(lm_audio_codec_t *codec,
 bool lm_audio_codec_opus_component_available(void)
 {
     /*
-     * No Opus component is integrated yet. When one is (pinned ESP-IDF
-     * managed component, docs/audio-pipeline.md), this becomes the
-     * libsodium-style double gate used by lm_ed25519_sodium.c:
-     * explicit opt-in macro AND the component header reachable, with
-     * the adapter behind lm_audio_codec_ops_t. Until that adapter
-     * exists and is bench-measured, claiming availability would be a
-     * lie, so this stays false on every build.
+     * The libsodium-style double gate lives in lm_opus_backend.c:
+     * explicit opt-in macro AND the libopus header reachable.
+     * Committed build config never opens the first gate today (no
+     * verified ESP-IDF component is pinned yet,
+     * docs/opus-backend.md), so this is false in every committed
+     * build and the refusal below is the honest answer, not a
+     * placeholder for a codec that secretly exists.
      */
-    return false;
+    return lm_opus_backend_available();
 }
 
 lm_err_t lm_audio_codec_init_opus_builtin(
@@ -196,9 +200,24 @@ lm_err_t lm_audio_codec_init_opus_builtin(
         !lm_audio_codec_opus_component_available()) {
         return LM_ERR_NOT_SUPPORTED;
     }
-    /* Unreachable until a component adapter lands; kept so the wiring
-     * point and its refusal are reviewed together. */
-    return LM_ERR_NOT_SUPPORTED;
+    /* Adapter compiled in and opted into: bind its vtable to the
+     * state embedded in this instance and go through the same
+     * init path (config validation, boot-muted, fail-closed) as
+     * any other backend. lm_audio_codec_init deinitialises first,
+     * which zeroizes the embedded state but does not move it, so
+     * ops.ctx stays valid. */
+    lm_audio_codec_ops_t ops;
+    lm_err_t err = lm_opus_backend_make_ops(&codec->opus_state, &ops);
+    if (err != LM_OK) {
+        return err;
+    }
+    lm_audio_codec_params_t params;
+    memset(&params, 0, sizeof(params));
+    params.kind = LM_AUDIO_CODEC_KIND_OPUS;
+    params.config = *config;
+    params.ops = &ops;
+    params.opus_component_opted_in = true;
+    return lm_audio_codec_init(codec, &params);
 }
 
 lm_err_t lm_audio_codec_encode_frame(

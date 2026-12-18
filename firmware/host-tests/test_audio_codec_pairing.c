@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../components/lm_core/src/lm_opus_backend.h"
 #include "lm_audio_codec.h"
 #include "lm_digit_assets.h"
 #include "lm_digit_prompt.h"
@@ -46,7 +47,9 @@ typedef struct {
     int reset_playback_calls;
     int deinit_calls;
     lm_audio_codec_config_t seen_config;
+    lm_err_t init_err;
     lm_err_t encode_err;
+    lm_err_t decode_err;
     size_t encode_len; /* 0 = report target size */
     size_t decode_samples;
 } fake_opus_t;
@@ -57,7 +60,7 @@ static lm_err_t fake_opus_init(void *ctx,
     fake_opus_t *fake = (fake_opus_t *)ctx;
     fake->init_calls++;
     fake->seen_config = *config;
-    return LM_OK;
+    return fake->init_err;
 }
 
 static lm_err_t fake_opus_encode(void *ctx,
@@ -90,6 +93,10 @@ static lm_err_t fake_opus_decode(void *ctx, const uint8_t *packet,
     fake_opus_t *fake = (fake_opus_t *)ctx;
     (void)packet_len;
     fake->decode_calls++;
+    if (fake->decode_err != LM_OK) {
+        pcm_out[0] = 0x1234; /* module must zeroize on error */
+        return fake->decode_err;
+    }
     for (size_t i = 0; i < LM_AUDIO_FRAME_SAMPLES; i++) {
         pcm_out[i] = (int16_t)packet[0];
     }
@@ -420,6 +427,138 @@ static void test_codec_opus_vtable_bounds_and_zeroize(void)
 
     lm_audio_codec_deinit(&codec);
     CHECK(fake.deinit_calls >= 1);
+}
+
+
+static void test_codec_opus_backend_disabled_and_boundaries(void)
+{
+    /* Frame sizing is exact, not approximate: 16 kHz mono, 20 ms. */
+    CHECK(LM_AUDIO_SAMPLE_RATE_HZ == 16000u);
+    CHECK(LM_AUDIO_CHANNELS == 1u);
+    CHECK(LM_AUDIO_FRAME_MS == 20u);
+    CHECK(LM_AUDIO_FRAME_SAMPLES == 320u);
+    CHECK(LM_AUDIO_FRAME_BYTES == 640u);
+    CHECK(LM_AUDIO_CODEC_OPUS_TARGET_PACKET_BYTES == 60u);
+    CHECK(LM_AUDIO_CODEC_OPUS_MAX_PACKET_BYTES == 1275u);
+
+    /* Built-in backend is disabled by default in this build (no
+     * opt-in macro, no component): availability is false, making
+     * ops refuses and zeroizes both outputs, and the embedded
+     * state in a codec instance stays zero after a refused
+     * built-in init. This is the fail-closed default the ESP-IDF
+     * build ships until docs/opus-backend.md verification passes. */
+    CHECK(!lm_opus_backend_available());
+    CHECK(!lm_audio_codec_opus_component_available());
+    lm_audio_codec_opus_state_t state;
+    memset(&state, 0xA5, sizeof(state));
+    lm_audio_codec_ops_t backend_ops;
+    memset(&backend_ops, 0xA5, sizeof(backend_ops));
+    CHECK(lm_opus_backend_make_ops(&state, &backend_ops) ==
+          LM_ERR_NOT_SUPPORTED);
+    CHECK(all_zero(&state, sizeof(state)));
+    CHECK(all_zero(&backend_ops, sizeof(backend_ops)));
+    CHECK(lm_opus_backend_make_ops(NULL, &backend_ops) ==
+          LM_ERR_INVALID);
+    CHECK(lm_opus_backend_make_ops(&state, NULL) == LM_ERR_INVALID);
+
+    lm_audio_codec_t codec;
+    memset(&codec, 0xA5, sizeof(codec));
+    lm_audio_codec_config_t config = lm_audio_codec_default_config();
+    CHECK(lm_audio_codec_init_opus_builtin(&codec, &config, true) ==
+          LM_ERR_NOT_SUPPORTED);
+    CHECK(!codec.ready && codec.capture_blocked);
+    CHECK(all_zero(&codec.opus_state, sizeof(codec.opus_state)));
+    CHECK(lm_audio_codec_init_opus_builtin(NULL, &config, true) ==
+          LM_ERR_INVALID);
+    CHECK(lm_audio_codec_init_opus_builtin(&codec, NULL, true) ==
+          LM_ERR_INVALID);
+
+    /* Fake backend at the exact boundaries: a maximum-size packet
+     * is legal in both directions (the 60-byte average must never
+     * become a de-facto cap that truncates VBR). */
+    fake_opus_t fake;
+    memset(&fake, 0, sizeof(fake));
+    lm_audio_codec_ops_t ops = fake_ops(&fake);
+    lm_audio_codec_params_t params = opus_params(&ops, true);
+    memset(&codec, 0, sizeof(codec));
+    CHECK(lm_audio_codec_init(&codec, &params) == LM_OK);
+    lm_audio_codec_set_muted(&codec, false);
+    int16_t pcm[LM_AUDIO_FRAME_SAMPLES];
+    memset(pcm, 0x07, sizeof(pcm));
+    uint8_t packet[LM_AUDIO_CODEC_OPUS_MAX_PACKET_BYTES];
+    size_t packet_len = 0;
+    fake.encode_len = LM_AUDIO_CODEC_OPUS_MAX_PACKET_BYTES;
+    CHECK(lm_audio_codec_encode_frame(&codec, pcm, packet,
+                                      sizeof(packet), &packet_len) ==
+          LM_OK);
+    CHECK(packet_len == LM_AUDIO_CODEC_OPUS_MAX_PACKET_BYTES);
+    fake.encode_len = 0;
+    int16_t out[LM_AUDIO_FRAME_SAMPLES];
+    CHECK(lm_audio_codec_decode_frame(
+              &codec, packet, LM_AUDIO_CODEC_OPUS_MAX_PACKET_BYTES,
+              out) == LM_OK);
+
+    /* Mute zeroizes both scratch buffers and resets capture only;
+     * unmute resets nothing and resumes nothing by itself. */
+    memset(codec.scratch_pcm, 0x33, sizeof(codec.scratch_pcm));
+    memset(codec.scratch_packet, 0x33, sizeof(codec.scratch_packet));
+    int capture_resets = fake.reset_capture_calls;
+    int playback_resets = fake.reset_playback_calls;
+    lm_audio_codec_set_muted(&codec, true);
+    CHECK(all_zero(codec.scratch_pcm, sizeof(codec.scratch_pcm)));
+    CHECK(all_zero(codec.scratch_packet, sizeof(codec.scratch_packet)));
+    CHECK(fake.reset_capture_calls == capture_resets + 1);
+    CHECK(fake.reset_playback_calls == playback_resets);
+    lm_audio_codec_set_muted(&codec, false);
+    CHECK(fake.reset_capture_calls == capture_resets + 1);
+    CHECK(fake.reset_playback_calls == playback_resets);
+
+    /* Disconnect zeroizes both scratches, resets both directions,
+     * and stops decode as well as encode until a fresh init. */
+    memset(codec.scratch_pcm, 0x44, sizeof(codec.scratch_pcm));
+    memset(codec.scratch_packet, 0x44, sizeof(codec.scratch_packet));
+    lm_audio_codec_on_disconnect(&codec);
+    CHECK(all_zero(codec.scratch_pcm, sizeof(codec.scratch_pcm)));
+    CHECK(all_zero(codec.scratch_packet, sizeof(codec.scratch_packet)));
+    CHECK(fake.reset_capture_calls == capture_resets + 2);
+    CHECK(fake.reset_playback_calls == playback_resets + 1);
+    CHECK(lm_audio_codec_decode_frame(&codec, packet, 60, out) ==
+          LM_ERR_NOT_SUPPORTED);
+
+    /* Backend decode error propagates, output zeroized, instance
+     * not poisoned (a bad packet is not a lying backend). */
+    CHECK(lm_audio_codec_init(&codec, &params) == LM_OK);
+    fake.decode_err = LM_ERR_CORRUPT;
+    memset(out, 0x22, sizeof(out));
+    CHECK(lm_audio_codec_decode_frame(&codec, packet, 60, out) ==
+          LM_ERR_CORRUPT);
+    CHECK(all_zero(out, sizeof(out)));
+    CHECK(codec.ready);
+    fake.decode_err = LM_OK;
+
+    /* Re-init tears the old backend down exactly once. */
+    int deinit_before = fake.deinit_calls;
+    int init_before = fake.init_calls;
+    CHECK(lm_audio_codec_init(&codec, &params) == LM_OK);
+    CHECK(fake.deinit_calls == deinit_before + 1);
+    CHECK(fake.init_calls == init_before + 1);
+    lm_audio_codec_deinit(&codec);
+    CHECK(fake.deinit_calls == deinit_before + 2);
+    CHECK(all_zero(&codec.opus_state, sizeof(codec.opus_state)));
+
+    /* Backend init failure: no ready instance, no deinit owed for
+     * state that never came up, encode/decode refuse. */
+    fake.init_err = LM_ERR_HW;
+    deinit_before = fake.deinit_calls;
+    CHECK(lm_audio_codec_init(&codec, &params) == LM_ERR_HW);
+    CHECK(!codec.ready && codec.capture_blocked);
+    lm_audio_codec_deinit(&codec);
+    CHECK(fake.deinit_calls == deinit_before);
+    lm_audio_codec_set_muted(&codec, false);
+    CHECK(lm_audio_codec_encode_frame(&codec, pcm, packet,
+                                      sizeof(packet), &packet_len) ==
+          LM_ERR_NOT_SUPPORTED);
+    fake.init_err = LM_OK;
 }
 
 /* ---- pairing gesture -------------------------------------------------- */
@@ -861,6 +1000,7 @@ int lm_test_audio_codec_pairing(void)
     test_codec_opus_fail_closed_selection();
     test_codec_pcm_fallback_and_mute();
     test_codec_opus_vtable_bounds_and_zeroize();
+    test_codec_opus_backend_disabled_and_boundaries();
     test_gesture_extra_long();
     test_gesture_context_refusals();
     test_gesture_long_and_triple();

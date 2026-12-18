@@ -289,6 +289,10 @@ typedef struct {
     int phone_confirmations;
     bool last_phone_confirmed;
     uint32_t last_phone_deadline_ms;
+    int repeat_requests;
+    uint32_t last_repeat_request_id;
+    bool ready_media_negotiated;
+    lm_media_negotiation_result_t ready_media;
     uint8_t confirm_peer_public[32];
     int session_ready;
     bool ready_new_pairing;
@@ -392,8 +396,14 @@ static void record_event(void *ctx, const lm_protocol_event_t *event)
                sizeof(log->pairing_code));
         memcpy(log->confirm_peer_public, event->peer_public, 32);
         break;
+    case LM_PROTOCOL_EVENT_PAIRING_REPEAT_REQUESTED:
+        log->repeat_requests++;
+        log->last_repeat_request_id = event->pairing_repeat_request_id;
+        break;
     case LM_PROTOCOL_EVENT_SESSION_READY:
         log->session_ready++;
+        log->ready_media_negotiated = event->media_negotiated;
+        log->ready_media = event->media_negotiation;
         log->ready_new_pairing = event->new_pairing;
         memcpy(log->ready_peer_public, event->peer_public, 32);
         log->ready_max_frame = event->max_frame_bytes;
@@ -453,6 +463,21 @@ static void fixture_init(fixture_t *f, bool paired)
     config.capabilities = k_capabilities;
     config.capability_count = 4;
     config.pairing_method = "numeric_comparison";
+    config.local_media_caps.version = LM_MEDIA_NEGOTIATION_VERSION;
+    config.local_media_caps.photo_count = 2;
+    config.local_media_caps.photo[0].codec = LM_MEDIA_CODEC_PNG;
+    config.local_media_caps.photo[0].max_width = 1920;
+    config.local_media_caps.photo[0].max_height = 1440;
+    config.local_media_caps.photo[0].max_bytes = 4194304;
+    config.local_media_caps.photo[1].codec = LM_MEDIA_CODEC_JPEG;
+    config.local_media_caps.photo[1].max_width = 1920;
+    config.local_media_caps.photo[1].max_height = 1440;
+    config.local_media_caps.photo[1].max_bytes = 2097152;
+    config.local_media_caps.audio_count = 1;
+    config.local_media_caps.audio[0].codec = LM_MEDIA_CODEC_OPUS;
+    config.local_media_caps.audio[0].sample_rate_hz = 16000;
+    config.local_media_caps.audio[0].channels = 1;
+    config.local_media_caps.audio[0].bitrate_bps = 24000;
     config.on_event = record_event;
     config.event_ctx = &f->events;
     CHECK(lm_protocol_init(&f->proto, &config) == LM_OK);
@@ -520,24 +545,44 @@ static lm_err_t phone_send_plaintext(fixture_t *f, lm_msg_type_t type,
                                 f->phone.wire, wire_len, f->now_ms);
 }
 
-static lm_err_t phone_hello_response(fixture_t *f, bool pairing_required,
-                                     uint32_t max_frame, uint32_t max_chunk)
+/* Phone caps: jpeg only (glasses prefer png -> reported fallback),
+ * opus at 16k (glasses offer 24k -> reported caps reduction). */
+static const char k_phone_caps[] =
+    "{\"version\":1,\"photo\":[{\"codec\":\"jpeg\",\"maxWidth\":1920,"
+    "\"maxHeight\":1440,\"maxBytes\":2097152}],\"audio\":[{\"codec\":"
+    "\"opus\",\"sampleRateHz\":16000,\"channels\":1,\"bitrateBps\":"
+    "16000}]}";
+
+static lm_err_t phone_hello_response_caps(fixture_t *f,
+                                          bool pairing_required,
+                                          uint32_t max_frame,
+                                          uint32_t max_chunk,
+                                          const char *caps_json)
 {
-    char payload[512];
+    char payload[1024];
     (void)snprintf(payload, sizeof(payload),
                    "{\"selectedVersion\":2,\"appVersion\":\"0.1.0\","
                    "\"capabilities\":[\"photo\",\"remember\"],"
                    "\"pairingRequired\":%s,\"maxFrameBytes\":%lu,"
-                   "\"maxChunkBytes\":%lu}",
+                   "\"maxChunkBytes\":%lu,\"mediaCaps\":%s}",
                    pairing_required ? "true" : "false",
-                   (unsigned long)max_frame, (unsigned long)max_chunk);
+                   (unsigned long)max_frame, (unsigned long)max_chunk,
+                   caps_json);
     return phone_send_plaintext(f, LM_MSG_HELLO_RESPONSE, 1, 0, payload);
 }
 
-static lm_err_t phone_pairing_response(fixture_t *f, bool accepted,
-                                       uint32_t session_id)
+static lm_err_t phone_hello_response(fixture_t *f, bool pairing_required,
+                                     uint32_t max_frame, uint32_t max_chunk)
 {
-    char payload[768];
+    return phone_hello_response_caps(f, pairing_required, max_frame,
+                                     max_chunk, k_phone_caps);
+}
+
+static lm_err_t phone_pairing_response_caps(fixture_t *f, bool accepted,
+                                            uint32_t session_id,
+                                            const char *caps_json)
+{
+    char payload[1280];
     if (accepted) {
         char public_hex[65];
         char fingerprint_hex[65];
@@ -547,15 +592,23 @@ static lm_err_t phone_pairing_response(fixture_t *f, bool accepted,
                        "{\"accepted\":true,\"sessionId\":%lu,"
                        "\"phonePublicKeyHex\":\"%s\","
                        "\"phoneFingerprintHex\":\"%s\","
-                       "\"keyAlgorithm\":\"ed25519\"}",
+                       "\"keyAlgorithm\":\"ed25519\","
+                       "\"mediaCaps\":%s}",
                        (unsigned long)session_id, public_hex,
-                       fingerprint_hex);
+                       fingerprint_hex, caps_json);
     } else {
         (void)snprintf(payload, sizeof(payload),
                        "{\"accepted\":false,\"sessionId\":0,"
                        "\"reason\":\"user_rejected\"}");
     }
     return phone_send_plaintext(f, LM_MSG_PAIRING_RESPONSE, 1, 0, payload);
+}
+
+static lm_err_t phone_pairing_response(fixture_t *f, bool accepted,
+                                       uint32_t session_id)
+{
+    return phone_pairing_response_caps(f, accepted, session_id,
+                                       k_phone_caps);
 }
 
 static void phone_begin_handshake(fixture_t *f, uint32_t session_id)
@@ -1336,13 +1389,13 @@ static void test_pairing_response_rejected_and_bad_fingerprint(void)
     char wrong_fingerprint_hex[65];
     to_hex(LM_VECTOR_PHONE_IDENTITY_PUBLIC, 32, public_hex);
     to_hex(LM_VECTOR_GLASSES_FINGERPRINT, 32, wrong_fingerprint_hex);
-    char payload[768];
+    char payload[1280];
     (void)snprintf(payload, sizeof(payload),
                    "{\"accepted\":true,\"sessionId\":77,"
                    "\"phonePublicKeyHex\":\"%s\","
                    "\"phoneFingerprintHex\":\"%s\","
-                   "\"keyAlgorithm\":\"ed25519\"}",
-                   public_hex, wrong_fingerprint_hex);
+                   "\"keyAlgorithm\":\"ed25519\",\"mediaCaps\":%s}",
+                   public_hex, wrong_fingerprint_hex, k_phone_caps);
     CHECK(phone_send_plaintext(&f, LM_MSG_PAIRING_RESPONSE, 1, 0,
                                payload) == LM_ERR_AUTH_FAILED);
     CHECK(f.events.last_end_reason == LM_PROTOCOL_END_AUTH_FAILED);
@@ -1761,8 +1814,170 @@ static void test_init_validation(void)
     CHECK(lm_protocol_init(&f.proto, &config) ==
           LM_ERR_INVALID); /* reflected identity */
     config.has_peer = false;
+    /* No media caps: init must refuse (absent caps never default). */
+    CHECK(lm_protocol_init(&f.proto, &config) == LM_ERR_INVALID);
+    config.local_media_caps.version = LM_MEDIA_NEGOTIATION_VERSION;
+    config.local_media_caps.photo_count = 1;
+    config.local_media_caps.photo[0].codec = LM_MEDIA_CODEC_JPEG;
+    config.local_media_caps.photo[0].max_width = 1920;
+    config.local_media_caps.photo[0].max_height = 1440;
+    config.local_media_caps.photo[0].max_bytes = 2097152;
     CHECK(lm_protocol_init(&f.proto, &config) == LM_OK);
     CHECK(lm_protocol_state(&f.proto) == LM_PROTOCOL_STATE_IDLE);
+}
+
+/* Phone-side D3 repeat request. Same binding values as the
+ * confirmation helper; digest domain/words differ. */
+static lm_err_t phone_send_pairing_repeat(fixture_t *f, uint32_t request_id,
+                                          bool bad_digest)
+{
+    uint32_t session_id = f->phone.session_id;
+    uint32_t expires_in_ms = 30000;
+    uint8_t input[sizeof(LM_PROTOCOL_PAIRING_REPEAT_REQUEST_DOMAIN) - 1 +
+                  12 + 128];
+    uint8_t *p = input;
+    size_t domain_len = strlen(LM_PROTOCOL_PAIRING_REPEAT_REQUEST_DOMAIN);
+    memcpy(p, LM_PROTOCOL_PAIRING_REPEAT_REQUEST_DOMAIN, domain_len);
+    p += domain_len;
+    const uint32_t words[3] = {session_id, request_id, expires_in_ms};
+    for (size_t i = 0; i < 3; i++) {
+        *p++ = (uint8_t)(words[i] >> 24);
+        *p++ = (uint8_t)(words[i] >> 16);
+        *p++ = (uint8_t)(words[i] >> 8);
+        *p++ = (uint8_t)words[i];
+    }
+    memcpy(p, f->phone.handshake.peer_fingerprint, 32);
+    p += 32;
+    memcpy(p, f->phone.handshake.local_fingerprint, 32);
+    p += 32;
+    memcpy(p, f->phone.handshake.peer_ephemeral_public, 32);
+    p += 32;
+    memcpy(p, f->phone.handshake.local_ephemeral_public, 32);
+    p += 32;
+    CHECK((size_t)(p - input) == sizeof(input));
+    uint8_t digest[32];
+    CHECK(k_openssl_ops.sha256(NULL, input, sizeof(input), digest) ==
+          LM_OK);
+    if (bad_digest) {
+        digest[0] ^= 0x01;
+    }
+    char glasses_fp_hex[65];
+    char phone_fp_hex[65];
+    char glasses_eph_hex[65];
+    char phone_eph_hex[65];
+    char digest_hex[65];
+    to_hex(f->phone.handshake.peer_fingerprint, 32, glasses_fp_hex);
+    to_hex(f->phone.handshake.local_fingerprint, 32, phone_fp_hex);
+    to_hex(f->phone.handshake.peer_ephemeral_public, 32, glasses_eph_hex);
+    to_hex(f->phone.handshake.local_ephemeral_public, 32, phone_eph_hex);
+    to_hex(digest, 32, digest_hex);
+    char payload[1024];
+    (void)snprintf(
+        payload, sizeof(payload),
+        "{\"sessionId\":%lu,\"requestId\":%lu,"
+        "\"glassesFingerprintHex\":\"%s\","
+        "\"phoneFingerprintHex\":\"%s\","
+        "\"glassesEphemeralPublicKeyHex\":\"%s\","
+        "\"phoneEphemeralPublicKeyHex\":\"%s\","
+        "\"expiresInMs\":%lu,\"requestDigestHex\":\"%s\"}",
+        (unsigned long)session_id, (unsigned long)request_id,
+        glasses_fp_hex, phone_fp_hex, glasses_eph_hex, phone_eph_hex,
+        (unsigned long)expires_in_ms, digest_hex);
+    return phone_send_plaintext(f, LM_MSG_PAIRING_REPEAT_REQUEST, 1, 0,
+                                payload);
+}
+
+static void test_pairing_repeat_request(void)
+{
+    static fixture_t f;
+    fixture_init(&f, false);
+    drive_pairing_to_awaiting_confirmation(&f, 0x11223344u);
+    /* Presented at now=1000: an immediate repeat is too soon, replays
+     * nothing, and leaves the attempt alive. */
+    CHECK(phone_send_pairing_repeat(&f, 1, false) == LM_ERR_INVALID);
+    CHECK(f.events.repeat_requests == 0);
+    CHECK(lm_protocol_state(&f.proto) ==
+          LM_PROTOCOL_STATE_AWAITING_CONFIRMATION);
+    /* Bad digest at a valid time: still nothing, attempt alive. */
+    f.now_ms = 2000;
+    CHECK(phone_send_pairing_repeat(&f, 1, true) == LM_ERR_INVALID);
+    CHECK(f.events.repeat_requests == 0);
+    /* Valid repeat 1, then duplicate ordinal and too-soon repeat 2. */
+    CHECK(phone_send_pairing_repeat(&f, 1, false) == LM_OK);
+    CHECK(f.events.repeat_requests == 1 &&
+          f.events.last_repeat_request_id == 1);
+    f.now_ms = 3000;
+    CHECK(phone_send_pairing_repeat(&f, 1, false) == LM_ERR_INVALID);
+    CHECK(f.events.repeat_requests == 1);
+    CHECK(phone_send_pairing_repeat(&f, 2, false) == LM_OK);
+    CHECK(f.events.repeat_requests == 2 &&
+          f.events.last_repeat_request_id == 2);
+    /* Owner decision still works after repeats. */
+    phone_confirmation_opts_t opts = confirmation_opts(true);
+    f.now_ms = 4000;
+    CHECK(phone_send_pairing_confirmation(&f, &opts) == LM_OK);
+    CHECK(f.events.phone_confirmations == 1);
+    /* No repeat after the phone decision. */
+    f.now_ms = 5000;
+    CHECK(phone_send_pairing_repeat(&f, 2, false) == LM_ERR_INVALID);
+    CHECK(f.events.repeat_requests == 2);
+}
+
+static void test_media_caps_wire(void)
+{
+    static fixture_t f;
+    /* Negotiated selection is reported, never silently downgraded:
+     * png preferred but unavailable, opus caps reduced. */
+    fixture_init(&f, true);
+    CHECK(lm_protocol_on_link_encrypted(&f.proto, f.now_ms) == LM_OK);
+    CHECK(pop_glasses_type(&f) == LM_MSG_HELLO_REQUEST);
+    lm_media_negotiation_result_t result;
+    CHECK(!lm_protocol_media_negotiation(&f.proto, &result));
+    CHECK(phone_hello_response(&f, false, 16384, 8192) == LM_OK);
+    CHECK(lm_protocol_media_negotiation(&f.proto, &result));
+    CHECK(result.by_kind[LM_MEDIA_KIND_PHOTO].selected &&
+          result.by_kind[LM_MEDIA_KIND_PHOTO].codec ==
+              LM_MEDIA_CODEC_JPEG &&
+          result.by_kind[LM_MEDIA_KIND_PHOTO].preference_rank == 1 &&
+          result.by_kind[LM_MEDIA_KIND_PHOTO].preferred_unavailable ==
+              1);
+    CHECK(result.by_kind[LM_MEDIA_KIND_AUDIO].selected &&
+          result.by_kind[LM_MEDIA_KIND_AUDIO].caps_reduced &&
+          result.by_kind[LM_MEDIA_KIND_AUDIO].caps.bitrate_bps == 16000);
+    CHECK(!result.by_kind[LM_MEDIA_KIND_VIDEO].selected);
+
+    /* No common codec: teardown, no session. */
+    fixture_init(&f, true);
+    CHECK(lm_protocol_on_link_encrypted(&f.proto, f.now_ms) == LM_OK);
+    CHECK(pop_glasses_type(&f) == LM_MSG_HELLO_REQUEST);
+    static const char no_common_caps[] =
+        "{\"version\":1,\"audio\":[{\"codec\":\"pcm-wav\","
+        "\"sampleRateHz\":16000,\"channels\":1,\"bitsPerSample\":16}]}";
+    CHECK(phone_hello_response_caps(&f, false, 16384, 8192,
+                                    no_common_caps) ==
+          LM_ERR_NOT_SUPPORTED);
+    CHECK(lm_protocol_state(&f.proto) == LM_PROTOCOL_STATE_TEARDOWN);
+    CHECK(f.events.session_ready == 0);
+    CHECK(!lm_protocol_media_negotiation(&f.proto, &result));
+
+    /* Caps changed between hello and pairing: teardown. */
+    fixture_init(&f, false);
+    CHECK(lm_protocol_open_pairing_window(&f.proto, f.now_ms, 60000) ==
+          LM_OK);
+    CHECK(lm_protocol_on_link_encrypted(&f.proto, f.now_ms) == LM_OK);
+    CHECK(pop_glasses_type(&f) == LM_MSG_HELLO_REQUEST);
+    CHECK(phone_hello_response(&f, true, 16384, 8192) == LM_OK);
+    CHECK(pop_glasses_type(&f) == LM_MSG_PAIRING_REQUEST);
+    phone_begin_handshake(&f, 0x55667788u);
+    static const char changed_caps[] =
+        "{\"version\":1,\"photo\":[{\"codec\":\"jpeg\",\"maxWidth\":1280,"
+        "\"maxHeight\":960,\"maxBytes\":1048576}],\"audio\":[{\"codec\":"
+        "\"opus\",\"sampleRateHz\":16000,\"channels\":1,\"bitrateBps\":"
+        "16000}]}";
+    CHECK(phone_pairing_response_caps(&f, true, 0x55667788u,
+                                      changed_caps) == LM_ERR_INVALID);
+    CHECK(lm_protocol_state(&f.proto) == LM_PROTOCOL_STATE_TEARDOWN);
+    CHECK(f.events.session_ready == 0);
 }
 
 int main(void)
@@ -1788,6 +2003,8 @@ int main(void)
     test_peer_disconnect_and_local_disconnect();
     test_malformed_frames_tear_down();
     test_init_validation();
+    test_pairing_repeat_request();
+    test_media_caps_wire();
     printf("protocol-layer (OpenSSL test backend): %d checks, %d "
            "failures\n",
            g_checks, g_failures);

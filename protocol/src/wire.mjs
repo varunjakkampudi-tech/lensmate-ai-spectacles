@@ -177,6 +177,26 @@ export function encodePairingConfirmationFrame(payload, sequence) {
 }
 
 /**
+ * Encode the phone's D3 pairing_repeat_request as a version 1
+ * bootstrap frame. Prefer PhonePairingSender (./pairing-sender.mjs),
+ * which computes the request digest and enforces the explicit
+ * owner-tap, repeat-cap, rate, and deadline rules; this helper only
+ * frames an already-built payload. The glasses replay the code
+ * only through the private glasses speaker, never the phone
+ * speaker, and replay nothing on a duplicate/expired/over-cap
+ * request.
+ */
+export function encodePairingRepeatRequestFrame(payload, sequence) {
+  return encodeFrame({
+    type: "pairing_repeat_request",
+    version: BOOTSTRAP_PROTOCOL_VERSION,
+    sessionId: 0,
+    sequence,
+    payload,
+  });
+}
+
+/**
  * Build the exact outer sealed_frame header for a plaintext length and
  * sequence. SessionCrypto authenticates these bytes as AAD, and
  * encodeFrame must reproduce them byte-for-byte (asserted in

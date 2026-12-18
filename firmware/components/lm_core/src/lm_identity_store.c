@@ -24,7 +24,11 @@ enum {
     OFF_SEED = 8,
     OFF_LOCAL_PUBLIC = 40,
     OFF_PEER_PUBLIC = 72,
-    OFF_CRC = 104 /* CRC32 of bytes [0, OFF_CRC), big-endian */
+    /* v2 failure accounting (u32 BE each), before the CRC. */
+    OFF_PAIRING_FAILURE_COUNT = 104,
+    OFF_PAIRING_LOCKOUT_REMAINING_MS = 108,
+    OFF_CRC = 112,   /* v2 CRC32 of bytes [0, OFF_CRC), big-endian */
+    OFF_CRC_V1 = 104 /* v1 CRC offset (no failure fields) */
 };
 
 /* Best-effort secure zeroization (volatile writes, not elided).
@@ -68,6 +72,10 @@ static bool record_shape_valid(const lm_identity_record_t *record)
         all_zero(record->local_public, sizeof(record->local_public))) {
         return false; /* zero key material is a bug or an erased record */
     }
+    if (record->pairing_lockout_remaining_ms >
+        LM_IDENTITY_MAX_PAIRING_LOCKOUT_MS) {
+        return false; /* above the D4 cap: corrupt, never honoured */
+    }
     if (record->has_peer) {
         if (all_zero(record->peer_public, sizeof(record->peer_public))) {
             return false;
@@ -96,6 +104,19 @@ static void serialize(const lm_identity_record_t *record,
         memcpy(out + OFF_PEER_PUBLIC, record->peer_public,
                sizeof(record->peer_public));
     }
+    uint32_t failure_count = record->pairing_failure_count;
+    uint32_t lockout_remaining = record->pairing_lockout_remaining_ms;
+    out[OFF_PAIRING_FAILURE_COUNT] = (uint8_t)(failure_count >> 24);
+    out[OFF_PAIRING_FAILURE_COUNT + 1] = (uint8_t)(failure_count >> 16);
+    out[OFF_PAIRING_FAILURE_COUNT + 2] = (uint8_t)(failure_count >> 8);
+    out[OFF_PAIRING_FAILURE_COUNT + 3] = (uint8_t)failure_count;
+    out[OFF_PAIRING_LOCKOUT_REMAINING_MS] =
+        (uint8_t)(lockout_remaining >> 24);
+    out[OFF_PAIRING_LOCKOUT_REMAINING_MS + 1] =
+        (uint8_t)(lockout_remaining >> 16);
+    out[OFF_PAIRING_LOCKOUT_REMAINING_MS + 2] =
+        (uint8_t)(lockout_remaining >> 8);
+    out[OFF_PAIRING_LOCKOUT_REMAINING_MS + 3] = (uint8_t)lockout_remaining;
     uint32_t crc = lm_crc32(out, OFF_CRC);
     out[OFF_CRC] = (uint8_t)(crc >> 24);
     out[OFF_CRC + 1] = (uint8_t)(crc >> 16);
@@ -104,23 +125,30 @@ static void serialize(const lm_identity_record_t *record,
 }
 
 /* Parse into *record_out (zeroized first). Any inconsistency is
- * LM_ERR_CORRUPT and leaves the output zeroized. */
+ * LM_ERR_CORRUPT and leaves the output zeroized. A v1 record loads
+ * with failure fields 0 (migration source); loading never rewrites
+ * storage, so a v1 record on plaintext bench storage is never
+ * silently rewritten -- migration is an explicit save. */
 static lm_err_t deserialize(const uint8_t *buf, size_t len,
                             lm_identity_record_t *record_out)
 {
     lm_identity_record_zeroize(record_out);
-    if (len != LM_IDENTITY_RECORD_BYTES ||
+    bool is_v1 = len == LM_IDENTITY_RECORD_V1_BYTES &&
+                 buf[OFF_VERSION] == 1u;
+    bool is_v2 = len == LM_IDENTITY_RECORD_BYTES &&
+                 buf[OFF_VERSION] == LM_IDENTITY_RECORD_VERSION;
+    if ((!is_v1 && !is_v2) ||
         memcmp(buf + OFF_MAGIC, k_magic, sizeof(k_magic)) != 0 ||
-        buf[OFF_VERSION] != LM_IDENTITY_RECORD_VERSION ||
         (buf[OFF_FLAGS] & (uint8_t)~FLAGS_KNOWN) != 0 ||
         buf[OFF_RESERVED] != 0 || buf[OFF_RESERVED + 1] != 0) {
         return LM_ERR_CORRUPT;
     }
-    uint32_t stored_crc = ((uint32_t)buf[OFF_CRC] << 24) |
-                          ((uint32_t)buf[OFF_CRC + 1] << 16) |
-                          ((uint32_t)buf[OFF_CRC + 2] << 8) |
-                          (uint32_t)buf[OFF_CRC + 3];
-    if (lm_crc32(buf, OFF_CRC) != stored_crc) {
+    size_t crc_off = is_v1 ? OFF_CRC_V1 : OFF_CRC;
+    uint32_t stored_crc = ((uint32_t)buf[crc_off] << 24) |
+                          ((uint32_t)buf[crc_off + 1] << 16) |
+                          ((uint32_t)buf[crc_off + 2] << 8) |
+                          (uint32_t)buf[crc_off + 3];
+    if (lm_crc32(buf, crc_off) != stored_crc) {
         return LM_ERR_CORRUPT;
     }
     record_out->has_local = (buf[OFF_FLAGS] & FLAG_HAS_LOCAL) != 0;
@@ -136,6 +164,18 @@ static lm_err_t deserialize(const uint8_t *buf, size_t len,
         /* Peer bytes present but flag clear: inconsistent record. */
         lm_identity_record_zeroize(record_out);
         return LM_ERR_CORRUPT;
+    }
+    if (is_v2) {
+        record_out->pairing_failure_count =
+            ((uint32_t)buf[OFF_PAIRING_FAILURE_COUNT] << 24) |
+            ((uint32_t)buf[OFF_PAIRING_FAILURE_COUNT + 1] << 16) |
+            ((uint32_t)buf[OFF_PAIRING_FAILURE_COUNT + 2] << 8) |
+            (uint32_t)buf[OFF_PAIRING_FAILURE_COUNT + 3];
+        record_out->pairing_lockout_remaining_ms =
+            ((uint32_t)buf[OFF_PAIRING_LOCKOUT_REMAINING_MS] << 24) |
+            ((uint32_t)buf[OFF_PAIRING_LOCKOUT_REMAINING_MS + 1] << 16) |
+            ((uint32_t)buf[OFF_PAIRING_LOCKOUT_REMAINING_MS + 2] << 8) |
+            (uint32_t)buf[OFF_PAIRING_LOCKOUT_REMAINING_MS + 3];
     }
     if (!record_shape_valid(record_out)) {
         lm_identity_record_zeroize(record_out);
@@ -248,6 +288,76 @@ lm_err_t lm_identity_store_set_peer(const lm_identity_store_t *store,
     }
     memcpy(record.peer_public, peer_public, sizeof(record.peer_public));
     record.has_peer = true;
+    err = lm_identity_store_save(store, &record);
+    lm_identity_record_zeroize(&record);
+    return err;
+}
+
+lm_err_t lm_identity_store_migrate(const lm_identity_store_t *store)
+{
+    lm_identity_record_t record;
+    lm_err_t err = lm_identity_store_load(store, &record);
+    if (err != LM_OK) {
+        return err; /* NOT_FOUND / CORRUPT: nothing written */
+    }
+    /* Explicit save: v2 bytes, same no-silent-plaintext rule. */
+    err = lm_identity_store_save(store, &record);
+    lm_identity_record_zeroize(&record);
+    return err;
+}
+
+lm_err_t lm_identity_store_record_pairing_failure(
+    const lm_identity_store_t *store, uint32_t failure_count,
+    uint32_t lockout_remaining_ms)
+{
+    if (lockout_remaining_ms > LM_IDENTITY_MAX_PAIRING_LOCKOUT_MS) {
+        return LM_ERR_INVALID;
+    }
+    lm_identity_record_t record;
+    lm_err_t err = lm_identity_store_load(store, &record);
+    if (err != LM_OK) {
+        return err;
+    }
+    record.pairing_failure_count = failure_count;
+    record.pairing_lockout_remaining_ms = lockout_remaining_ms;
+    err = lm_identity_store_save(store, &record);
+    lm_identity_record_zeroize(&record);
+    return err;
+}
+
+lm_err_t lm_identity_store_clear_pairing_failures(
+    const lm_identity_store_t *store)
+{
+    lm_identity_record_t record;
+    lm_err_t err = lm_identity_store_load(store, &record);
+    if (err != LM_OK) {
+        return err;
+    }
+    if (record.pairing_failure_count == 0 &&
+        record.pairing_lockout_remaining_ms == 0) {
+        lm_identity_record_zeroize(&record);
+        return LM_OK;
+    }
+    record.pairing_failure_count = 0;
+    record.pairing_lockout_remaining_ms = 0;
+    err = lm_identity_store_save(store, &record);
+    lm_identity_record_zeroize(&record);
+    return err;
+}
+
+lm_err_t lm_identity_store_mark_pairing_lockout_served(
+    const lm_identity_store_t *store)
+{
+    lm_identity_record_t record;
+    lm_err_t err = lm_identity_store_load(store, &record);
+    if (err != LM_OK) {
+        return err;
+    }
+    if (record.pairing_lockout_remaining_ms == 0) {
+        lm_identity_record_zeroize(&record);
+        return LM_OK;
+    }
+    record.pairing_lockout_remaining_ms = 0; /* count preserved */
     err = lm_identity_store_save(store, &record);
     lm_identity_record_zeroize(&record);
     return err;

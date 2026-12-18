@@ -42,7 +42,19 @@ check_absent "LM_IDENTITY_ALLOW_PLAINTEXT_BENCH defined in config" \
     'LM_IDENTITY_ALLOW_PLAINTEXT_BENCH' "$FW_DIR/sdkconfig.defaults" \
     "$FW_DIR/CMakeLists.txt" "$FW_DIR/main/CMakeLists.txt" \
     "$FW_DIR/components/lm_core/CMakeLists.txt"
+# Opus backend stays disabled by default: LM_OPUS_USE_COMPONENT must
+# not be defined in committed config until a verified, pinned ESP-IDF
+# component lands in idf_component.yml (docs/opus-backend.md). The
+# host system-libopus test binary opts in on its own command line,
+# which is not committed config and not checked here.
+# (Definition forms only: comments naming the macro to explain why it
+# is absent are expected and must not trip this.)
+check_absent "LM_OPUS_USE_COMPONENT defined in config" \
+    '(-D|#define[[:space:]]+)LM_OPUS_USE_COMPONENT|LM_OPUS_USE_COMPONENT[[:space:]]*=' "$FW_DIR/sdkconfig.defaults" \
+    "$FW_DIR/CMakeLists.txt" "$FW_DIR/main/CMakeLists.txt" \
+    "$FW_DIR/components/lm_core/CMakeLists.txt" \
+    "$FW_DIR/components/lm_core/idf_component.yml"
 if [ "$fail" -ne 0 ]; then exit 1; fi
 echo "OK: firmware safety invariants hold (no PDM mic, no capture light,"
 echo "    no media partition, no forced-connected/plaintext-identity"
-echo "    bench macros in committed config)"
+echo "    bench macros in committed config, Opus backend disabled)"

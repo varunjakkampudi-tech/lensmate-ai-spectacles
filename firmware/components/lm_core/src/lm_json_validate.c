@@ -1,5 +1,6 @@
 #include "lm_json_validate.h"
 
+#include <stddef.h>
 #include <string.h>
 
 /*
@@ -228,6 +229,9 @@ static bool scan_literal(scan_t *s, const char *word)
     return true;
 }
 
+static bool strings_equal(const uint8_t *a, size_t a_len, const uint8_t *b,
+                          size_t b_len);
+
 /* Scan one complete JSON value, recording its kind and span (quotes /
  * brackets included). Nested values are scanned only to prove the
  * payload is well-formed; every valid field is a scalar or a flat
@@ -250,6 +254,14 @@ static bool scan_value(scan_t *s, unsigned depth, vkind_t *kind_out,
     } else if (c == '{') {
         kind = V_OBJECT;
         s->pos++;
+        /* Duplicate keys are invalid JSON at every object level
+         * (mediaCaps and its offer objects included), decoded, so an
+         * escaped spelling of an earlier key is the same key --
+         * matching the JS codec. Bounded: no valid nested object has
+         * anywhere near 64 members. */
+        size_t key_offs[64];
+        size_t key_lens[64];
+        size_t key_count = 0;
         scan_skip_ws(s);
         if (!scan_consume(s, '}')) {
             for (;;) {
@@ -258,6 +270,18 @@ static bool scan_value(scan_t *s, unsigned depth, vkind_t *kind_out,
                 if (!scan_string(s, &key_off, &key_len)) {
                     return false;
                 }
+                if (key_count >= 64) {
+                    return false;
+                }
+                for (size_t i = 0; i < key_count; i++) {
+                    if (strings_equal(s->p + key_offs[i], key_lens[i],
+                                      s->p + key_off, key_len)) {
+                        return false;
+                    }
+                }
+                key_offs[key_count] = key_off;
+                key_lens[key_count] = key_len;
+                key_count++;
                 scan_skip_ws(s);
                 if (!scan_consume(s, ':')) {
                     return false;
@@ -1271,13 +1295,317 @@ static bool check_resume_fields(validator_ctx_t *ctx)
     return true;
 }
 
+/* ------------------------------------------------------- media caps */
+/*
+ * mediaCaps (hello/pairing): the one nested object in the protocol.
+ * Parsed strictly into lm_media_caps_t: unknown kind/codec/field,
+ * duplicate codec offers, missing or irrelevant cap fields, empty or
+ * oversize offer lists, a version other than the current one, and
+ * out-of-bounds caps all fail closed (bounds via
+ * lm_media_caps_validate, the same table as media/negotiation.mjs).
+ * Duplicate keys at this level -- and inside each offer object --
+ * were already rejected as invalid JSON by the phase-1 scan, exactly
+ * like the JS codec. Absent caps are never defaulted: hello and
+ * pairing require the field, a rejected pairing_response forbids it.
+ */
+
+typedef struct {
+    const uint8_t *key; /* decoded-compare raw contents span */
+    size_t key_len;
+    vkind_t kind;
+    size_t val_off;
+    size_t val_len;
+} member_t;
+
+/* Members of one already-scanned object span. Defensive: returns
+ * false on any surprise or more than max_members members. */
+static bool parse_members(const uint8_t *payload, size_t off, size_t len,
+                          member_t *members, size_t max_members,
+                          size_t *count_out)
+{
+    scan_t s = {payload, off + len, off};
+    size_t count = 0;
+    scan_skip_ws(&s);
+    if (!scan_consume(&s, '{')) {
+        return false;
+    }
+    scan_skip_ws(&s);
+    if (scan_consume(&s, '}')) {
+        *count_out = 0;
+        return true;
+    }
+    for (;;) {
+        size_t key_off, key_len;
+        scan_skip_ws(&s);
+        if (!scan_string(&s, &key_off, &key_len)) {
+            return false;
+        }
+        scan_skip_ws(&s);
+        if (!scan_consume(&s, ':')) {
+            return false;
+        }
+        scan_skip_ws(&s);
+        vkind_t kind;
+        size_t val_off, val_len;
+        if (!scan_value(&s, 3, &kind, &val_off, &val_len)) {
+            return false;
+        }
+        if (count >= max_members) {
+            return false;
+        }
+        members[count].key = payload + key_off;
+        members[count].key_len = key_len;
+        members[count].kind = kind;
+        members[count].val_off = val_off;
+        members[count].val_len = val_len;
+        count++;
+        scan_skip_ws(&s);
+        if (scan_consume(&s, '}')) {
+            break;
+        }
+        if (!scan_consume(&s, ',')) {
+            return false;
+        }
+    }
+    *count_out = count;
+    return true;
+}
+
+static const member_t *find_member(const member_t *members, size_t count,
+                                   const char *name)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (string_equals(members[i].key, members[i].key_len, name)) {
+            return &members[i];
+        }
+    }
+    return NULL;
+}
+
+static bool member_int(const uint8_t *payload, const member_t *member,
+                       int64_t min, int64_t max, uint32_t *out)
+{
+    int64_t parsed = 0;
+    if (member == NULL || member->kind != V_NUMBER ||
+        !num_as_int64_in_range(payload + member->val_off, member->val_len,
+                               min, max, &parsed)) {
+        return false;
+    }
+    *out = (uint32_t)parsed;
+    return true;
+}
+
+/* Exact cap fields per codec, mirroring MEDIA_CAP_FIELDS in
+ * protocol/src/codec.mjs. */
+typedef struct {
+    const char *name;
+    size_t offset; /* uint32_t field offset in lm_media_offer_t */
+} cap_field_t;
+
+#define CAP_FIELD(name_, member_)                                          \
+    {name_, offsetof(lm_media_offer_t, member_)}
+static const cap_field_t CAP_FIELDS_PHOTO[] = {
+    CAP_FIELD("maxWidth", max_width), CAP_FIELD("maxHeight", max_height),
+    CAP_FIELD("maxBytes", max_bytes)};
+static const cap_field_t CAP_FIELDS_VIDEO[] = {
+    CAP_FIELD("maxWidth", max_width), CAP_FIELD("maxHeight", max_height),
+    CAP_FIELD("maxFps", max_fps),
+    CAP_FIELD("maxDurationMs", max_duration_ms),
+    CAP_FIELD("maxBitrateBps", max_bitrate_bps),
+    CAP_FIELD("maxBytes", max_bytes)};
+static const cap_field_t CAP_FIELDS_OPUS[] = {
+    CAP_FIELD("sampleRateHz", sample_rate_hz),
+    CAP_FIELD("bitrateBps", bitrate_bps)};
+static const cap_field_t CAP_FIELDS_PCM[] = {
+    CAP_FIELD("sampleRateHz", sample_rate_hz)};
+
+static bool parse_media_offer(const uint8_t *payload, size_t off, size_t len,
+                              lm_media_kind_t kind, lm_media_offer_t *out)
+{
+    member_t members[8];
+    size_t count = 0;
+    if (!parse_members(payload, off, len, members, ENUM_COUNT(members),
+                       &count)) {
+        return false;
+    }
+    const member_t *codec_member = find_member(members, count, "codec");
+    if (codec_member == NULL || codec_member->kind != V_STRING) {
+        return false;
+    }
+    const uint8_t *raw;
+    size_t raw_len;
+    string_contents(payload, codec_member->val_off, codec_member->val_len,
+                    &raw, &raw_len);
+    lm_media_codec_t codec = LM_MEDIA_CODEC_NONE;
+    const cap_field_t *fields = NULL;
+    size_t field_count = 0;
+    bool has_channels = false;
+    bool has_bits = false;
+    if (kind == LM_MEDIA_KIND_PHOTO &&
+        (string_equals(raw, raw_len, "jpeg") ||
+         string_equals(raw, raw_len, "png"))) {
+        codec = string_equals(raw, raw_len, "jpeg") ? LM_MEDIA_CODEC_JPEG
+                                                    : LM_MEDIA_CODEC_PNG;
+        fields = CAP_FIELDS_PHOTO;
+        field_count = ENUM_COUNT(CAP_FIELDS_PHOTO);
+    } else if (kind == LM_MEDIA_KIND_VIDEO &&
+               string_equals(raw, raw_len, "mp4")) {
+        codec = LM_MEDIA_CODEC_MP4;
+        fields = CAP_FIELDS_VIDEO;
+        field_count = ENUM_COUNT(CAP_FIELDS_VIDEO);
+    } else if (kind == LM_MEDIA_KIND_AUDIO &&
+               string_equals(raw, raw_len, "opus")) {
+        codec = LM_MEDIA_CODEC_OPUS;
+        fields = CAP_FIELDS_OPUS;
+        field_count = ENUM_COUNT(CAP_FIELDS_OPUS);
+        has_channels = true;
+    } else if (kind == LM_MEDIA_KIND_AUDIO &&
+               string_equals(raw, raw_len, "pcm-wav")) {
+        codec = LM_MEDIA_CODEC_PCM_WAV;
+        fields = CAP_FIELDS_PCM;
+        field_count = ENUM_COUNT(CAP_FIELDS_PCM);
+        has_channels = true;
+        has_bits = true;
+    } else {
+        return false; /* unknown codec, or codec for the wrong kind */
+    }
+    /* Exact field set: codec + this codec's cap fields, no more. */
+    size_t expected = 1 + field_count + (has_channels ? 1u : 0u) +
+                      (has_bits ? 1u : 0u);
+    if (count != expected) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->codec = codec;
+    for (size_t i = 0; i < field_count; i++) {
+        uint32_t *slot =
+            (uint32_t *)((uint8_t *)out + fields[i].offset);
+        if (!member_int(payload, find_member(members, count, fields[i].name),
+                        0, UINT32_MAX_I64, slot)) {
+            return false;
+        }
+    }
+    if (has_channels) {
+        uint32_t channels = 0;
+        if (!member_int(payload, find_member(members, count, "channels"), 0,
+                        255, &channels)) {
+            return false;
+        }
+        out->channels = (uint8_t)channels;
+    }
+    if (has_bits) {
+        uint32_t bits = 0;
+        if (!member_int(payload,
+                        find_member(members, count, "bitsPerSample"), 0, 255,
+                        &bits)) {
+            return false;
+        }
+        out->bits_per_sample = (uint8_t)bits;
+    }
+    return true;
+}
+
+static bool parse_media_caps(const uint8_t *payload, size_t off, size_t len,
+                             lm_media_caps_t *out)
+{
+    member_t members[4];
+    size_t count = 0;
+    if (!parse_members(payload, off, len, members, ENUM_COUNT(members),
+                       &count)) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    bool have_version = false;
+    for (size_t i = 0; i < count; i++) {
+        const member_t *member = &members[i];
+        if (string_equals(member->key, member->key_len, "version")) {
+            uint32_t version = 0;
+            if (!member_int(payload, member,
+                            LM_PROTOCOL_MEDIA_CAPS_VERSION,
+                            LM_PROTOCOL_MEDIA_CAPS_VERSION, &version)) {
+                return false; /* unknown version refused, never guessed */
+            }
+            out->version = version;
+            have_version = true;
+            continue;
+        }
+        lm_media_kind_t kind;
+        lm_media_offer_t *offers;
+        size_t *offer_count;
+        if (string_equals(member->key, member->key_len, "photo")) {
+            kind = LM_MEDIA_KIND_PHOTO;
+            offers = out->photo;
+            offer_count = &out->photo_count;
+        } else if (string_equals(member->key, member->key_len, "video")) {
+            kind = LM_MEDIA_KIND_VIDEO;
+            offers = out->video;
+            offer_count = &out->video_count;
+        } else if (string_equals(member->key, member->key_len, "audio")) {
+            kind = LM_MEDIA_KIND_AUDIO;
+            offers = out->audio;
+            offer_count = &out->audio_count;
+        } else {
+            return false; /* unknown kind field */
+        }
+        if (member->kind != V_ARRAY) {
+            return false;
+        }
+        scan_t s = {payload, member->val_off + member->val_len,
+                    member->val_off + 1}; /* past '[' */
+        size_t offers_seen = 0;
+        scan_skip_ws(&s);
+        if (scan_consume(&s, ']')) {
+            return false; /* empty offer list: absent kind, never [] */
+        }
+        for (;;) {
+            vkind_t elem_kind;
+            size_t elem_off, elem_len;
+            scan_skip_ws(&s);
+            if (!scan_value(&s, 3, &elem_kind, &elem_off, &elem_len) ||
+                elem_kind != V_OBJECT ||
+                offers_seen >= LM_PROTOCOL_MEDIA_CAPS_MAX_OFFERS_PER_KIND ||
+                !parse_media_offer(payload, elem_off, elem_len, kind,
+                                   &offers[offers_seen])) {
+                return false;
+            }
+            offers_seen++;
+            scan_skip_ws(&s);
+            if (scan_consume(&s, ']')) {
+                break;
+            }
+            if (!scan_consume(&s, ',')) {
+                return false;
+            }
+        }
+        *offer_count = offers_seen;
+    }
+    if (!have_version) {
+        return false;
+    }
+    return lm_media_caps_validate(out) == LM_OK;
+}
+
+static bool check_media_caps(validator_ctx_t *ctx)
+{
+    const field_val_t *value = field_value(ctx, "mediaCaps");
+    if (value == NULL || value->kind != V_OBJECT) {
+        return fail_field(ctx, "mediaCaps");
+    }
+    lm_media_caps_t caps;
+    if (!parse_media_caps(ctx->payload, value->val_off, value->val_len,
+                          &caps)) {
+        return fail_field(ctx, "mediaCaps");
+    }
+    return true;
+}
+
 /* --------------------------------------------------------- validators */
 /* Each mirrors its protocol/src/codec.mjs counterpart check by check,
  * in the same order, so the first reported field matches. */
 
 static const field_spec_t HELLO_REQUEST_FIELDS[] = {
     REQ("deviceId"), REQ("supportedVersions"), REQ("capabilities"),
-    REQ("firmwareVersion"), REQ("hardwareRevision")};
+    REQ("firmwareVersion"), REQ("hardwareRevision"), REQ("mediaCaps")};
 
 static bool validate_hello_request(validator_ctx_t *ctx)
 {
@@ -1287,12 +1615,14 @@ static bool validate_hello_request(validator_ctx_t *ctx)
            check_pattern_string(ctx, "firmwareVersion", PAT_VERSION_STRING,
                                 5, 32) &&
            check_pattern_string(ctx, "hardwareRevision",
-                                PAT_HARDWARE_REVISION, 1, 32);
+                                PAT_HARDWARE_REVISION, 1, 32) &&
+           check_media_caps(ctx);
 }
 
 static const field_spec_t HELLO_RESPONSE_FIELDS[] = {
     REQ("selectedVersion"), REQ("appVersion"), REQ("capabilities"),
-    REQ("pairingRequired"), REQ("maxFrameBytes"), REQ("maxChunkBytes")};
+    REQ("pairingRequired"), REQ("maxFrameBytes"), REQ("maxChunkBytes"),
+    REQ("mediaCaps")};
 
 static bool validate_hello_response(validator_ctx_t *ctx)
 {
@@ -1305,13 +1635,13 @@ static bool validate_hello_response(validator_ctx_t *ctx)
         !check_bool(ctx, "pairingRequired", NULL)) {
         return false;
     }
-    return check_negotiated_sizes(ctx);
+    return check_negotiated_sizes(ctx) && check_media_caps(ctx);
 }
 
 static const field_spec_t PAIRING_REQUEST_FIELDS[] = {
     REQ("deviceId"), REQ("publicKeyHex"), REQ("fingerprintHex"),
     REQ("keyAlgorithm"), REQ("pairingMethod"),
-    REQ("requestedCapabilities")};
+    REQ("requestedCapabilities"), REQ("mediaCaps")};
 
 static bool validate_pairing_request(validator_ctx_t *ctx)
 {
@@ -1323,12 +1653,14 @@ static bool validate_pairing_request(validator_ctx_t *ctx)
                       ENUM_COUNT(ENUM_KEY_ALGORITHM), false, NULL) &&
            check_enum(ctx, "pairingMethod", ENUM_PAIRING_METHOD,
                       ENUM_COUNT(ENUM_PAIRING_METHOD), false, NULL) &&
-           check_capabilities(ctx, "requestedCapabilities");
+           check_capabilities(ctx, "requestedCapabilities") &&
+           check_media_caps(ctx);
 }
 
 static const field_spec_t PAIRING_RESPONSE_FIELDS[] = {
     REQ("accepted"), REQ("sessionId"), OPT("phonePublicKeyHex"),
-    OPT("phoneFingerprintHex"), OPT("keyAlgorithm"), OPT("reason")};
+    OPT("phoneFingerprintHex"), OPT("keyAlgorithm"), OPT("reason"),
+    OPT("mediaCaps")};
 
 static bool validate_pairing_response(validator_ctx_t *ctx)
 {
@@ -1346,7 +1678,8 @@ static bool validate_pairing_response(validator_ctx_t *ctx)
         if (!check_hex(ctx, "phonePublicKeyHex", 64, 256, false) ||
             !check_hex(ctx, "phoneFingerprintHex", 64, 64, false) ||
             !check_enum(ctx, "keyAlgorithm", ENUM_KEY_ALGORITHM,
-                        ENUM_COUNT(ENUM_KEY_ALGORITHM), false, NULL)) {
+                        ENUM_COUNT(ENUM_KEY_ALGORITHM), false, NULL) ||
+            !check_media_caps(ctx)) {
             return false;
         }
         if (field_present(ctx, "reason")) {
@@ -1367,7 +1700,7 @@ static bool validate_pairing_response(validator_ctx_t *ctx)
     }
     static const char *const forbidden[] = {"phonePublicKeyHex",
                                             "phoneFingerprintHex",
-                                            "keyAlgorithm"};
+                                            "keyAlgorithm", "mediaCaps"};
     for (size_t i = 0; i < ENUM_COUNT(forbidden); i++) {
         if (field_present(ctx, forbidden[i])) {
             return fail_field(ctx, forbidden[i]);
@@ -1401,6 +1734,42 @@ static bool validate_pairing_confirmation(validator_ctx_t *ctx)
                      LM_PROTOCOL_PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS,
                      false, NULL) &&
            check_hex(ctx, "attemptDigestHex", 64, 64, false) &&
+           check_string_fields_differ(ctx, "glassesFingerprintHex",
+                                      "phoneFingerprintHex") &&
+           check_string_fields_differ(ctx,
+                                      "glassesEphemeralPublicKeyHex",
+                                      "phoneEphemeralPublicKeyHex");
+}
+
+static const field_spec_t PAIRING_REPEAT_REQUEST_FIELDS[] = {
+    REQ("sessionId"), REQ("requestId"), REQ("glassesFingerprintHex"),
+    REQ("phoneFingerprintHex"), REQ("glassesEphemeralPublicKeyHex"),
+    REQ("phoneEphemeralPublicKeyHex"), REQ("expiresInMs"),
+    REQ("requestDigestHex")};
+
+static bool validate_pairing_repeat_request(validator_ctx_t *ctx)
+{
+    /* D3 repeat-code request bound to one attempt; the 8-digit code
+     * has no field here. Shape only: lm_protocol must match every
+     * bound value against the live attempt, recompute the request
+     * digest, enforce the next requestId, the per-attempt cap, the
+     * minimum interval, and the pairing-window deadline, replaying
+     * the digits only on the private glasses speaker and replaying
+     * nothing at all on any failure. */
+    return check_int(ctx, "sessionId", 1, UINT32_MAX_I64, false, NULL) &&
+           check_int(ctx, "requestId", 1,
+                     LM_PROTOCOL_PAIRING_REPEAT_MAX_REQUESTS_PER_ATTEMPT,
+                     false, NULL) &&
+           check_hex(ctx, "glassesFingerprintHex", 64, 64, false) &&
+           check_hex(ctx, "phoneFingerprintHex", 64, 64, false) &&
+           check_hex(ctx, "glassesEphemeralPublicKeyHex", 64, 64,
+                     false) &&
+           check_hex(ctx, "phoneEphemeralPublicKeyHex", 64, 64, false) &&
+           check_int(ctx, "expiresInMs",
+                     LM_PROTOCOL_PAIRING_REPEAT_MIN_EXPIRES_IN_MS,
+                     LM_PROTOCOL_PAIRING_REPEAT_MAX_EXPIRES_IN_MS, false,
+                     NULL) &&
+           check_hex(ctx, "requestDigestHex", 64, 64, false) &&
            check_string_fields_differ(ctx, "glassesFingerprintHex",
                                       "phoneFingerprintHex") &&
            check_string_fields_differ(ctx,
@@ -1812,6 +2181,10 @@ static const type_spec_t TYPE_SPECS[] = {
         PAIRING_CONFIRMATION_FIELDS,
         ENUM_COUNT(PAIRING_CONFIRMATION_FIELDS),
         validate_pairing_confirmation},
+    [LM_MSG_PAIRING_REPEAT_REQUEST - 1] = {
+        PAIRING_REPEAT_REQUEST_FIELDS,
+        ENUM_COUNT(PAIRING_REPEAT_REQUEST_FIELDS),
+        validate_pairing_repeat_request},
 };
 
 /* ------------------------------------------------------------ dispatch */
@@ -1981,4 +2354,54 @@ lm_codec_err_t lm_json_validate_frame(const lm_frame_t *frame,
     }
     return lm_json_validate_payload(frame->type, frame->payload,
                                     frame->payload_len, field_out);
+}
+
+lm_codec_err_t lm_json_extract_media_caps(lm_msg_type_t type,
+                                          const uint8_t *payload,
+                                          size_t payload_len,
+                                          lm_media_caps_t *caps_out,
+                                          const char **field_out)
+{
+    if (field_out != NULL) {
+        *field_out = NULL;
+    }
+    if (caps_out == NULL) {
+        return LM_CODEC_ERR_INVALID_ARGUMENT;
+    }
+    memset(caps_out, 0, sizeof(*caps_out));
+    if (type != LM_MSG_HELLO_REQUEST && type != LM_MSG_HELLO_RESPONSE &&
+        type != LM_MSG_PAIRING_REQUEST && type != LM_MSG_PAIRING_RESPONSE) {
+        if (field_out != NULL) {
+            *field_out = "mediaCaps";
+        }
+        return LM_CODEC_ERR_VALIDATION;
+    }
+    lm_codec_err_t err =
+        lm_json_validate_payload(type, payload, payload_len, field_out);
+    if (err != LM_CODEC_OK) {
+        return err;
+    }
+    /* Validated: locate the top-level mediaCaps member (never a
+     * nested namesake) and parse it again into the output. A
+     * rejected pairing_response has no mediaCaps and fails here. */
+    member_t members[JSON_MAX_FIELDS];
+    size_t count = 0;
+    if (!parse_members(payload, 0, payload_len, members,
+                       ENUM_COUNT(members), &count)) {
+        if (field_out != NULL) {
+            *field_out = "mediaCaps";
+        }
+        return LM_CODEC_ERR_VALIDATION;
+    }
+    const member_t *caps_member = find_member(members, count, "mediaCaps");
+    if (caps_member == NULL || caps_member->kind != V_OBJECT ||
+        !parse_media_caps(payload, caps_member->val_off,
+                          caps_member->val_len, caps_out)) {
+        memset(caps_out, 0, sizeof(*caps_out));
+        if (field_out != NULL) {
+            *field_out = "mediaCaps";
+        }
+        return LM_CODEC_ERR_VALIDATION;
+    }
+    return LM_CODEC_OK;
 }

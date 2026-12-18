@@ -99,13 +99,18 @@ struct DeviceView: View {
             "Confirm pairing code",
             isPresented: Binding(
                 get: { app.pendingPairingCode != nil },
-                set: { if !$0 { app.resolvePairingConfirmation(approved: false) } }
+                set: { if !$0 { app.resolvePairingConfirmation(.codesMismatch) } }
             ),
             titleVisibility: .visible
         ) {
-            Button("Codes match — pair") { app.resolvePairingConfirmation(approved: true) }
+            Button("Codes match — pair") { app.resolvePairingConfirmation(.codesMatch) }
+            if (app.pendingPairingPrompt?.repeatsRemaining ?? 0) > 0 {
+                Button("Repeat code on glasses") {
+                    app.resolvePairingConfirmation(.repeatCode)
+                }
+            }
             Button("Codes do not match", role: .destructive) {
-                app.resolvePairingConfirmation(approved: false)
+                app.resolvePairingConfirmation(.codesMismatch)
             }
         } message: {
             Text("Check this code matches the glasses, then confirm: \(app.pendingPairingCode ?? "")")

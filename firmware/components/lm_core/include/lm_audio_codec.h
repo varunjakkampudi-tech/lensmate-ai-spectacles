@@ -25,9 +25,14 @@
  *     protocol lie. PCM fallback is preserved as an explicit caller
  *     choice (LM_AUDIO_CODEC_KIND_PCM_S16LE), which is what the WAV
  *     path uses until an Opus component is integrated and measured.
- *   - No vendored codec code lives in this repo. A future Opus backend
- *     arrives as a pinned ESP-IDF managed component behind this vtable
- *     (decision + licence notes: docs/audio-pipeline.md). Until then
+ *   - No vendored codec code lives in this repo. The Opus backend
+ *     adapter (src/lm_opus_backend.c, libopus behind this vtable)
+ *     is compile-guarded and disabled by default: it activates only
+ *     when the build explicitly opts in AND the libopus header is
+ *     reachable, which committed build config never does today
+ *     because no ESP-IDF registry component has been verified yet
+ *     (licence + exact verification steps: docs/opus-backend.md;
+ *     decision: docs/audio-pipeline.md). Until then
  *     lm_audio_codec_opus_component_available() is false and the
  *     built-in Opus init path refuses.
  *   - Frame/buffer bounds are checked before the backend is called,
@@ -144,10 +149,26 @@ typedef struct {
     void (*deinit)(void *ctx);
 } lm_audio_codec_ops_t;
 
+/*
+ * Opaque storage for the built-in Opus backend adapter
+ * (src/lm_opus_backend.c). Embedded here so the backend state has
+ * exactly the codec instance's lifetime and is covered by its
+ * zeroize paths; only the adapter may read or write these fields.
+ * Zeroed whenever Opus is not the active kind. Do not copy a codec
+ * instance after init: ops.ctx points at this storage.
+ */
+typedef struct {
+    void *encoder; /* libopus encoder state, adapter-owned */
+    void *decoder; /* libopus decoder state, adapter-owned */
+    lm_audio_codec_config_t config; /* config the state was built at */
+    bool initialized;
+} lm_audio_codec_opus_state_t;
+
 typedef struct {
     lm_audio_codec_kind_t kind;
     lm_audio_codec_config_t config;
     lm_audio_codec_ops_t ops; /* Opus only; zeroed for PCM */
+    lm_audio_codec_opus_state_t opus_state; /* built-in backend only */
     bool ready;               /* init succeeded, not poisoned/dead */
     bool backend_initialized; /* ops.init ran; deinit still owed even
                                  after poison/disconnect */
@@ -178,15 +199,19 @@ typedef struct {
 lm_err_t lm_audio_codec_init(lm_audio_codec_t *codec,
                              const lm_audio_codec_params_t *params);
 
-/* True only when a built-in Opus component adapter is compiled in
- * AND opted into. Currently always false: no component is integrated
- * yet (docs/audio-pipeline.md). Host tests use a fake vtable instead
- * of pretending otherwise. */
+/* True only when the built-in Opus backend adapter is compiled in
+ * with both gates open (explicit build opt-in macro AND libopus
+ * header reachable; src/lm_opus_backend.h). False in every
+ * committed build configuration today: no ESP-IDF component is
+ * pinned yet (docs/opus-backend.md). Host tests use a fake vtable,
+ * plus a system-libopus binary when one is installed, instead of
+ * pretending otherwise. */
 bool lm_audio_codec_opus_component_available(void);
 
-/* Built-in Opus path: refuses LM_ERR_NOT_SUPPORTED while no component
- * adapter exists. Exists so callers wire the real entry point now and
- * get an honest refusal, not a PCM surprise. */
+/* Built-in Opus path: wires the libopus adapter behind the vtable
+ * when it is compiled in and opted into; refuses
+ * LM_ERR_NOT_SUPPORTED otherwise. Exists so callers wire the real
+ * entry point now and get an honest refusal, not a PCM surprise. */
 lm_err_t lm_audio_codec_init_opus_builtin(
     lm_audio_codec_t *codec, const lm_audio_codec_config_t *config,
     bool opus_component_opted_in);

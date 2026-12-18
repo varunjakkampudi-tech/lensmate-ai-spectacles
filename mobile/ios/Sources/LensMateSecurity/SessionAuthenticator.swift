@@ -17,16 +17,26 @@ import LensMateCore
 //   auth_challenge (v2, phone ephemeral) -> auth_response (v2,
 //   glasses signature over both ephemerals; verified against the
 //   pairing/stored identity, challenge expiry enforced, single-use)
+//   first pairing only: owner compares the 8-digit pairing code
+//   and decides explicitly (ownerDecision): repeat sends a
+//   rate/time-bounded pairing_repeat_request (glasses replay the
+//   digits on their private speaker only), match/mismatch sends
+//   pairing_confirmation with the attempt digest. The glasses
+//   withhold their auth challenge until dual confirmation, so
+//   this runs after the glasses auth response is verified and
+//   BEFORE the glasses challenge is answered, before session
+//   keys are derived, and before the peer identity is persisted.
+//   Nothing is ever auto-confirmed; reconnect never sends a
+//   confirmation or repeat.
 //   auth_challenge (v2, glasses ephemeral) -> auth_response (v2,
 //   phone signature)
-//   first pairing only: owner compares the 8-digit pairing code
-//   (confirmCode). This runs after mutual auth but before session
-//   keys are derived, before the peer identity is persisted, and
-//   before session_ready, so the peer challenge is answered promptly
-//   (its expiry is short) while trust still cannot be established
-//   without the owner. Signing earlier is safe: the transcript binds
-//   the peer fingerprint + both ephemerals, so the signature cannot
-//   be replayed to a different device or session.
+// Media caps ride hello/pairing: glasses caps are negotiated
+// (glasses preference order, producer kinds, quality floors)
+// before hello_response is sent, the identical phone caps are
+// repeated in accepted pairing_response, and pairing caps must
+// exactly equal hello caps. Negotiation failure refuses the
+// whole attempt; the reported selection (rank/unavailable/
+// below-floor/reduced) is exposed, never silently downgraded.
 //   complete() -> persist peer identity (first pairing) ->
 //   sealed_frame(session_ready), sequence 1 phone->glasses.
 //
@@ -62,6 +72,9 @@ public struct SessionAuthenticatorConfiguration: Sendable, Equatable {
     public var challengeExpiresInMs: Int
     /// Overall handshake deadline, including owner confirmation.
     public var handshakeTimeout: TimeInterval
+    /// Phone consumer media caps advertised identically in
+    /// hello_response and accepted pairing_response.
+    public var mediaCaps: MediaCaps
 
     public init(
         appVersion: String = "1.0.0",
@@ -70,7 +83,8 @@ public struct SessionAuthenticatorConfiguration: Sendable, Equatable {
         maxChunkBytes: Int = ProtocolConstants.maxChunkDataBytes,
         heartbeatIntervalMs: Int = 5000,
         challengeExpiresInMs: Int = 30000,
-        handshakeTimeout: TimeInterval = 90
+        handshakeTimeout: TimeInterval = 90,
+        mediaCaps: MediaCaps = .phoneDefault
     ) {
         self.appVersion = appVersion
         self.capabilities = capabilities
@@ -79,6 +93,7 @@ public struct SessionAuthenticatorConfiguration: Sendable, Equatable {
         self.heartbeatIntervalMs = heartbeatIntervalMs
         self.challengeExpiresInMs = challengeExpiresInMs
         self.handshakeTimeout = handshakeTimeout
+        self.mediaCaps = mediaCaps
     }
 
     func validate() throws {
@@ -95,7 +110,8 @@ public struct SessionAuthenticatorConfiguration: Sendable, Equatable {
             selectedVersion: Int(ProtocolConstants.protocolVersion),
             appVersion: appVersion, capabilities: capabilities,
             pairingRequired: false,
-            maxFrameBytes: maxFrameBytes, maxChunkBytes: maxChunkBytes
+            maxFrameBytes: maxFrameBytes, maxChunkBytes: maxChunkBytes,
+            mediaCaps: mediaCaps
         ).validate()
         try SessionReadyPayload(
             heartbeatIntervalMs: heartbeatIntervalMs,
@@ -117,6 +133,7 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
     private var activeHandshake: SessionHandshake?
     private var establishedSession: SessionCrypto?
     private var peerFingerprintHex: String?
+    private var negotiatedMediaValue: MediaNegotiationResult?
 
     public init(
         identityStore: any IdentityStoring,
@@ -144,6 +161,15 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
     }
 
     public var isSessionEstablished: Bool { session != nil }
+
+    /// Reported media selection from hello negotiation, if any.
+    /// Callers must accept this selection (including any reported
+    /// fallback/reduction) before capture starts.
+    public var negotiatedMedia: MediaNegotiationResult? {
+        lock.lock()
+        defer { lock.unlock() }
+        return negotiatedMediaValue
+    }
 
     /// Fingerprint of the peer for the established session, if any.
     public var establishedPeerFingerprintHex: String? {
@@ -195,6 +221,7 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
         activeHandshake = nil
         establishedSession = nil
         peerFingerprintHex = nil
+        negotiatedMediaValue = nil
         lock.unlock()
         handshake?.abort()
         session?.close()
@@ -210,7 +237,8 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
     public func runHandshake(
         link: any GlassesLink,
         isFirstPairing: Bool,
-        confirmCode: @escaping @Sendable (String) async -> Bool
+        ownerDecision: @escaping @Sendable (PairingConfirmationPrompt) async
+            -> PairingOwnerDecision
     ) async throws -> String {
         do {
             try configuration.validate()
@@ -259,26 +287,17 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
             activeHandshake = attempt
             lock.unlock()
 
-            try await exchangeMutualAuth(
+            try await exchangePhoneChallenge(
                 channel: channel, handshake: attempt, sessionID: peer.sessionID)
 
             if isFirstPairing {
-                let code = try attempt.pairingConfirmationCode()
-                let confirmed = try await withDeadline(channel.deadline) {
-                    await confirmCode(code)
-                }
-                guard confirmed else {
-                    // Provisional pairing acceptance is revoked; no
-                    // peer identity was persisted and no session
-                    // keys were derived.
-                    try? await channel.sendError(
-                        code: "pairing_rejected",
-                        message: "Pairing was not confirmed.",
-                        version: ProtocolConstants.protocolVersion,
-                        sessionID: peer.sessionID)
-                    throw SessionError.pairingRejected
-                }
+                try await runOwnerDecisionLoop(
+                    channel: channel, handshake: attempt,
+                    ownerDecision: ownerDecision)
             }
+
+            try await exchangePeerChallenge(
+                channel: channel, handshake: attempt, sessionID: peer.sessionID)
 
             let session = try attempt.complete()
             if isFirstPairing {
@@ -345,6 +364,21 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
                 version: ProtocolConstants.bootstrapProtocolVersion, sessionID: 0)
             throw SessionError.unsupportedVersion
         }
+        let negotiation: MediaNegotiationResult
+        do {
+            negotiation = try MediaNegotiation.negotiateWire(
+                glassesCaps: hello.mediaCaps, phoneCaps: configuration.mediaCaps)
+        } catch let error as MediaNegotiationError {
+            try? await channel.sendError(
+                code: "protocol_violation",
+                message: "Media negotiation failed.",
+                version: ProtocolConstants.bootstrapProtocolVersion, sessionID: 0)
+            throw SessionError.protocolViolation(
+                "media negotiation failed: \(error)")
+        }
+        lock.lock()
+        negotiatedMediaValue = negotiation
+        lock.unlock()
         try await channel.send(
             typeName: "hello_response", sessionID: 0,
             payload: HelloResponse(
@@ -353,7 +387,8 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
                 capabilities: configuration.capabilities,
                 pairingRequired: isFirstPairing,
                 maxFrameBytes: configuration.maxFrameBytes,
-                maxChunkBytes: configuration.maxChunkBytes
+                maxChunkBytes: configuration.maxChunkBytes,
+                mediaCaps: configuration.mediaCaps
             ).jsonData())
 
         if let storedPeer {
@@ -381,6 +416,12 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
                     accepted: false, sessionID: 0, reason: reason
                 ).jsonData())
             throw error
+        }
+        if pairing.mediaCaps != hello.mediaCaps {
+            // Caps changed mid-attempt: no silent downgrade.
+            try await reject(
+                "user_rejected",
+                .protocolViolation("pairing mediaCaps differ from hello mediaCaps"))
         }
         if pairing.deviceID != hello.deviceID {
             try await reject(
@@ -416,7 +457,8 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
                 accepted: true, sessionID: sessionID,
                 phonePublicKeyHex: identity.publicKeyHex,
                 phoneFingerprintHex: identity.fingerprintHex,
-                keyAlgorithm: ProtocolConstants.Session.keyAlgorithm
+                keyAlgorithm: ProtocolConstants.Session.keyAlgorithm,
+                mediaCaps: configuration.mediaCaps
             ).jsonData())
         return PeerContext(
             identity: PairedGlassesIdentity(
@@ -426,11 +468,10 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
             sessionID: sessionID)
     }
 
-    /// Phone challenge -> glasses response (verified), then glasses
-    /// challenge -> phone response. Challenge expiry is enforced on
-    /// both directions; any failure aborts the attempt inside
-    /// SessionHandshake.
-    private func exchangeMutualAuth(
+    /// Phone challenge -> glasses response (verified, peer
+    /// ephemeral pinned). Challenge expiry is enforced; any
+    /// failure aborts the attempt inside SessionHandshake.
+    private func exchangePhoneChallenge(
         channel: HandshakeChannel, handshake: SessionHandshake, sessionID: UInt32
     ) async throws {
         let challenge = try handshake.createChallenge(
@@ -449,7 +490,66 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
         }
         try handshake.verifyResponse(
             AuthResponsePayload.decode(jsonData: responseFrame.payload))
+    }
 
+    /// Owner-decision loop (first pairing only). Each prompt is
+    /// one explicit owner decision; repeat sends the bounded
+    /// repeat request and re-prompts, match/mismatch sends the
+    /// digest-bound confirmation exactly once. Mismatch throws
+    /// pairingRejected after sending confirmed=false; no peer
+    /// identity is persisted and no session keys are derived.
+    private func runOwnerDecisionLoop(
+        channel: HandshakeChannel, handshake: SessionHandshake,
+        ownerDecision: @escaping @Sendable (PairingConfirmationPrompt) async
+            -> PairingOwnerDecision
+    ) async throws {
+        let code = try handshake.pairingConfirmationCode()
+        let sender = try PhonePairingSender(
+            binding: try handshake.pairingAttemptBinding(),
+            deadline: channel.deadline, now: now)
+        defer { sender.close() }
+        while true {
+            let prompt = PairingConfirmationPrompt(
+                code: code, repeatsRemaining: sender.repeatsRemaining)
+            let decision = try await withDeadline(channel.deadline) {
+                await ownerDecision(prompt)
+            }
+            let message: PairingOwnerMessage
+            do {
+                message = try sender.ownerDecision(decision)
+            } catch PhonePairingSenderError.repeatRateLimited {
+                // Too soon after the last play; nothing was sent.
+                // Wait out the interval and let the owner decide
+                // again rather than replaying early.
+                try await Task.sleep(
+                    nanoseconds: UInt64(
+                        ProtocolConstants.pairingRepeatMinIntervalMs)
+                        * 1_000_000)
+                continue
+            } catch PhonePairingSenderError.repeatLimit {
+                continue
+            } catch PhonePairingSenderError.expired {
+                throw SessionError.timeout
+            }
+            try await channel.send(
+                typeName: message.typeName, sessionID: 0,
+                payload: message.jsonData())
+            switch decision {
+            case .repeatCode:
+                continue
+            case .codesMatch:
+                return
+            case .codesMismatch:
+                throw SessionError.pairingRejected
+            }
+        }
+    }
+
+    /// Glasses challenge -> phone response. On first pairing the
+    /// glasses issue this only after dual confirmation.
+    private func exchangePeerChallenge(
+        channel: HandshakeChannel, handshake: SessionHandshake, sessionID: UInt32
+    ) async throws {
         let peerChallengeFrame = try await channel.nextFrame(
             expectedTypes: ["auth_challenge"], sessionID: sessionID)
         let receivedAt = now()

@@ -73,3 +73,24 @@ if(SODIUM_INCLUDE_DIR AND SODIUM_LIBRARY)
 else()
     message(STATUS "libsodium not found: Ed25519 glue tests not registered")
 endif()
+
+# Production Opus adapter (lm_opus_backend.c) against system
+# libopus, when installed. Only this target opts in via
+# LM_OPUS_USE_COMPONENT; other host targets keep the fail-closed
+# stub even on machines with libopus present.
+find_path(OPUS_INCLUDE_DIR opus/opus.h)
+if(NOT OPUS_INCLUDE_DIR)
+    find_path(OPUS_INCLUDE_DIR opus.h)
+endif()
+find_library(OPUS_LIBRARY opus)
+if(OPUS_INCLUDE_DIR AND OPUS_LIBRARY)
+    add_executable(lm_opus_backend_tests test_opus_backend.c ${CORE_SRCS})
+    target_include_directories(lm_opus_backend_tests
+                               PRIVATE ${CORE}/include ${OPUS_INCLUDE_DIR})
+    target_compile_definitions(lm_opus_backend_tests
+                               PRIVATE LM_OPUS_USE_COMPONENT=1)
+    target_link_libraries(lm_opus_backend_tests PRIVATE ${OPUS_LIBRARY} m)
+    add_test(NAME lm_opus_backend_tests COMMAND lm_opus_backend_tests)
+else()
+    message(STATUS "libopus not found: Opus backend tests not registered")
+endif()

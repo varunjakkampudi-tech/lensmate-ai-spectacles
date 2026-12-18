@@ -52,7 +52,8 @@ final class SessionAuthenticatorTests: XCTestCase {
         func scan(timeout: TimeInterval) async throws -> [DiscoveredGlasses] { [] }
         func pair(
             _ device: DiscoveredGlasses,
-            confirmCode: @Sendable (String) async -> Bool
+            ownerDecision: @Sendable (PairingConfirmationPrompt) async
+                -> PairingOwnerDecision
         ) async throws -> DeviceState { throw GlassesLinkError.notPaired }
         func reconnect() async throws -> DeviceState {
             throw GlassesLinkError.notPaired
@@ -80,6 +81,15 @@ final class SessionAuthenticatorTests: XCTestCase {
         private(set) var openedInnerTypes: [String] = []
         private(set) var receivedErrorCodes: [String] = []
         private(set) var pairingRejected = false
+        private(set) var phoneConfirmed: Bool?
+        private(set) var repeatRequestIDs: [Int] = []
+        static let glassesCaps = MediaCaps(
+            photo: [MediaPhotoOffer(
+                codec: "jpeg", maxWidth: 1920, maxHeight: 1440,
+                maxBytes: 2097152)],
+            audio: [MediaAudioOffer(
+                codec: "opus", sampleRateHz: 16000, channels: 1,
+                bitrateBps: 24000)])
 
         private let link: FakeGlassesLink
         private var handshake: SessionHandshake?
@@ -101,7 +111,8 @@ final class SessionAuthenticatorTests: XCTestCase {
                     supportedVersions: supportedVersions,
                     capabilities: ["capture", "audio"],
                     firmwareVersion: "1.0.0",
-                    hardwareRevision: "rev-a").jsonData())
+                    hardwareRevision: "rev-a",
+                    mediaCaps: Self.glassesCaps).jsonData())
         }
 
         private func send(typeName: String, sessionID: UInt32, payload: Data) throws {
@@ -127,7 +138,8 @@ final class SessionAuthenticatorTests: XCTestCase {
                             fingerprintHex: fingerprintOverride ?? identity.fingerprintHex,
                             keyAlgorithm: "ed25519",
                             pairingMethod: "numeric_comparison",
-                            requestedCapabilities: ["capture", "audio"]).jsonData())
+                            requestedCapabilities: ["capture", "audio"],
+                            mediaCaps: Self.glassesCaps).jsonData())
                 }
             case "pairing_response":
                 let pairing = try PairingResponse.decode(jsonData: frame.payload)
@@ -156,10 +168,25 @@ final class SessionAuthenticatorTests: XCTestCase {
                 try send(
                     typeName: "auth_response", sessionID: sessionID,
                     payload: response.jsonData())
-                let ownChallenge = try handshake.createChallenge(expiresInMs: 30000)
-                try send(
-                    typeName: "auth_challenge", sessionID: sessionID,
-                    payload: ownChallenge.jsonData())
+                if !pairingRequired {
+                    // Reconnect: no owner confirmation round.
+                    try sendOwnChallenge(handshake)
+                }
+                // First pairing: glasses challenge is withheld
+                // until pairing_confirmation (dual confirmation).
+            case "pairing_repeat_request":
+                let repeatRequest = try PairingRepeatRequest.decode(
+                    jsonData: frame.payload)
+                repeatRequestIDs.append(repeatRequest.requestID)
+            case "pairing_confirmation":
+                let confirmation = try PairingConfirmation.decode(
+                    jsonData: frame.payload)
+                phoneConfirmed = confirmation.confirmed
+                if confirmation.confirmed, let handshake {
+                    try sendOwnChallenge(handshake)
+                } else {
+                    pairingRejected = true
+                }
             case "auth_response":
                 guard let handshake else { return }
                 try handshake.verifyResponse(
@@ -181,6 +208,13 @@ final class SessionAuthenticatorTests: XCTestCase {
                 throw SessionError.protocolViolation(
                     "simulator received unexpected \(frame.typeName)")
             }
+        }
+
+        private func sendOwnChallenge(_ handshake: SessionHandshake) throws {
+            let ownChallenge = try handshake.createChallenge(expiresInMs: 30000)
+            try send(
+                typeName: "auth_challenge", sessionID: sessionID,
+                payload: ownChallenge.jsonData())
         }
 
         /// Seal a heartbeat glasses->phone for the authenticator to open.
@@ -235,9 +269,9 @@ final class SessionAuthenticatorTests: XCTestCase {
         let confirmRecorder = ConfirmRecorder()
         let fingerprint = try await rig.authenticator.runHandshake(
             link: rig.link, isFirstPairing: true,
-            confirmCode: { code in
-                confirmRecorder.record(code)
-                return true
+            ownerDecision: { prompt in
+                confirmRecorder.record(prompt.code)
+                return .codesMatch
             })
 
         XCTAssertEqual(fingerprint, rig.glassesIdentity.fingerprintHex)
@@ -250,6 +284,9 @@ final class SessionAuthenticatorTests: XCTestCase {
             rig.glassesIdentity.fingerprintHex)
         // Glasses opened sealed session_ready (sequence 1 phone->glasses).
         XCTAssertEqual(rig.simulator.openedInnerTypes, ["session_ready"])
+        XCTAssertEqual(rig.simulator.phoneConfirmed, true)
+        XCTAssertNotNil(rig.authenticator.negotiatedMedia?.photo)
+        XCTAssertNotNil(rig.authenticator.negotiatedMedia?.audio)
 
         // Session traffic both ways through the authenticator.
         let heartbeat = try rig.simulator.sealedHeartbeat()
@@ -265,6 +302,29 @@ final class SessionAuthenticatorTests: XCTestCase {
         XCTAssertFalse(rig.authenticator.isSessionEstablished)
     }
 
+    func testRepeatCodeDecisionThenMatch() async throws {
+        try requireCryptoKit()
+        let rig = try makeRig()
+        try rig.simulator.start()
+        let recorder = ConfirmRecorder()
+        _ = try await rig.authenticator.runHandshake(
+            link: rig.link, isFirstPairing: true,
+            ownerDecision: { prompt in
+                recorder.record(prompt.code)
+                // First prompt: owner asks for a private replay.
+                // The sender rate-limits (<1 s after presentation),
+                // so the authenticator waits and re-prompts; the
+                // second prompt repeats, the third matches.
+                switch recorder.codes.count {
+                case 1, 2: return .repeatCode
+                default: return .codesMatch
+                }
+            })
+        XCTAssertEqual(rig.simulator.repeatRequestIDs, [1])
+        XCTAssertEqual(rig.simulator.phoneConfirmed, true)
+        XCTAssertTrue(rig.authenticator.isSessionEstablished)
+    }
+
     func testReconnectCompletesWithoutConfirmation() async throws {
         try requireCryptoKit()
         let rig = try makeRig(storedPeer: true)
@@ -273,9 +333,9 @@ final class SessionAuthenticatorTests: XCTestCase {
         let confirmRecorder = ConfirmRecorder()
         let fingerprint = try await rig.authenticator.runHandshake(
             link: rig.link, isFirstPairing: false,
-            confirmCode: { code in
-                confirmRecorder.record(code)
-                return false // must never be called on reconnect
+            ownerDecision: { prompt in
+                confirmRecorder.record(prompt.code)
+                return .codesMismatch // must never be called on reconnect
             })
         XCTAssertEqual(fingerprint, rig.glassesIdentity.fingerprintHex)
         XCTAssertTrue(confirmRecorder.codes.isEmpty)
@@ -291,7 +351,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         do {
             _ = try await rig.authenticator.runHandshake(
                 link: rig.link, isFirstPairing: true,
-                confirmCode: { _ in false })
+                ownerDecision: { _ in .codesMismatch })
             XCTFail("expected pairingRejected")
         } catch let error as SessionError {
             XCTAssertEqual(error, .pairingRejected)
@@ -299,7 +359,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         XCTAssertNil(try rig.store.loadPairedGlasses())
         XCTAssertFalse(rig.authenticator.isSessionEstablished)
         XCTAssertTrue(rig.simulator.openedInnerTypes.isEmpty)
-        XCTAssertEqual(rig.simulator.receivedErrorCodes, ["pairing_rejected"])
+        XCTAssertEqual(rig.simulator.phoneConfirmed, false)
     }
 
     func testTamperedGlassesSignatureAbortsPairing() async throws {
@@ -311,7 +371,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         do {
             _ = try await rig.authenticator.runHandshake(
                 link: rig.link, isFirstPairing: true,
-                confirmCode: { _ in true })
+                ownerDecision: { _ in .codesMatch })
             XCTFail("expected authFailed")
         } catch let error as SessionError {
             XCTAssertEqual(error, .authFailed)
@@ -329,7 +389,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         do {
             _ = try await rig.authenticator.runHandshake(
                 link: rig.link, isFirstPairing: true,
-                confirmCode: { _ in true })
+                ownerDecision: { _ in .codesMatch })
             XCTFail("expected unsupportedVersion")
         } catch let error as SessionError {
             XCTAssertEqual(error, .unsupportedVersion)
@@ -347,7 +407,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         do {
             _ = try await rig.authenticator.runHandshake(
                 link: rig.link, isFirstPairing: true,
-                confirmCode: { _ in true })
+                ownerDecision: { _ in .codesMatch })
             XCTFail("expected fingerprintMismatch")
         } catch let error as SessionError {
             XCTAssertEqual(error, .fingerprintMismatch)
@@ -362,7 +422,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         do {
             _ = try await unpaired.authenticator.runHandshake(
                 link: unpaired.link, isFirstPairing: false,
-                confirmCode: { _ in false })
+                ownerDecision: { _ in .codesMismatch })
             XCTFail("expected notPaired")
         } catch let error as SessionError {
             XCTAssertEqual(error, .notPaired)
@@ -372,7 +432,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         do {
             _ = try await paired.authenticator.runHandshake(
                 link: paired.link, isFirstPairing: true,
-                confirmCode: { _ in true })
+                ownerDecision: { _ in .codesMatch })
             XCTFail("expected alreadyPaired")
         } catch let error as SessionError {
             XCTAssertEqual(error, .alreadyPaired)
@@ -384,7 +444,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         let rig = try makeRig()
         try rig.simulator.start()
         _ = try await rig.authenticator.runHandshake(
-            link: rig.link, isFirstPairing: true, confirmCode: { _ in true })
+            link: rig.link, isFirstPairing: true, ownerDecision: { _ in .codesMatch })
         XCTAssertTrue(rig.authenticator.isSessionEstablished)
 
         rig.authenticator.invalidateSession()
@@ -409,7 +469,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         do {
             _ = try await rig.authenticator.runHandshake(
                 link: rig.link, isFirstPairing: true,
-                confirmCode: { _ in true })
+                ownerDecision: { _ in .codesMatch })
             XCTFail("expected protocolViolation")
         } catch let error as SessionError {
             guard case .protocolViolation = error else {

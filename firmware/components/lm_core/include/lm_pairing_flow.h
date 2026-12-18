@@ -39,7 +39,8 @@
  *     close window, delete bond, disconnect -- and rejects the
  *     protocol confirmation when one is pending. Nothing is
  *     warn-and-continue.
- *   - The phone side arrives as the pairing_confirmation bootstrap
+ *   - The phone side arrives as the pairing_confirmation /
+ *     pairing_repeat_request bootstrap
  *     frame, bound to the attempt by lm_protocol; app_main latches
  *     it and calls lm_pairing_flow_phone_confirm() from the poll
  *     loop only after the code was spoken and before the decision
@@ -163,6 +164,18 @@ void lm_pairing_flow_on_session_ready(lm_pairing_flow_t *flow);
 /* One-shot: true exactly once after dual confirmation was consumed,
  * for lm_provisioning_pin_peer's dual_confirmation_consumed. */
 bool lm_pairing_flow_take_dual_confirmation(lm_pairing_flow_t *flow);
+
+/* Failure accounting passthrough for persistence with the identity
+ * record: restore at boot before any gesture; read count + lockout
+ * remaining after aborts/poll/success to persist (served lockout
+ * persists as remaining 0 with the count preserved). */
+lm_err_t lm_pairing_flow_restore_failures(lm_pairing_flow_t *flow,
+                                          uint32_t failure_count,
+                                          uint32_t lockout_remaining_ms,
+                                          uint32_t now_ms);
+uint32_t lm_pairing_flow_failure_count(const lm_pairing_flow_t *flow);
+uint32_t lm_pairing_flow_lockout_remaining_ms(
+    const lm_pairing_flow_t *flow, uint32_t now_ms);
 
 bool lm_pairing_flow_window_open(const lm_pairing_flow_t *flow);
 lm_pairing_state_t lm_pairing_flow_state(const lm_pairing_flow_t *flow);

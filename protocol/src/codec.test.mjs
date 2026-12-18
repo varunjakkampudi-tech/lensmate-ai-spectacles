@@ -20,6 +20,21 @@ import {
   PAIRING_CONFIRMATION_DOMAIN,
   PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS,
   PAIRING_CONFIRMATION_MIN_EXPIRES_IN_MS,
+  MEDIA_CAPS_AUDIO_CHANNELS,
+  MEDIA_CAPS_AUDIO_SAMPLE_RATE_HZ,
+  MEDIA_CAPS_CODECS,
+  MEDIA_CAPS_KINDS,
+  MEDIA_CAPS_MAX_OFFERS_PER_KIND,
+  MEDIA_CAPS_OPUS_BITRATES_BPS,
+  MEDIA_CAPS_PCM_BITS_PER_SAMPLE,
+  MEDIA_CAPS_VERSION,
+  PAIRING_REPEAT_DIGEST_INPUT_BYTES,
+  PAIRING_REPEAT_MAX_EXPIRES_IN_MS,
+  PAIRING_REPEAT_MAX_REQUESTS_PER_ATTEMPT,
+  PAIRING_REPEAT_MIN_EXPIRES_IN_MS,
+  PAIRING_REPEAT_MIN_INTERVAL_MS,
+  PAIRING_REPEAT_REQUEST_DIGEST_BYTES,
+  PAIRING_REPEAT_REQUEST_DOMAIN,
   PROTOCOL_VERSION,
   ProtocolError,
   SEALED_FRAME_OVERHEAD_BYTES,
@@ -27,6 +42,9 @@ import {
   SEALED_TAG_BYTES,
   SUPPORTED_PROTOCOL_VERSIONS,
   buildPairingConfirmationDigestInput,
+  buildPairingRepeatRequestDigestInput,
+  mediaCapsEqual,
+  validateMediaCaps,
   crc32,
   decodeFrame,
   decodeResumeBitmap,
@@ -37,6 +55,15 @@ import {
   validatePayload,
 } from "./codec.mjs";
 
+const MEDIA_CAPS = {
+  version: 1,
+  photo: [{ codec: "jpeg", maxWidth: 1920, maxHeight: 1440, maxBytes: 2097152 }],
+  video: [{
+    codec: "mp4", maxWidth: 1280, maxHeight: 720, maxFps: 30,
+    maxDurationMs: 60000, maxBitrateBps: 4000000, maxBytes: 33554432,
+  }],
+  audio: [{ codec: "opus", sampleRateHz: 16000, channels: 1, bitrateBps: 24000 }],
+};
 const HEX64 = "ab".repeat(32);
 const SESSION = 424242;
 
@@ -50,6 +77,7 @@ const FIXTURES = {
       capabilities: ["photo", "video", "audio_request"],
       firmwareVersion: "0.1.0",
       hardwareRevision: "bench-1",
+      mediaCaps: MEDIA_CAPS,
     },
   },
   hello_response: {
@@ -61,6 +89,7 @@ const FIXTURES = {
       pairingRequired: true,
       maxFrameBytes: 16384,
       maxChunkBytes: 8192,
+      mediaCaps: MEDIA_CAPS,
     },
   },
   pairing_request: {
@@ -72,6 +101,7 @@ const FIXTURES = {
       keyAlgorithm: "ed25519",
       pairingMethod: "numeric_comparison",
       requestedCapabilities: ["photo"],
+      mediaCaps: MEDIA_CAPS,
     },
   },
   pairing_response: {
@@ -82,6 +112,7 @@ const FIXTURES = {
       phonePublicKeyHex: HEX64,
       phoneFingerprintHex: HEX64,
       keyAlgorithm: "ed25519",
+      mediaCaps: MEDIA_CAPS,
     },
   },
   pairing_confirmation: {
@@ -95,6 +126,19 @@ const FIXTURES = {
       phoneEphemeralPublicKeyHex: "44".repeat(32),
       expiresInMs: 30000,
       attemptDigestHex: "55".repeat(32),
+    },
+  },
+  pairing_repeat_request: {
+    sessionId: 0,
+    payload: {
+      sessionId: SESSION,
+      requestId: 1,
+      glassesFingerprintHex: "11".repeat(32),
+      phoneFingerprintHex: "22".repeat(32),
+      glassesEphemeralPublicKeyHex: "33".repeat(32),
+      phoneEphemeralPublicKeyHex: "44".repeat(32),
+      expiresInMs: 30000,
+      requestDigestHex: "66".repeat(32),
     },
   },
   auth_challenge: {
@@ -546,6 +590,8 @@ test("cross-field rules are enforced", () => {
     ["pairing_response", { accepted: false, sessionId: 5, reason: "timeout" }],
     ["pairing_response", { accepted: false, sessionId: 0 }],
     ["pairing_response", { accepted: false, sessionId: 0, reason: "timeout", phonePublicKeyHex: HEX64 }],
+    ["pairing_response", { ...FIXTURES.pairing_response.payload, mediaCaps: undefined }],
+    ["pairing_response", { accepted: false, sessionId: 0, reason: "timeout", mediaCaps: MEDIA_CAPS }],
     // Pairing confirmation: bound attempt, no code field, no reflection.
     ["pairing_confirmation", { ...FIXTURES.pairing_confirmation.payload, sessionId: 0 }],
     ["pairing_confirmation", { ...FIXTURES.pairing_confirmation.payload, confirmed: "yes" }],
@@ -561,6 +607,16 @@ test("cross-field rules are enforced", () => {
       ...FIXTURES.pairing_confirmation.payload,
       phoneEphemeralPublicKeyHex:
         FIXTURES.pairing_confirmation.payload.glassesEphemeralPublicKeyHex,
+    }],
+    // Pairing repeat request: bound attempt, ordinal cap, no code.
+    ["pairing_repeat_request", { ...FIXTURES.pairing_repeat_request.payload, requestId: 0 }],
+    ["pairing_repeat_request", { ...FIXTURES.pairing_repeat_request.payload, requestId: 3 }],
+    ["pairing_repeat_request", { ...FIXTURES.pairing_repeat_request.payload, code: "12345678" }],
+    ["pairing_repeat_request", { ...FIXTURES.pairing_repeat_request.payload, expiresInMs: 999 }],
+    ["pairing_repeat_request", {
+      ...FIXTURES.pairing_repeat_request.payload,
+      phoneEphemeralPublicKeyHex:
+        FIXTURES.pairing_repeat_request.payload.glassesEphemeralPublicKeyHex,
     }],
     // Media metadata arithmetic and kind rules.
     ["media_metadata", { ...FIXTURES.media_metadata.payload, chunkCount: 2 }],
@@ -700,8 +756,33 @@ test("constants.json and codec constants cannot drift", () => {
   assert.equal(constants.messageTypes.pairing_confirmation, 20);
   assert.deepEqual(constants.preSessionTypes, [
     "hello_request", "hello_response", "pairing_request", "pairing_response",
-    "pairing_confirmation", "error", "disconnect",
+    "pairing_confirmation", "pairing_repeat_request", "error", "disconnect",
   ]);
+  assert.equal(constants.messageTypes.pairing_repeat_request, 21);
+  assert.equal(constants.pairingRepeatRequest.domain, PAIRING_REPEAT_REQUEST_DOMAIN);
+  assert.equal(
+    constants.pairingRepeatRequest.requestDigestBytes,
+    PAIRING_REPEAT_REQUEST_DIGEST_BYTES,
+  );
+  assert.equal(constants.pairingRepeatRequest.minExpiresInMs, PAIRING_REPEAT_MIN_EXPIRES_IN_MS);
+  assert.equal(constants.pairingRepeatRequest.maxExpiresInMs, PAIRING_REPEAT_MAX_EXPIRES_IN_MS);
+  assert.equal(
+    constants.pairingRepeatRequest.maxRequestsPerAttempt,
+    PAIRING_REPEAT_MAX_REQUESTS_PER_ATTEMPT,
+  );
+  assert.equal(constants.pairingRepeatRequest.minIntervalMs, PAIRING_REPEAT_MIN_INTERVAL_MS);
+  assert.equal(constants.mediaCaps.version, MEDIA_CAPS_VERSION);
+  assert.deepEqual(constants.mediaCaps.kinds, [...MEDIA_CAPS_KINDS]);
+  assert.deepEqual(constants.mediaCaps.codecs, {
+    photo: [...MEDIA_CAPS_CODECS.photo],
+    video: [...MEDIA_CAPS_CODECS.video],
+    audio: [...MEDIA_CAPS_CODECS.audio],
+  });
+  assert.equal(constants.mediaCaps.maxOffersPerKind, MEDIA_CAPS_MAX_OFFERS_PER_KIND);
+  assert.equal(constants.mediaCaps.audioSampleRateHz, MEDIA_CAPS_AUDIO_SAMPLE_RATE_HZ);
+  assert.equal(constants.mediaCaps.audioChannels, MEDIA_CAPS_AUDIO_CHANNELS);
+  assert.equal(constants.mediaCaps.pcmBitsPerSample, MEDIA_CAPS_PCM_BITS_PER_SAMPLE);
+  assert.deepEqual(constants.mediaCaps.opusBitratesBps, [...MEDIA_CAPS_OPUS_BITRATES_BPS]);
   assert.equal(constants.pairingConfirmation.domain, PAIRING_CONFIRMATION_DOMAIN);
   assert.equal(
     constants.pairingConfirmation.attemptDigestBytes,
@@ -727,15 +808,23 @@ test("constants.json and codec constants cannot drift", () => {
 test("schema.json covers every type with strict objects and session rules", () => {
   const schema = JSON.parse(readFileSync(new URL("../schema.json", import.meta.url), "utf8"));
   assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
-  assert.deepEqual(Object.keys(schema.$defs).sort(), Object.keys(MESSAGE_TYPES).sort());
+  assert.deepEqual(
+    Object.keys(schema.$defs).sort(),
+    [...Object.keys(MESSAGE_TYPES), "media_caps"].sort(),
+  );
   assert.deepEqual(schema.oneOf.map((v) => v.title).sort(), Object.keys(MESSAGE_TYPES).sort());
   for (const [name, def] of Object.entries(schema.$defs)) {
     assert.equal(def.additionalProperties, false, name);
   }
   const preSession = new Set([
     "hello_request", "hello_response", "pairing_request", "pairing_response",
-    "pairing_confirmation",
+    "pairing_confirmation", "pairing_repeat_request",
   ]);
+  for (const name of ["hello_request", "hello_response", "pairing_request"]) {
+    assert.ok(schema.$defs[name].required.includes("mediaCaps"), name);
+    assert.equal(schema.$defs[name].properties.mediaCaps.$ref, "#/$defs/media_caps");
+  }
+  assert.equal(schema.$defs.media_caps.properties.version.const, MEDIA_CAPS_VERSION);
   for (const variant of schema.oneOf) {
     assert.equal(variant.additionalProperties, false, variant.title);
     if (preSession.has(variant.title)) {
@@ -920,4 +1009,90 @@ test("pairing confirmation digest input binds decision and attempt exactly", () 
     () => buildPairingConfirmationDigestInput({ ...params, sessionId: 0 }),
     "ERR_VALIDATION",
   );
+});
+
+test("media caps on the wire are strict and fail closed", () => {
+  validateMediaCaps(structuredClone(MEDIA_CAPS));
+  validateMediaCaps({ version: 1 });
+  const bad = [
+    undefined,
+    null,
+    {},
+    { version: 2, photo: MEDIA_CAPS.photo },
+    { version: 1, lidar: [] },
+    { version: 1, photo: [] },
+    { version: 1, photo: Array(5).fill(MEDIA_CAPS.photo[0]) },
+    { version: 1, photo: [MEDIA_CAPS.photo[0], MEDIA_CAPS.photo[0]] },
+    { version: 1, photo: [{ codec: "webp", maxWidth: 640, maxHeight: 480, maxBytes: 1000 }] },
+    { version: 1, photo: [{ codec: "mp4", maxWidth: 640, maxHeight: 480, maxBytes: 1000 }] },
+    // Irrelevant and missing fields.
+    { version: 1, photo: [{ ...MEDIA_CAPS.photo[0], maxFps: 30 }] },
+    { version: 1, photo: [{ codec: "jpeg", maxWidth: 640, maxHeight: 480 }] },
+    { version: 1, audio: [{ codec: "opus", sampleRateHz: 16000, channels: 1 }] },
+    { version: 1, audio: [{ codec: "pcm-wav", sampleRateHz: 16000, channels: 1, bitrateBps: 24000 }] },
+    // Out of bounds / below floor shape values.
+    { version: 1, photo: [{ codec: "jpeg", maxWidth: 15, maxHeight: 480, maxBytes: 2097152 }] },
+    { version: 1, photo: [{ codec: "jpeg", maxWidth: 8000, maxHeight: 8000, maxBytes: 1000 }] },
+    { version: 1, video: [{ ...MEDIA_CAPS.video[0], maxFps: 61 }] },
+    { version: 1, audio: [{ codec: "opus", sampleRateHz: 48000, channels: 1, bitrateBps: 24000 }] },
+    { version: 1, audio: [{ codec: "opus", sampleRateHz: 16000, channels: 2, bitrateBps: 24000 }] },
+    { version: 1, audio: [{ codec: "opus", sampleRateHz: 16000, channels: 1, bitrateBps: 20000 }] },
+  ];
+  for (const caps of bad) {
+    expectProtocolError(() => validateMediaCaps(caps), "ERR_VALIDATION");
+  }
+  // Absent caps in hello/pairing never default.
+  for (const type of ["hello_request", "hello_response", "pairing_request"]) {
+    const payload = { ...FIXTURES[type].payload };
+    delete payload.mediaCaps;
+    expectProtocolError(() => validatePayload(type, payload), "ERR_VALIDATION");
+  }
+});
+
+test("mediaCapsEqual is exact and offer order is preference", () => {
+  assert.equal(mediaCapsEqual(MEDIA_CAPS, structuredClone(MEDIA_CAPS)), true);
+  const reordered = structuredClone(MEDIA_CAPS);
+  reordered.photo = [
+    { codec: "png", maxWidth: 1920, maxHeight: 1440, maxBytes: 2097152 },
+    MEDIA_CAPS.photo[0],
+  ];
+  const original = structuredClone(MEDIA_CAPS);
+  original.photo = [...reordered.photo].reverse();
+  assert.equal(mediaCapsEqual(original, reordered), false);
+  const reduced = structuredClone(MEDIA_CAPS);
+  reduced.audio[0].bitrateBps = 16000;
+  assert.equal(mediaCapsEqual(MEDIA_CAPS, reduced), false);
+  expectProtocolError(() => mediaCapsEqual(MEDIA_CAPS, { version: 1, photo: [] }), "ERR_VALIDATION");
+});
+
+test("pairing repeat digest input layout is domain-bound and code-free", () => {
+  const { requestDigestHex: _digest, ...repeatParams } =
+    FIXTURES.pairing_repeat_request.payload;
+  const input = buildPairingRepeatRequestDigestInput(repeatParams);
+  assert.equal(input.length, PAIRING_REPEAT_DIGEST_INPUT_BYTES);
+  const domain = new TextEncoder().encode(PAIRING_REPEAT_REQUEST_DOMAIN);
+  assert.deepEqual([...input.subarray(0, domain.length)], [...domain]);
+  const view = new DataView(input.buffer, input.byteOffset, input.byteLength);
+  assert.equal(view.getUint32(domain.length, false), SESSION);
+  assert.equal(view.getUint32(domain.length + 4, false), 1);
+  assert.equal(view.getUint32(domain.length + 8, false), 30000);
+  assert.equal(input[domain.length + 12], 0x11);
+  expectProtocolError(
+    () => buildPairingRepeatRequestDigestInput({ ...repeatParams, requestId: 3 }),
+    "ERR_VALIDATION",
+  );
+});
+
+test("duplicate JSON keys are rejected at nested media-caps levels", () => {
+  const payloadJson = JSON.stringify(FIXTURES.hello_request.payload).replace(
+    '"maxWidth":1920',
+    '"maxWidth":1920,"maxWidth":640',
+  );
+  const frame = buildRaw({
+    typeCode: MESSAGE_TYPES.hello_request,
+    version: 1,
+    sessionId: 0,
+    payloadBytes: new TextEncoder().encode(payloadJson),
+  });
+  expectProtocolError(() => decodeFrame(frame), "ERR_INVALID_JSON");
 });

@@ -401,12 +401,21 @@ static bool json_scan_scalar(json_scan_t *s)
     return json_scan_number(s);
 }
 
-/* Value: scalar or flat array of scalars. Nested objects/arrays do not
- * exist in any valid payload and are rejected here; field-level rules
- * remain the caller's job (see header). */
-static lm_codec_err_t json_scan_value(json_scan_t *s)
+static bool keys_equal(const uint8_t *a, size_t a_len, const uint8_t *b,
+                       size_t b_len);
+
+/* Value: scalar, array, or nested object. mediaCaps in hello/pairing
+ * is the one nested object in valid payloads; structure is still
+ * bounded (depth, members, elements) and duplicate keys are invalid
+ * JSON at every object level, decoded, matching the JS codec.
+ * Field-level rules remain the caller's job (see header). */
+#define JSON_MAX_DEPTH 8u
+static lm_codec_err_t json_scan_value(json_scan_t *s, unsigned depth)
 {
-    if (s->pos < s->len && s->p[s->pos] == '[') {
+    if (depth > JSON_MAX_DEPTH || s->pos >= s->len) {
+        return LM_CODEC_ERR_INVALID_JSON;
+    }
+    if (s->p[s->pos] == '[') {
         s->pos++;
         json_skip_ws(s);
         if (json_consume(s, ']')) {
@@ -415,8 +424,9 @@ static lm_codec_err_t json_scan_value(json_scan_t *s)
         size_t count = 0;
         for (;;) {
             json_skip_ws(s);
-            if (!json_scan_scalar(s)) {
-                return LM_CODEC_ERR_INVALID_JSON;
+            lm_codec_err_t err = json_scan_value(s, depth + 1);
+            if (err != LM_CODEC_OK) {
+                return err;
             }
             count++;
             if (count > JSON_MAX_ARRAY_ELEMENTS) {
@@ -424,6 +434,51 @@ static lm_codec_err_t json_scan_value(json_scan_t *s)
             }
             json_skip_ws(s);
             if (json_consume(s, ']')) {
+                return LM_CODEC_OK;
+            }
+            if (!json_consume(s, ',')) {
+                return LM_CODEC_ERR_INVALID_JSON;
+            }
+        }
+    }
+    if (s->p[s->pos] == '{') {
+        s->pos++;
+        const uint8_t *keys[JSON_MAX_MEMBERS];
+        size_t key_lens[JSON_MAX_MEMBERS];
+        size_t member_count = 0;
+        json_skip_ws(s);
+        if (json_consume(s, '}')) {
+            return LM_CODEC_OK;
+        }
+        for (;;) {
+            json_skip_ws(s);
+            const uint8_t *key;
+            size_t key_len;
+            if (!json_scan_string(s, &key, &key_len)) {
+                return LM_CODEC_ERR_INVALID_JSON;
+            }
+            if (member_count >= JSON_MAX_MEMBERS) {
+                return LM_CODEC_ERR_VALIDATION;
+            }
+            for (size_t i = 0; i < member_count; i++) {
+                if (keys_equal(keys[i], key_lens[i], key, key_len)) {
+                    return LM_CODEC_ERR_INVALID_JSON; /* duplicate key */
+                }
+            }
+            keys[member_count] = key;
+            key_lens[member_count] = key_len;
+            member_count++;
+            json_skip_ws(s);
+            if (!json_consume(s, ':')) {
+                return LM_CODEC_ERR_INVALID_JSON;
+            }
+            json_skip_ws(s);
+            lm_codec_err_t err = json_scan_value(s, depth + 1);
+            if (err != LM_CODEC_OK) {
+                return err;
+            }
+            json_skip_ws(s);
+            if (json_consume(s, '}')) {
                 return LM_CODEC_OK;
             }
             if (!json_consume(s, ',')) {
@@ -574,7 +629,7 @@ static lm_codec_err_t check_control_payload(const uint8_t *payload,
                 return LM_CODEC_ERR_INVALID_JSON;
             }
             json_skip_ws(&s);
-            lm_codec_err_t err = json_scan_value(&s);
+            lm_codec_err_t err = json_scan_value(&s, 1);
             if (err != LM_CODEC_OK) {
                 return err;
             }

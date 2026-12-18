@@ -76,7 +76,10 @@ export function validateDeployment(brokerRoot) {
 
   // ---------------------------------------------------------- env contract
   // Env names the code actually reads (src/ + scripts/, tests excluded).
-  const knownEnv = new Set(["NODE_ENV"]); // read via config production check
+  // NODE_ENV is read via the config production check; PATH/HOME/TMPDIR
+  // are process basics the host-side verifier passes through to its
+  // simulated container, not broker configuration to document.
+  const knownEnv = new Set(["NODE_ENV", "PATH", "HOME", "TMPDIR"]);
   for (const dir of ["src", "scripts"]) {
     for (const file of readdirSync(join(brokerRoot, dir))) {
       if (!file.endsWith(".mjs") || file.endsWith(".test.mjs")) continue;
@@ -91,7 +94,7 @@ export function validateDeployment(brokerRoot) {
     errors.push(`.env.example: ${name} is set more than once; keep one active entry`);
   }
   for (const name of knownEnv) {
-    if (name === "NODE_ENV") continue; // BROKER_ENV is the documented switch
+    if (["NODE_ENV", "PATH", "HOME", "TMPDIR"].includes(name)) continue;
     check(exampleEnv.has(name), `.env.example: ${name} is read by the code but not documented`);
   }
   for (const name of exampleEnv.keys()) {
@@ -185,6 +188,42 @@ export function validateDeployment(brokerRoot) {
   check(dockerfile.includes("process.env.BROKER_PORT"),
     "deploy/Dockerfile: HEALTHCHECK must honour BROKER_PORT instead of hard-coding the port");
 
+  // Image hygiene: this image is dependency-free Node plus two COPYed
+  // dirs. Anything beyond that is a secret-leak or supply-chain risk
+  // that must be reviewed, not slipped in: no ADD (can fetch URLs /
+  // unpack archives), no ARG (build args end up in image history),
+  // no secret-named ENV/ARG in any form (the space form
+  // `ENV NAME value` evades the NAME=value parser above), and the
+  // only RUN is creating the data volume dir owned by the runtime
+  // user (no apt/curl/npm install in a dependency-free image).
+  const dockerJoined = dockerfile.replace(/\\\n\s*/g, " ");
+  check(!/^ADD\s/m.test(dockerJoined),
+    "deploy/Dockerfile: ADD is forbidden (URL fetch/archive unpack); use COPY of named dirs");
+  check(!/^ARG\s/m.test(dockerJoined),
+    "deploy/Dockerfile: ARG is forbidden (build args leak into image history); config is runtime env only");
+  check(!/^(?:ENV|ARG)\s+.*(?:API_KEY|_TOKENS?\b|SECRET|PASSWORD|CREDENTIAL)/m.test(dockerJoined),
+    "deploy/Dockerfile: secret-named ENV/ARG must never be baked into the image; secrets arrive via env_file at runtime");
+  const runLines = [...dockerJoined.matchAll(/^RUN\s+(.+)$/gm)].map((m) => m[1].trim());
+  check(runLines.every((line) =>
+    line === `mkdir -p ${dataDir} && chown ${user}:${user} ${dataDir}`),
+    `deploy/Dockerfile: only RUN allowed is "mkdir -p ${dataDir} && chown ${user}:${user} ${dataDir}", found: ${runLines.join(" | ") || "(none)"}`);
+  check(user === "node",
+    "deploy/Dockerfile: USER must be the base image's node user (owns /data via the RUN chown)");
+  check(/^WORKDIR\s+\/app\s*$/m.test(dockerJoined),
+    "deploy/Dockerfile: WORKDIR must be /app (CMD and COPY dests are relative to it)");
+  check(cmdTarget === "src/server.mjs",
+    "deploy/Dockerfile: CMD must exec node src/server.mjs directly so SIGTERM reaches Node as PID 1");
+  check(!/^ENTRYPOINT\s/m.test(dockerJoined),
+    "deploy/Dockerfile: ENTRYPOINT wrapper is forbidden (shell wrapper would swallow SIGTERM); CMD is the entrypoint");
+  for (const flag of ["--interval=", "--timeout=", "--retries="]) {
+    check(new RegExp(`^HEALTHCHECK[^\\n]*${flag}`, "m").test(dockerJoined),
+      `deploy/Dockerfile: HEALTHCHECK must set ${flag} explicitly`);
+  }
+  for (const { source } of copySources) {
+    check(["src", "scripts"].includes(source),
+      `deploy/Dockerfile: COPY source "${source}" is not src/ or scripts/; widening the image contents needs review (secret-in-image risk)`);
+  }
+
   // Every runtime file reachable from the entry points must exist and must
   // not be dockerignored out of the image.
   const ignorePatterns = parseDockerignore(dockerignore);
@@ -199,7 +238,9 @@ export function validateDeployment(brokerRoot) {
 
   // ------------------------------------------------------------ .dockerignore
   for (const probe of [".env", ".env.local", "data/quota-state.json", "src/debug.pem",
-    "src/debug.key", "credentials.json", "secrets.json"]) {
+    "src/debug.key", "credentials.json", "secrets.json",
+    "scripts/validate-deployment.mjs", "scripts/verify-container.mjs",
+    "src/server.test.mjs"]) {
     check(isIgnored(ignorePatterns, probe),
       `.dockerignore: ${probe} must be excluded from the build context`);
   }
@@ -257,6 +298,22 @@ export function validateDeployment(brokerRoot) {
     "deploy/docker-compose.yml: restart policy must be unless-stopped or always");
   check(/max-size:/.test(compose) && /max-file:/.test(compose),
     "deploy/docker-compose.yml: json-file log rotation (max-size/max-file) must stay configured");
+  // Least privilege: read_only/cap_drop/no-new-privileges above are
+  // meaningless if a later edit re-grants privilege around them.
+  check(!/privileged:\s*true/.test(compose),
+    "deploy/docker-compose.yml: privileged must never be true");
+  check(!/cap_add:/.test(compose),
+    "deploy/docker-compose.yml: cap_add must stay absent (cap_drop ALL is the posture)");
+  check(!/network_mode:\s*"?host"?/.test(compose),
+    "deploy/docker-compose.yml: network_mode host would bypass the localhost-only port publish");
+  check(/tmpfs:\s*\n\s+-\s*\/tmp\s*$/m.test(compose),
+    "deploy/docker-compose.yml: tmpfs /tmp must stay (read_only rootfs still needs a writable /tmp)");
+  check(/pids_limit:\s*\d+/.test(compose),
+    "deploy/docker-compose.yml: pids_limit must stay set (fork-bomb bound)");
+  const composeUser = compose.match(/^\s+user:\s*"?([^"\n]+)"?\s*$/m)?.[1]?.trim();
+  check(composeUser === undefined ||
+      (composeUser !== "root" && composeUser !== "0" && !composeUser.startsWith("0:")),
+    "deploy/docker-compose.yml: user override must stay non-root (Dockerfile USER node otherwise)");
   const composeHealth = compose.match(/healthcheck:[\s\S]*?(\/[a-z-]+)/)?.[1];
   check(composeHealth === undefined || composeHealth === "/health",
     "deploy/docker-compose.yml: healthcheck override must probe /health like the Dockerfile");

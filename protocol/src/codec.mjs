@@ -85,6 +85,44 @@ export const PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS = 60000;
 /** Exact digest-input length: domain + decision + 2*u32 + 4*32 bytes. */
 export const PAIRING_CONFIRMATION_DIGEST_INPUT_BYTES =
   PAIRING_CONFIRMATION_DOMAIN.length + 1 + 4 + 4 + 4 * 32;
+/**
+ * Pairing repeat-code request (DECIDED D3, docs/pairing-ux.md): the
+ * phone owner explicitly taps repeat; the glasses replay the code
+ * only through the private glasses speaker. At most 2 repeats per
+ * attempt (3 plays total including the initial play), at least
+ * PAIRING_REPEAT_MIN_INTERVAL_MS apart, inside the same window.
+ * The request digest binds the request ordinal to the attempt
+ * exactly like the confirmation digest; the code is never sent.
+ */
+export const PAIRING_REPEAT_REQUEST_DOMAIN = "lensmate-pairing-repeat-request-v1";
+export const PAIRING_REPEAT_REQUEST_DIGEST_BYTES = 32;
+export const PAIRING_REPEAT_MIN_EXPIRES_IN_MS = 1000;
+export const PAIRING_REPEAT_MAX_EXPIRES_IN_MS = 60000;
+export const PAIRING_REPEAT_MAX_REQUESTS_PER_ATTEMPT = 2;
+export const PAIRING_REPEAT_MIN_INTERVAL_MS = 1000;
+/** Exact digest-input length: domain + 3*u32 + 4*32 bytes. */
+export const PAIRING_REPEAT_DIGEST_INPUT_BYTES =
+  PAIRING_REPEAT_REQUEST_DOMAIN.length + 4 + 4 + 4 + 4 * 32;
+/**
+ * Media caps carried on the wire in hello/pairing (mediaCaps).
+ * Mirrors media/negotiation.mjs and firmware lm_media_negotiation;
+ * media/negotiation-vectors.json is the shared vector set. Unknown
+ * codecs/fields, duplicates, irrelevant fields, and out-of-bounds
+ * caps are invalid, never ignored: ignoring an unknown offer could
+ * silently turn a peer's only format into a different one.
+ */
+export const MEDIA_CAPS_VERSION = 1;
+export const MEDIA_CAPS_KINDS = Object.freeze(["photo", "video", "audio"]);
+export const MEDIA_CAPS_CODECS = Object.freeze({
+  photo: Object.freeze(["jpeg", "png"]),
+  video: Object.freeze(["mp4"]),
+  audio: Object.freeze(["opus", "pcm-wav"]),
+});
+export const MEDIA_CAPS_MAX_OFFERS_PER_KIND = 4;
+export const MEDIA_CAPS_AUDIO_SAMPLE_RATE_HZ = 16000;
+export const MEDIA_CAPS_AUDIO_CHANNELS = 1;
+export const MEDIA_CAPS_PCM_BITS_PER_SAMPLE = 16;
+export const MEDIA_CAPS_OPUS_BITRATES_BPS = Object.freeze([16000, 24000, 32000]);
 
 /** Frame flag bits. Unknown bits are rejected. */
 export const FLAGS = Object.freeze({ ackRequested: 0x01, retransmit: 0x02 });
@@ -100,6 +138,7 @@ export const MESSAGE_TYPES = Object.freeze({
   pairing_request: 3,
   pairing_response: 4,
   pairing_confirmation: 20,
+  pairing_repeat_request: 21,
   auth_challenge: 5,
   auth_response: 6,
   session_ready: 7,
@@ -132,6 +171,7 @@ export const BOOTSTRAP_TYPES = Object.freeze([
   "pairing_request",
   "pairing_response",
   "pairing_confirmation",
+  "pairing_repeat_request",
 ]);
 
 /** Mutual-auth types: version 2 plaintext, signed-ephemeral exchange. */
@@ -170,6 +210,7 @@ export const PRE_SESSION_TYPES = Object.freeze([
   "pairing_request",
   "pairing_response",
   "pairing_confirmation",
+  "pairing_repeat_request",
   "error",
   "disconnect",
 ]);
@@ -179,6 +220,7 @@ const SESSION_ZERO_ONLY = new Set([
   "pairing_request",
   "pairing_response",
   "pairing_confirmation",
+  "pairing_repeat_request",
 ]);
 const SESSION_ANY = new Set(["error", "disconnect"]);
 
@@ -506,20 +548,172 @@ function checkNegotiatedChunkFits(payload, type) {
   }
 }
 
+
+/* ------------------------------------------------------------ media caps */
+/* Strict wire validation of mediaCaps, mirroring
+ * media/negotiation.mjs validateMediaCaps + negotiateMedia version
+ * rule and firmware lm_media_caps_validate. Bounds/floors live in
+ * docs/media-negotiation.md; floors are a negotiation concern, not
+ * a shape concern, so below-floor caps are valid shape here and
+ * are refused/reported by negotiation, never silently degraded. */
+const MEDIA_CAP_FIELDS = Object.freeze({
+  jpeg: Object.freeze(["maxWidth", "maxHeight", "maxBytes"]),
+  png: Object.freeze(["maxWidth", "maxHeight", "maxBytes"]),
+  mp4: Object.freeze([
+    "maxWidth", "maxHeight", "maxFps", "maxDurationMs", "maxBitrateBps", "maxBytes",
+  ]),
+  opus: Object.freeze(["sampleRateHz", "channels", "bitrateBps"]),
+  "pcm-wav": Object.freeze(["sampleRateHz", "channels", "bitsPerSample"]),
+});
+const MEDIA_CAPS_LIMITS = Object.freeze({
+  minDimension: 16, maxDimension: 8192, maxPixels: 8192 * 4096,
+  minPhotoBytes: 1024, maxPhotoBytes: 64 * 1024 * 1024,
+  minVideoBytes: 1024, maxVideoBytes: 512 * 1024 * 1024,
+  minFps: 1, maxFps: 60, minDurationMs: 100, maxDurationMs: 600000,
+  minVideoBitrateBps: 50000, maxVideoBitrateBps: 50000000,
+});
+
+function mediaCapsFail(field, message) {
+  validationFail(field, message);
+}
+
+function checkMediaCapInt(offer, field, name, min, max) {
+  const value = offer[name];
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    mediaCapsFail(field, `${name} must be an integer in [${min}, ${max}]`);
+  }
+}
+
+/**
+ * Validate one peer's wire media caps. Throws ProtocolError
+ * ERR_VALIDATION (field under `fieldPrefix`, default "mediaCaps")
+ * on unknown version/codec/field, duplicate offers, missing or
+ * irrelevant cap fields, empty/oversize offer lists, or
+ * out-of-bounds caps. A kind with no offers is absent, never an
+ * empty array. Returns the caps for chaining.
+ */
+export function validateMediaCaps(caps, fieldPrefix = "mediaCaps") {
+  if (!isPlainObject(caps)) mediaCapsFail(fieldPrefix, "must be a plain object");
+  for (const key of Object.keys(caps)) {
+    if (key !== "version" && !MEDIA_CAPS_KINDS.includes(key)) {
+      mediaCapsFail(`${fieldPrefix}.${key}`, "unknown field");
+    }
+  }
+  if (caps.version !== MEDIA_CAPS_VERSION) {
+    // A version above 1 is refused, not guessed at: the meaning of
+    // its fields is unknown. Missing/non-integer is equally invalid.
+    mediaCapsFail(`${fieldPrefix}.version`, `must be ${MEDIA_CAPS_VERSION}`);
+  }
+  const L = MEDIA_CAPS_LIMITS;
+  for (const kind of MEDIA_CAPS_KINDS) {
+    if (!(kind in caps)) continue;
+    const field = `${fieldPrefix}.${kind}`;
+    const offers = caps[kind];
+    if (!Array.isArray(offers) || offers.length < 1 ||
+        offers.length > MEDIA_CAPS_MAX_OFFERS_PER_KIND) {
+      mediaCapsFail(field, `must be an array of 1..${MEDIA_CAPS_MAX_OFFERS_PER_KIND} offers`);
+    }
+    const seen = new Set();
+    for (const offer of offers) {
+      if (!isPlainObject(offer)) mediaCapsFail(field, "each offer must be a plain object");
+      if (!MEDIA_CAPS_CODECS[kind].includes(offer.codec)) {
+        mediaCapsFail(field, `unknown codec for ${kind}`);
+      }
+      if (seen.has(offer.codec)) mediaCapsFail(field, `duplicate codec ${offer.codec}`);
+      seen.add(offer.codec);
+      const fields = MEDIA_CAP_FIELDS[offer.codec];
+      for (const key of Object.keys(offer)) {
+        if (key !== "codec" && !fields.includes(key)) {
+          mediaCapsFail(field, `unexpected field ${key} for ${offer.codec}`);
+        }
+      }
+      for (const name of fields) {
+        if (!(name in offer)) mediaCapsFail(field, `missing ${name} for ${offer.codec}`);
+      }
+      if (kind === "photo" || kind === "video") {
+        checkMediaCapInt(offer, field, "maxWidth", L.minDimension, L.maxDimension);
+        checkMediaCapInt(offer, field, "maxHeight", L.minDimension, L.maxDimension);
+        if (offer.maxWidth * offer.maxHeight > L.maxPixels) {
+          mediaCapsFail(field, "pixel count out of bounds");
+        }
+      }
+      if (kind === "photo") {
+        checkMediaCapInt(offer, field, "maxBytes", L.minPhotoBytes, L.maxPhotoBytes);
+      } else if (kind === "video") {
+        checkMediaCapInt(offer, field, "maxFps", L.minFps, L.maxFps);
+        checkMediaCapInt(offer, field, "maxDurationMs", L.minDurationMs, L.maxDurationMs);
+        checkMediaCapInt(offer, field, "maxBitrateBps", L.minVideoBitrateBps, L.maxVideoBitrateBps);
+        checkMediaCapInt(offer, field, "maxBytes", L.minVideoBytes, L.maxVideoBytes);
+      } else {
+        // Audio is pinned to the internal pipeline format; negotiation
+        // never resamples or re-channels to make an offer fit.
+        if (offer.sampleRateHz !== MEDIA_CAPS_AUDIO_SAMPLE_RATE_HZ) {
+          mediaCapsFail(field, `sampleRateHz must be ${MEDIA_CAPS_AUDIO_SAMPLE_RATE_HZ}`);
+        }
+        if (offer.channels !== MEDIA_CAPS_AUDIO_CHANNELS) {
+          mediaCapsFail(field, `channels must be ${MEDIA_CAPS_AUDIO_CHANNELS}`);
+        }
+        if (offer.codec === "opus" &&
+            !MEDIA_CAPS_OPUS_BITRATES_BPS.includes(offer.bitrateBps)) {
+          mediaCapsFail(field, "bitrateBps is not an allowed operating point");
+        }
+        if (offer.codec === "pcm-wav" &&
+            offer.bitsPerSample !== MEDIA_CAPS_PCM_BITS_PER_SAMPLE) {
+          mediaCapsFail(field, `bitsPerSample must be ${MEDIA_CAPS_PCM_BITS_PER_SAMPLE}`);
+        }
+      }
+    }
+  }
+  return caps;
+}
+
+function mediaCapsField(payload, type) {
+  if (!Object.hasOwn(payload, "mediaCaps")) {
+    validationFail(`${type}.mediaCaps`, "missing required field");
+  }
+  validateMediaCaps(payload.mediaCaps, `${type}.mediaCaps`);
+}
+
+/**
+ * Exact caps equality for the hello -> pairing consistency rule:
+ * the caps a peer advertises in pairing must be byte-for-byte the
+ * caps it advertised in hello for the same attempt (offer order is
+ * preference order, so order matters). Any change aborts pairing;
+ * there is no mid-attempt downgrade. Both inputs are validated.
+ */
+export function mediaCapsEqual(a, b) {
+  validateMediaCaps(a);
+  validateMediaCaps(b);
+  const canonical = (caps) => JSON.stringify({
+    version: caps.version,
+    photo: caps.photo ?? null,
+    video: caps.video ?? null,
+    audio: caps.audio ?? null,
+  }, (key, value) => {
+    if (isPlainObject(value)) {
+      return Object.fromEntries(
+        Object.keys(value).sort().map((k) => [k, value[k]]));
+    }
+    return value;
+  });
+  return canonical(a) === canonical(b);
+}
+
 /* ------------------------------------------------------ payload validators */
 
 const VALIDATORS = {
   hello_request(p, t) {
-    checkFields(p, t, ["deviceId", "supportedVersions", "capabilities", "firmwareVersion", "hardwareRevision"], []);
+    checkFields(p, t, ["deviceId", "supportedVersions", "capabilities", "firmwareVersion", "hardwareRevision", "mediaCaps"], []);
     stringField(p, t, "deviceId", { minLength: 8, maxLength: 64, pattern: PATTERNS.deviceId });
     versionList(p, t, "supportedVersions");
     capabilityList(p, t, "capabilities");
     stringField(p, t, "firmwareVersion", { minLength: 5, maxLength: 32, pattern: PATTERNS.versionString });
     stringField(p, t, "hardwareRevision", { minLength: 1, maxLength: 32, pattern: PATTERNS.hardwareRevision });
+    mediaCapsField(p, t);
   },
 
   hello_response(p, t) {
-    checkFields(p, t, ["selectedVersion", "appVersion", "capabilities", "pairingRequired", "maxFrameBytes", "maxChunkBytes"], []);
+    checkFields(p, t, ["selectedVersion", "appVersion", "capabilities", "pairingRequired", "maxFrameBytes", "maxChunkBytes", "mediaCaps"], []);
     // Fail closed on downgrade: this codec establishes version 2 sessions
     // only. A peer without version 2 gets error/unsupported_version, never
     // a selectedVersion of 1 followed by plaintext session traffic.
@@ -535,22 +729,24 @@ const VALIDATORS = {
     intField(p, t, "maxFrameBytes", { min: 1024, max: MAX_FRAME_BYTES });
     intField(p, t, "maxChunkBytes", { min: 256, max: MAX_CHUNK_DATA_BYTES });
     checkNegotiatedChunkFits(p, t);
+    mediaCapsField(p, t);
   },
 
   pairing_request(p, t) {
     // Public key and fingerprint only. A private key, PIN, or any other
     // secret must never appear in this (or any) message.
-    checkFields(p, t, ["deviceId", "publicKeyHex", "fingerprintHex", "keyAlgorithm", "pairingMethod", "requestedCapabilities"], []);
+    checkFields(p, t, ["deviceId", "publicKeyHex", "fingerprintHex", "keyAlgorithm", "pairingMethod", "requestedCapabilities", "mediaCaps"], []);
     stringField(p, t, "deviceId", { minLength: 8, maxLength: 64, pattern: PATTERNS.deviceId });
     hexField(p, t, "publicKeyHex", { minChars: 64, maxChars: 256 });
     hexField(p, t, "fingerprintHex", { minChars: 64, maxChars: 64 });
     enumField(p, t, "keyAlgorithm", ENUMS.keyAlgorithm);
     enumField(p, t, "pairingMethod", ENUMS.pairingMethod);
     capabilityList(p, t, "requestedCapabilities");
+    mediaCapsField(p, t);
   },
 
   pairing_response(p, t) {
-    checkFields(p, t, ["accepted", "sessionId"], ["phonePublicKeyHex", "phoneFingerprintHex", "keyAlgorithm", "reason"]);
+    checkFields(p, t, ["accepted", "sessionId"], ["phonePublicKeyHex", "phoneFingerprintHex", "keyAlgorithm", "reason", "mediaCaps"]);
     boolField(p, t, "accepted");
     intField(p, t, "sessionId", { min: 0, max: UINT32_MAX });
     if (p.accepted) {
@@ -558,11 +754,12 @@ const VALIDATORS = {
       hexField(p, t, "phonePublicKeyHex", { minChars: 64, maxChars: 256 });
       hexField(p, t, "phoneFingerprintHex", { minChars: 64, maxChars: 64 });
       enumField(p, t, "keyAlgorithm", ENUMS.keyAlgorithm);
+      mediaCapsField(p, t);
       if (p.reason !== undefined) validationFail(`${t}.reason`, "must be absent when accepted");
     } else {
       if (p.sessionId !== 0) validationFail(`${t}.sessionId`, "rejected pairing must use sessionId 0");
       enumField(p, t, "reason", ENUMS.pairingRejectReason);
-      for (const key of ["phonePublicKeyHex", "phoneFingerprintHex", "keyAlgorithm"]) {
+      for (const key of ["phonePublicKeyHex", "phoneFingerprintHex", "keyAlgorithm", "mediaCaps"]) {
         if (p[key] !== undefined) validationFail(`${t}.${key}`, "must be absent when rejected");
       }
     }
@@ -608,6 +805,52 @@ const VALIDATORS = {
       max: PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS,
     });
     hexField(p, t, "attemptDigestHex", { minChars: 64, maxChars: 64 });
+    if (p.glassesFingerprintHex === p.phoneFingerprintHex) {
+      validationFail(`${t}.phoneFingerprintHex`, "must differ from glassesFingerprintHex");
+    }
+    if (p.glassesEphemeralPublicKeyHex === p.phoneEphemeralPublicKeyHex) {
+      validationFail(
+        `${t}.phoneEphemeralPublicKeyHex`,
+        "must differ from glassesEphemeralPublicKeyHex",
+      );
+    }
+  },
+
+  pairing_repeat_request(p, t) {
+    // D3 repeat-code request. Shape only: the receiver must match
+    // every bound value against the live attempt, recompute the
+    // request digest, enforce next-requestId, the per-attempt cap,
+    // the minimum interval, and the pairing-window deadline, and
+    // replay nothing on any failure. The code has no field here.
+    checkFields(
+      p,
+      t,
+      [
+        "sessionId",
+        "requestId",
+        "glassesFingerprintHex",
+        "phoneFingerprintHex",
+        "glassesEphemeralPublicKeyHex",
+        "phoneEphemeralPublicKeyHex",
+        "expiresInMs",
+        "requestDigestHex",
+      ],
+      [],
+    );
+    intField(p, t, "sessionId", { min: 1, max: UINT32_MAX });
+    intField(p, t, "requestId", {
+      min: 1,
+      max: PAIRING_REPEAT_MAX_REQUESTS_PER_ATTEMPT,
+    });
+    hexField(p, t, "glassesFingerprintHex", { minChars: 64, maxChars: 64 });
+    hexField(p, t, "phoneFingerprintHex", { minChars: 64, maxChars: 64 });
+    hexField(p, t, "glassesEphemeralPublicKeyHex", { minChars: 64, maxChars: 64 });
+    hexField(p, t, "phoneEphemeralPublicKeyHex", { minChars: 64, maxChars: 64 });
+    intField(p, t, "expiresInMs", {
+      min: PAIRING_REPEAT_MIN_EXPIRES_IN_MS,
+      max: PAIRING_REPEAT_MAX_EXPIRES_IN_MS,
+    });
+    hexField(p, t, "requestDigestHex", { minChars: 64, maxChars: 64 });
     if (p.glassesFingerprintHex === p.phoneFingerprintHex) {
       validationFail(`${t}.phoneFingerprintHex`, "must differ from glassesFingerprintHex");
     }
@@ -1004,6 +1247,83 @@ export function buildPairingConfirmationDigestInput(params) {
 }
 
 /**
+ * Exact bytes hashed (SHA-256) into pairing_repeat_request's
+ * requestDigestHex:
+ *
+ *   "lensmate-pairing-repeat-request-v1" || sessionId (u32 BE) ||
+ *   requestId (u32 BE) || expiresInMs (u32 BE) ||
+ *   glassesFingerprint || phoneFingerprint ||
+ *   glassesEphemeralPublicKey || phoneEphemeralPublicKey
+ *
+ * The requestId inside the digest makes each repeat ordinal a
+ * distinct request: a replayed first repeat cannot pass as the
+ * second. The 8-digit code is deliberately not an input.
+ */
+export function buildPairingRepeatRequestDigestInput(params) {
+  const t = "pairing_repeat_request";
+  if (!isPlainObject(params)) validationFail(t, "params must be a plain object");
+  checkFields(
+    params,
+    t,
+    [
+      "sessionId",
+      "requestId",
+      "glassesFingerprintHex",
+      "phoneFingerprintHex",
+      "glassesEphemeralPublicKeyHex",
+      "phoneEphemeralPublicKeyHex",
+      "expiresInMs",
+    ],
+    [],
+  );
+  intField(params, t, "sessionId", { min: 1, max: UINT32_MAX });
+  intField(params, t, "requestId", {
+    min: 1,
+    max: PAIRING_REPEAT_MAX_REQUESTS_PER_ATTEMPT,
+  });
+  hexField(params, t, "glassesFingerprintHex", { minChars: 64, maxChars: 64 });
+  hexField(params, t, "phoneFingerprintHex", { minChars: 64, maxChars: 64 });
+  hexField(params, t, "glassesEphemeralPublicKeyHex", { minChars: 64, maxChars: 64 });
+  hexField(params, t, "phoneEphemeralPublicKeyHex", { minChars: 64, maxChars: 64 });
+  intField(params, t, "expiresInMs", {
+    min: PAIRING_REPEAT_MIN_EXPIRES_IN_MS,
+    max: PAIRING_REPEAT_MAX_EXPIRES_IN_MS,
+  });
+  if (params.glassesFingerprintHex === params.phoneFingerprintHex) {
+    validationFail(`${t}.phoneFingerprintHex`, "must differ from glassesFingerprintHex");
+  }
+  if (params.glassesEphemeralPublicKeyHex === params.phoneEphemeralPublicKeyHex) {
+    validationFail(
+      `${t}.phoneEphemeralPublicKeyHex`,
+      "must differ from glassesEphemeralPublicKeyHex",
+    );
+  }
+  const out = new Uint8Array(PAIRING_REPEAT_DIGEST_INPUT_BYTES);
+  const view = new DataView(out.buffer);
+  let offset = 0;
+  for (const ch of PAIRING_REPEAT_REQUEST_DOMAIN) {
+    out[offset] = ch.charCodeAt(0);
+    offset += 1;
+  }
+  view.setUint32(offset, params.sessionId, false);
+  offset += 4;
+  view.setUint32(offset, params.requestId, false);
+  offset += 4;
+  view.setUint32(offset, params.expiresInMs, false);
+  offset += 4;
+  for (const hex of [
+    params.glassesFingerprintHex,
+    params.phoneFingerprintHex,
+    params.glassesEphemeralPublicKeyHex,
+    params.phoneEphemeralPublicKeyHex,
+  ]) {
+    out.set(hexToBytes(hex), offset);
+    offset += 32;
+  }
+  return out;
+}
+
+/**
  * Pick the highest protocol version both sides support.
  * @param {number[]} localSupported Ascending unique versions.
  * @param {number[]} remoteSupported Ascending unique versions.
@@ -1239,19 +1559,21 @@ export function encodeFrame({ type, sessionId, sequence, flags = 0, version, pay
 }
 
 /**
- * Extract top-level keys of a JSON object text. Payloads are flat (nested
- * objects are rejected by validation), so top-level duplicate detection is
- * sufficient to stop "last key wins" ambiguity between parsers.
+ * Duplicate JSON object keys at ANY level (mediaCaps nests objects
+ * inside arrays, so top-level-only detection would let a repeated
+ * nested key smuggle a second value past JSON.parse's last-wins).
+ * Keys are compared decoded, so an escaped spelling of an earlier
+ * key is the same key. Malformed input returns false here and
+ * JSON.parse reports the real error.
  */
-function topLevelKeys(jsonText) {
-  const keys = [];
+function hasDuplicateObjectKeys(jsonText) {
   let i = 0;
   const n = jsonText.length;
   const skipWs = () => {
-    while (i < n && (jsonText[i] === " " || jsonText[i] === "\t" || jsonText[i] === "\n" || jsonText[i] === "\r")) i += 1;
+    while (i < n && (jsonText[i] === " " || jsonText[i] === "\t" ||
+           jsonText[i] === "\n" || jsonText[i] === "\r")) i += 1;
   };
   const readString = () => {
-    // jsonText[i] === '"'; returns the decoded string.
     let out = "";
     i += 1;
     while (i < n && jsonText[i] !== '"') {
@@ -1269,42 +1591,51 @@ function topLevelKeys(jsonText) {
         i += 1;
       }
     }
-    i += 1; // closing quote
+    i += 1;
     return out;
   };
-  skipWs();
-  if (jsonText[i] !== "{") return keys;
-  i += 1;
-  skipWs();
-  if (jsonText[i] === "}") return keys;
-  for (;;) {
+  // Returns true when a duplicate key was found in this value.
+  const scanValue = (depth) => {
+    if (depth > 32) return false; // JSON.parse/validators bound the rest
     skipWs();
-    if (jsonText[i] !== '"') return keys; // malformed; JSON.parse will report it
-    keys.push(readString());
-    skipWs();
-    if (jsonText[i] !== ":") return keys;
-    i += 1;
-    // Skip the value, tracking nesting and strings.
-    let depth = 0;
-    while (i < n) {
-      const ch = jsonText[i];
-      if (ch === '"') {
-        readString();
-        continue;
+    if (jsonText[i] === "{") {
+      i += 1;
+      const keys = new Set();
+      skipWs();
+      if (jsonText[i] === "}") { i += 1; return false; }
+      for (;;) {
+        skipWs();
+        if (jsonText[i] !== '"') return false;
+        const key = readString();
+        if (keys.has(key)) return true;
+        keys.add(key);
+        skipWs();
+        if (jsonText[i] !== ":") return false;
+        i += 1;
+        if (scanValue(depth + 1)) return true;
+        skipWs();
+        if (jsonText[i] === ",") { i += 1; continue; }
+        if (jsonText[i] === "}") { i += 1; }
+        return false;
       }
-      if (ch === "{" || ch === "[") depth += 1;
-      else if (ch === "}" || ch === "]") {
-        if (depth === 0) break;
-        depth -= 1;
-      } else if (ch === "," && depth === 0) break;
-      i += 1;
     }
-    if (jsonText[i] === ",") {
+    if (jsonText[i] === "[") {
       i += 1;
-      continue;
+      skipWs();
+      if (jsonText[i] === "]") { i += 1; return false; }
+      for (;;) {
+        if (scanValue(depth + 1)) return true;
+        skipWs();
+        if (jsonText[i] === ",") { i += 1; continue; }
+        if (jsonText[i] === "]") { i += 1; }
+        return false;
+      }
     }
-    return keys;
-  }
+    if (jsonText[i] === '"') { readString(); return false; }
+    while (i < n && !",}] \t\n\r".includes(jsonText[i])) i += 1;
+    return false;
+  };
+  return scanValue(0);
 }
 
 function decodePayload(type, payloadBytes) {
@@ -1355,8 +1686,7 @@ function decodePayload(type, payloadBytes) {
   } catch {
     fail("ERR_INVALID_UTF8", "control payload is not valid UTF-8");
   }
-  const keys = topLevelKeys(text);
-  if (new Set(keys).size !== keys.length) {
+  if (hasDuplicateObjectKeys(text)) {
     fail("ERR_INVALID_JSON", "control payload contains duplicate keys");
   }
   let payload;

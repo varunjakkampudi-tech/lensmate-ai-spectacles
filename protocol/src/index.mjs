@@ -9,3 +9,4 @@ export { SequenceWindow } from "./replay.mjs";
 export { ChunkReassembler } from "./reassembly.mjs";
 export * from "./session.mjs";
 export * from "./wire.mjs";
+export * from "./pairing-sender.mjs";

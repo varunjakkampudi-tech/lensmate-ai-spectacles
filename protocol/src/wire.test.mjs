@@ -38,6 +38,15 @@ function expectError(fn, code) {
   });
 }
 
+const MEDIA_CAPS = {
+  version: 1,
+  photo: [{ codec: "jpeg", maxWidth: 1920, maxHeight: 1440, maxBytes: 2097152 }],
+  video: [{
+    codec: "mp4", maxWidth: 1280, maxHeight: 720, maxFps: 30,
+    maxDurationMs: 60000, maxBitrateBps: 4000000, maxBytes: 33554432,
+  }],
+  audio: [{ codec: "opus", sampleRateHz: 16000, channels: 1, bitrateBps: 24000 }],
+};
 /** Recompute the CRC trailer after tampering, as an attacker would. */
 function fixCrc(frame) {
   const copy = Uint8Array.from(frame);
@@ -67,6 +76,7 @@ function makeEstablishedPair() {
       capabilities: ["photo", "audio_request"],
       firmwareVersion: "0.1.0",
       hardwareRevision: "bench-1",
+      mediaCaps: MEDIA_CAPS,
     },
   });
   assert.equal(decodeFrame(hello).version, 1);
@@ -82,6 +92,7 @@ function makeEstablishedPair() {
       pairingRequired: true,
       maxFrameBytes: 16384,
       maxChunkBytes: 8192,
+      mediaCaps: MEDIA_CAPS,
     },
   });
   assert.equal(decodeFrame(helloResponse).payload.selectedVersion, 2);

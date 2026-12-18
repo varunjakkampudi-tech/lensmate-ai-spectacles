@@ -107,9 +107,16 @@ fail-closed: no capture, no substitute format, no partial result.
 
 ## Open items
 
-- Wire negotiation into the session/media-transfer flow once the
-  protocol carries caps (protocol work is separate; this module
-  deliberately does not define wire format).
+- Caps now ride the wire as `mediaCaps` in hello_request/
+  hello_response/pairing_request and accepted pairing_response
+  (rejected pairing forbids caps; absent caps fail closed).
+  Pairing caps must exactly equal hello caps per attempt — a
+  mid-attempt change aborts, no silent downgrade. Negotiated
+  kinds are the glasses-offered (producer) kinds, glasses offer
+  order is the preference order on both peers, and the reported
+  selection (rank/unavailable/below-floor/reduced) must be
+  accepted before capture. Capture-path wiring to the negotiated
+  selection remains bench work.
 - Confirm which codecs the hardware path can really produce and
   decode, and tune bounds/floors from bench measurements.
 - MP4 inner audio/video codec detail is not negotiated yet; `mp4`

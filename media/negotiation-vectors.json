@@ -711,8 +711,138 @@
       "remote": {
         "version": 1
       }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "invalid_caps"
+        },
+        "ok": false
+      },
+      "id": "wire-irrelevant-cap-field-is-invalid",
+      "local": {
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "photo"
+        ]
+      },
+      "remote": {
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxFps": 30,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          }
+        ],
+        "version": 1
+      }
+    },
+    {
+      "expected": {
+        "audio": {
+          "caps": {
+            "bitrateBps": 16000,
+            "channels": 1,
+            "sampleRateHz": 16000
+          },
+          "capsReduced": true,
+          "codec": "opus",
+          "preferenceRank": 0,
+          "preferredUnavailable": [],
+          "skippedBelowFloor": []
+        },
+        "ok": true,
+        "photo": {
+          "caps": {
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          },
+          "capsReduced": false,
+          "codec": "jpeg",
+          "preferenceRank": 0,
+          "preferredUnavailable": [],
+          "skippedBelowFloor": []
+        },
+        "version": 1,
+        "video": null
+      },
+      "id": "wire-producer-subset-negotiates-only-offered-kinds",
+      "local": {
+        "audio": [
+          {
+            "bitrateBps": 24000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          }
+        ],
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "photo",
+          "audio"
+        ]
+      },
+      "remote": {
+        "audio": [
+          {
+            "bitsPerSample": 16,
+            "channels": 1,
+            "codec": "pcm-wav",
+            "sampleRateHz": 16000
+          },
+          {
+            "bitrateBps": 16000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          }
+        ],
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          }
+        ],
+        "version": 1,
+        "video": [
+          {
+            "codec": "mp4",
+            "maxBitrateBps": 4000000,
+            "maxBytes": 33554432,
+            "maxDurationMs": 60000,
+            "maxFps": 30,
+            "maxHeight": 720,
+            "maxWidth": 1280
+          }
+        ]
+      }
     }
   ],
-  "comment": "Shared media-negotiation vectors: media/negotiation.test.mjs runs every case against media/negotiation.mjs; firmware/host-tests/test_media_negotiation.c transcribes the same ids against lm_media_negotiation. Expected selections list codec, preferenceRank, preferredUnavailable, skippedBelowFloor, capsReduced and intersected caps.",
+  "comment": "Shared media-negotiation vectors: media/negotiation.test.mjs runs every case against media/negotiation.mjs (wire cases also through the protocol codec mediaCaps validator); firmware/host-tests/test_media_negotiation.c transcribes the same ids against lm_media_negotiation. Expected selections list codec, preferenceRank, preferredUnavailable, skippedBelowFloor, capsReduced and intersected caps.",
   "version": 1
 }

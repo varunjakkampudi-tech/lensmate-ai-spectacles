@@ -34,7 +34,10 @@
  *     any bond just created and disconnect (action flags below).
  *   - Repeated failures lock pairing out with exponential backoff
  *     so the glasses never sit in open pairing mode. A successful
- *     pairing resets the failure count.
+ *     pairing resets the failure count. The count/lockout are
+ *     persisted with the identity record (lm_identity_store.h) and
+ *     restored at boot via lm_pairing_restore_failures(), so a
+ *     reboot never resets the backoff.
  *
  * This module owns no radio, bond storage, identity keys, or speech
  * synthesis. It returns action flags; lm_pairing_flow/app_main
@@ -158,6 +161,23 @@ uint32_t lm_pairing_abort(lm_pairing_t *pairing, uint32_t now_ms);
 /* After ACCEPTED and the caller has persisted the peer identity:
  * zeroize the code and return to IDLE. Refused in other states. */
 lm_err_t lm_pairing_complete(lm_pairing_t *pairing);
+
+/* Consecutive failure count (persist this with the lockout
+ * remaining; a successful pairing resets it to 0). */
+uint32_t lm_pairing_failure_count(const lm_pairing_t *pairing);
+
+/*
+ * Restore persisted failure accounting at boot (identity record).
+ * Only in IDLE/LOCKED_OUT, before any window opens. A non-zero
+ * lockout_remaining_ms applies in full from now_ms, so rebooting
+ * can never shorten a lockout; the caller persists the served
+ * state (remaining 0, count preserved) once it expires. Refuses a
+ * remaining value above the lockout cap (corrupt record).
+ */
+lm_err_t lm_pairing_restore_failures(lm_pairing_t *pairing,
+                                     uint32_t failure_count,
+                                     uint32_t lockout_remaining_ms,
+                                     uint32_t now_ms);
 
 /* Milliseconds of lockout remaining at now_ms (0 = may open). */
 uint32_t lm_pairing_lockout_remaining_ms(const lm_pairing_t *pairing,

@@ -121,6 +121,17 @@ static char s_pending_pairing_code[9]; /* code-equivalent: never log */
 static volatile bool s_pending_phone_confirmation = false;
 static volatile bool s_pending_phone_confirmed = false;
 static volatile uint32_t s_pending_phone_confirmation_deadline_ms = 0;
+/* D3 repeat latch: protocol already bound/capped/rate-checked the
+ * request; the poll loop replays digits privately or not at all. */
+static volatile bool s_pending_pairing_repeat = false;
+static volatile uint32_t s_pending_pairing_repeat_deadline_ms = 0;
+/* Persisted pairing failure accounting (identity record v2). The
+ * persisted lockout remaining is the full duration at failure time;
+ * it is not rewritten as it counts down, so a reboot re-applies it
+ * in full. Only count changes and the served transition persist. */
+static uint32_t s_persisted_failure_count = 0;
+static uint32_t s_persisted_lockout_remaining_ms = 0;
+static bool s_pairing_persistence_failed = false;
 static volatile bool s_pending_session_ready = false;
 static volatile bool s_pending_new_pairing = false;
 static uint8_t s_new_pairing_peer_public[32];
@@ -563,6 +574,87 @@ static void pairing_disconnect(void *ctx)
     lm_radio_disconnect();
 }
 
+/* Boot restore of persisted pairing failures/lockout. A v1 record
+ * migrates explicitly here (never silently, never into plaintext:
+ * migration refuses exactly like save). Restore failure disables
+ * pairing rather than resetting the backoff. */
+static void restore_pairing_failures(void)
+{
+    if (!s_identity_store_ready || !s_has_local_identity) {
+        return;
+    }
+    lm_err_t err = lm_identity_store_migrate(&s_identity_store);
+    if (err != LM_OK && err != LM_ERR_NOT_FOUND) {
+        ESP_LOGW(TAG, "identity record migration refused (%d); "
+                      "pairing failure persistence unavailable",
+                 (int)err);
+        s_pairing_persistence_failed = true;
+    }
+    lm_identity_record_t record;
+    err = lm_identity_store_load(&s_identity_store, &record);
+    if (err != LM_OK) {
+        ESP_LOGE(TAG, "pairing failure state unreadable (%d); "
+                      "pairing disabled", (int)err);
+        s_pairing_persistence_failed = true;
+        return;
+    }
+    uint32_t count = record.pairing_failure_count;
+    uint32_t remaining = record.pairing_lockout_remaining_ms;
+    lm_identity_record_zeroize(&record);
+    if (lm_pairing_flow_restore_failures(&s_pairing_flow, count,
+                                         remaining, now_ms()) != LM_OK) {
+        ESP_LOGE(TAG, "pairing failure restore refused; pairing "
+                      "disabled");
+        s_pairing_persistence_failed = true;
+        return;
+    }
+    s_persisted_failure_count = count;
+    s_persisted_lockout_remaining_ms = remaining;
+    if (count > 0) {
+        ESP_LOGW(TAG, "pairing failures restored: count=%lu "
+                      "lockout_remaining_ms=%lu",
+                 (unsigned long)count, (unsigned long)remaining);
+    }
+}
+
+/* Persist failure-accounting transitions from the poll loop. On
+ * failure, pairing is disabled (fail closed): RAM-only lockout is
+ * never silently accepted. */
+static void sync_pairing_failure_persistence(uint32_t now)
+{
+    if (!s_identity_store_ready || !s_has_local_identity ||
+        s_pairing_persistence_failed) {
+        return;
+    }
+    uint32_t count = lm_pairing_flow_failure_count(&s_pairing_flow);
+    uint32_t remaining =
+        lm_pairing_flow_lockout_remaining_ms(&s_pairing_flow, now);
+    lm_err_t err = LM_OK;
+    if (count != s_persisted_failure_count) {
+        err = (count == 0 && remaining == 0)
+                  ? lm_identity_store_clear_pairing_failures(
+                        &s_identity_store)
+                  : lm_identity_store_record_pairing_failure(
+                        &s_identity_store, count, remaining);
+        if (err == LM_OK) {
+            s_persisted_failure_count = count;
+            s_persisted_lockout_remaining_ms = remaining;
+        }
+    } else if (s_persisted_lockout_remaining_ms > 0 && remaining == 0) {
+        err = lm_identity_store_mark_pairing_lockout_served(
+            &s_identity_store);
+        if (err == LM_OK) {
+            s_persisted_lockout_remaining_ms = 0;
+        }
+    }
+    if (err != LM_OK) {
+        ESP_LOGE(TAG, "pairing failure persistence failed (%d); "
+                      "pairing disabled", (int)err);
+        s_pairing_persistence_failed = true;
+        lm_pairing_flow_abort(&s_pairing_flow, now);
+    }
+}
+
 static void init_pairing_wiring(void)
 {
     lm_button_init(&s_pairing_button);
@@ -581,6 +673,7 @@ static void init_pairing_wiring(void)
      * pairing window (docs/pairing-ux.md). */
     lm_pairing_flow_init(&s_pairing_flow, &ops,
                          LM_PAIRING_GESTURE_KIND_EXTRA_LONG);
+    restore_pairing_failures();
     lm_err_t err = lm_digit_assets_player_init(
         &s_digit_player, &k_digit_manifest, media_sha256, NULL, digit_route,
         digit_enqueue_frame, digit_pause, NULL);
@@ -992,7 +1085,40 @@ static void on_protocol_event(void *ctx, const lm_protocol_event_t *event)
             event->pairing_confirmation_deadline_ms;
         s_pending_phone_confirmation = true;
         break;
+    case LM_PROTOCOL_EVENT_PAIRING_REPEAT_REQUESTED:
+        s_pending_pairing_repeat_deadline_ms =
+            event->pairing_repeat_deadline_ms;
+        s_pending_pairing_repeat = true;
+        break;
     case LM_PROTOCOL_EVENT_SESSION_READY:
+        if (event->media_negotiated) {
+            ESP_LOGI(TAG, "media negotiated: photo=%s video=%s "
+                          "audio=%s",
+                     event->media_negotiation
+                             .by_kind[LM_MEDIA_KIND_PHOTO]
+                             .selected
+                         ? lm_media_codec_name(
+                               event->media_negotiation
+                                   .by_kind[LM_MEDIA_KIND_PHOTO]
+                                   .codec)
+                         : "none",
+                     event->media_negotiation
+                             .by_kind[LM_MEDIA_KIND_VIDEO]
+                             .selected
+                         ? lm_media_codec_name(
+                               event->media_negotiation
+                                   .by_kind[LM_MEDIA_KIND_VIDEO]
+                                   .codec)
+                         : "none",
+                     event->media_negotiation
+                             .by_kind[LM_MEDIA_KIND_AUDIO]
+                             .selected
+                         ? lm_media_codec_name(
+                               event->media_negotiation
+                                   .by_kind[LM_MEDIA_KIND_AUDIO]
+                                   .codec)
+                         : "none");
+        }
         ESP_LOGI(TAG, "protocol session ready (new_pairing=%d)",
                  (int)event->new_pairing);
         if (event->new_pairing) {
@@ -1004,6 +1130,7 @@ static void on_protocol_event(void *ctx, const lm_protocol_event_t *event)
         break;
     case LM_PROTOCOL_EVENT_SESSION_ENDED:
         s_pending_phone_confirmation = false;
+        s_pending_pairing_repeat = false;
         s_radio_link_down = true;
         ESP_LOGW(TAG, "protocol session ended: %d",
                  (int)event->end_reason);
@@ -1092,6 +1219,22 @@ static void init_protocol(void)
     config.capabilities = capabilities;
     config.capability_count = 3;
     config.pairing_method = "numeric_comparison";
+    /* Configured media caps advertised in hello/pairing. Bench-target
+     * claims only: photo JPEG + 16 kHz mono Opus are the v1 pipeline
+     * formats; no video codec is claimed until an encoder is verified
+     * on hardware. TODO(bench): confirm sensor/encoder maxima and
+     * adjust -- never advertise unverified capability. */
+    config.local_media_caps.version = LM_MEDIA_NEGOTIATION_VERSION;
+    config.local_media_caps.photo_count = 1;
+    config.local_media_caps.photo[0].codec = LM_MEDIA_CODEC_JPEG;
+    config.local_media_caps.photo[0].max_width = 1920;
+    config.local_media_caps.photo[0].max_height = 1440;
+    config.local_media_caps.photo[0].max_bytes = 2097152;
+    config.local_media_caps.audio_count = 1;
+    config.local_media_caps.audio[0].codec = LM_MEDIA_CODEC_OPUS;
+    config.local_media_caps.audio[0].sample_rate_hz = 16000;
+    config.local_media_caps.audio[0].channels = 1;
+    config.local_media_caps.audio[0].bitrate_bps = 24000;
     config.on_event = on_protocol_event;
     s_protocol_ready = lm_protocol_init(&s_protocol, &config) == LM_OK;
     ESP_LOGI(TAG, "protocol ready=%d", (int)s_protocol_ready);
@@ -1194,6 +1337,25 @@ static void consume_pending_events(void)
             s_pending_phone_confirmation = false;
         } else {
             ESP_LOGI(TAG, "pairing code spoken; awaiting confirmation");
+        }
+    }
+    if (s_pending_pairing_repeat) {
+        s_pending_pairing_repeat = false;
+        uint32_t now = now_ms();
+        if ((int32_t)(now - s_pending_pairing_repeat_deadline_ms) >= 0) {
+            ESP_LOGW(TAG, "pairing repeat expired; not replaying");
+        } else {
+            /* Private glasses speaker only, via the pairing flow's
+             * capped/rate-bounded digit player. Cap/interval refusal
+             * leaves the attempt unharmed; speaker failure aborts
+             * with bond deletion inside the flow. Never the phone
+             * speaker. */
+            lm_err_t perr =
+                lm_pairing_flow_repeat_code(&s_pairing_flow, now);
+            if (perr != LM_OK) {
+                ESP_LOGW(TAG, "pairing repeat refused (%d)",
+                         (int)perr);
+            }
         }
     }
     if (s_pending_phone_confirmation) {
@@ -1364,6 +1526,7 @@ void app_main(void)
             reset_codec_after_disconnect();
             s_pending_pairing_confirmation = false;
             s_pending_phone_confirmation = false;
+            s_pending_pairing_repeat = false;
             lm_secure_zero(s_pending_pairing_code,
                            sizeof(s_pending_pairing_code));
             s_pending_session_ready = false;
@@ -1403,7 +1566,8 @@ void app_main(void)
         pairing_context.connected =
             lm_radio_link_encrypted() || inputs.session_ready;
         pairing_context.bonded_session_active = inputs.session_ready;
-        pairing_context.protocol_ready = s_protocol_ready;
+        pairing_context.protocol_ready =
+            s_protocol_ready && !s_pairing_persistence_failed;
         pairing_context.digit_player_ready = s_digit_player_ready;
         pairing_context.capture_idle = s_app.sm.state == LM_STATE_IDLE;
         lm_err_t pairing_err = lm_pairing_flow_on_button(
@@ -1420,6 +1584,7 @@ void app_main(void)
                      (int)pairing_err);
         }
         lm_pairing_flow_poll(&s_pairing_flow, inputs.now_ms);
+        sync_pairing_failure_persistence(inputs.now_ms);
 
         lm_err_t err = lm_app_poll(&s_app, &inputs, &k_ops);
         if (err != LM_OK) {
@@ -1433,6 +1598,7 @@ void app_main(void)
                             &k_ops);
         }
         consume_pending_events();
+        sync_pairing_failure_persistence(inputs.now_ms);
         pump_capture();
         pump_playback();
         if (inputs.radio_transport_error) {

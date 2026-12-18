@@ -388,6 +388,67 @@ int lm_test_media_negotiation(void)
         check_zeroed(&result);
     }
 
+    /* vector: wire-irrelevant-cap-field-is-invalid */
+    {
+        lm_media_caps_t local = empty_caps();
+        local.photo[0] = photo_offer(LM_MEDIA_CODEC_JPEG, 1920, 1440, 2097152);
+        local.photo_count = 1;
+        lm_media_caps_t remote = local;
+        remote.photo[0].max_fps = 30; /* jpeg has no maxFps field */
+        lm_media_negotiation_request_t request =
+            request_for(LM_MEDIA_KIND_MASK(LM_MEDIA_KIND_PHOTO));
+        CHECK(lm_media_negotiate(&local, &remote, &request, &result,
+                                 &detail) == LM_ERR_INVALID);
+        CHECK(detail.code == LM_MEDIA_NEGOTIATION_ERROR_INVALID_CAPS);
+        check_zeroed(&result);
+    }
+
+    /* vector: wire-producer-subset-negotiates-only-offered-kinds */
+    {
+        /* Glasses offer photo+audio; phone also offers video. Wire
+         * negotiation requests exactly the glasses kinds. */
+        lm_media_caps_t local = empty_caps();
+        local.photo[0] = photo_offer(LM_MEDIA_CODEC_JPEG, 1920, 1440, 2097152);
+        local.photo_count = 1;
+        local.audio[0] = opus_offer(24000);
+        local.audio_count = 1;
+        lm_media_caps_t remote = empty_caps();
+        remote.photo[0] = photo_offer(LM_MEDIA_CODEC_JPEG, 1920, 1440, 2097152);
+        remote.photo_count = 1;
+        remote.video[0] = mp4_offer(1280, 720, 30, 60000, 4000000, 33554432);
+        remote.video_count = 1;
+        remote.audio[0] = pcm_offer();
+        remote.audio[1] = opus_offer(16000);
+        remote.audio_count = 2;
+        CHECK(lm_media_caps_kind_mask(&local) ==
+              (LM_MEDIA_KIND_MASK(LM_MEDIA_KIND_PHOTO) |
+               LM_MEDIA_KIND_MASK(LM_MEDIA_KIND_AUDIO)));
+        lm_media_negotiation_request_t request =
+            request_for(lm_media_caps_kind_mask(&local));
+        CHECK(lm_media_negotiate(&local, &remote, &request, &result,
+                                 &detail) == LM_OK);
+        CHECK(result.by_kind[LM_MEDIA_KIND_PHOTO].selected &&
+              result.by_kind[LM_MEDIA_KIND_PHOTO].codec ==
+                  LM_MEDIA_CODEC_JPEG &&
+              !result.by_kind[LM_MEDIA_KIND_PHOTO].caps_reduced);
+        CHECK(!result.by_kind[LM_MEDIA_KIND_VIDEO].selected);
+        CHECK(result.by_kind[LM_MEDIA_KIND_AUDIO].selected &&
+              result.by_kind[LM_MEDIA_KIND_AUDIO].codec ==
+                  LM_MEDIA_CODEC_OPUS &&
+              result.by_kind[LM_MEDIA_KIND_AUDIO].caps.bitrate_bps ==
+                  16000 &&
+              result.by_kind[LM_MEDIA_KIND_AUDIO].caps_reduced);
+        /* Exact-equality: order and values matter, invalid != itself. */
+        CHECK(lm_media_caps_equal(&local, &local));
+        CHECK(!lm_media_caps_equal(&local, &remote));
+        lm_media_caps_t reordered = remote;
+        reordered.audio[0] = opus_offer(16000);
+        reordered.audio[1] = pcm_offer();
+        CHECK(!lm_media_caps_equal(&remote, &reordered));
+        reordered.audio[0].max_fps = 30;
+        CHECK(!lm_media_caps_equal(&reordered, &reordered));
+    }
+
     /* Beyond the vectors: request validation, strict fields, names. */
     {
         lm_media_caps_t caps = empty_caps();

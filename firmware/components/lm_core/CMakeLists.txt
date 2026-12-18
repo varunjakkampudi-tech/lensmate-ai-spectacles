@@ -21,6 +21,7 @@ idf_component_register(
         "src/lm_digit_prompt.c"
         "src/lm_media_negotiation.c"
         "src/lm_media_transfer.c"
+        "src/lm_opus_backend.c"
         "src/lm_provisioning.c"
         "src/lm_protocol.c"
         "src/lm_pairing.c"
@@ -41,6 +42,13 @@ idf_component_register(
     # Standard ESP-IDF 5.x component names; espressif__esp32-camera is the
     # managed component from idf_component.yml in this folder. First real
     # idf.py build (scripts/build-idf.sh) is what proves these resolve.
+    # The Opus component is likewise deliberately NOT here and NOT
+    # in idf_component.yml yet: no registry component has been
+    # verified for this repo (docs/opus-backend.md), so
+    # lm_opus_backend.c compiles to a fail-closed stub and Opus
+    # refuses with LM_ERR_NOT_SUPPORTED. When verification passes,
+    # the pinned dependency's private requirement supplies the
+    # header/link the same way libsodium's does.
     # espressif__libsodium is deliberately NOT here: the manifest's
     # default private requirement supplies its include path/link when
     # the component manager resolves it, and without it
@@ -55,3 +63,10 @@ idf_component_register(
 # (see that file: without the component it stays a fail-closed stub).
 target_compile_definitions(${COMPONENT_LIB}
                            PRIVATE LM_ED25519_USE_LIBSODIUM=1)
+
+# LM_OPUS_USE_COMPONENT is deliberately NOT defined here (unlike the
+# libsodium opt-in above): Opus stays disabled by default until the
+# component verification in docs/opus-backend.md passes and a pinned
+# dependency lands in idf_component.yml. Defining it is that
+# integration slice's job, together with removing the matching
+# check in firmware/scripts/check-invariants.sh -- never a drive-by.

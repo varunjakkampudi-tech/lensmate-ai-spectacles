@@ -24,6 +24,7 @@
 #include "lm_chunk.h"
 #include "lm_crc.h"
 #include "lm_identity_store.h"
+#include "lm_pairing.h"
 #include "mic.h"
 #include "mute.h"
 #include "power.h"
@@ -524,7 +525,8 @@ static void test_protocol_and_stubs_fail_closed(void)
     CHECK(!lm_protocol_is_known_type(0xFFFF));
     CHECK(lm_protocol_is_known_type(LM_MSG_SEALED_FRAME)); /* type 19, v2 */
     CHECK(lm_protocol_is_known_type(LM_MSG_PAIRING_CONFIRMATION));
-    CHECK(!lm_protocol_is_known_type(21)); /* first unassigned code */
+    CHECK(lm_protocol_is_known_type(LM_MSG_PAIRING_REPEAT_REQUEST));
+    CHECK(!lm_protocol_is_known_type(22)); /* first unassigned code */
 
     CHECK(!lm_storage_media_persistence_enabled());
     CHECK(lm_storage_save_media((const uint8_t *)"x", 1) ==
@@ -1152,6 +1154,127 @@ static void test_identity_store(void)
     lm_identity_record_zeroize(NULL); /* NULL-safe */
 }
 
+/* Pairing failure persistence (identity record v2): count/lockout
+ * survive a simulated reboot (fresh store + pairing objects over the
+ * same backend), v1 records migrate only on explicit save, and no
+ * path writes plaintext silently. */
+static void test_identity_pairing_failures(void)
+{
+    fake_store_t fake;
+    memset(&fake, 0, sizeof(fake));
+    lm_identity_record_t record = test_record();
+    lm_identity_record_t loaded;
+    lm_identity_store_t store;
+    lm_identity_backend_t backend = fake_backend(&fake, true, true);
+    CHECK(lm_identity_store_init(&store, &backend, false) == LM_OK);
+    CHECK(lm_identity_store_save(&store, &record) == LM_OK);
+    CHECK(fake.len == LM_IDENTITY_RECORD_BYTES);
+    CHECK(fake.blob[4] == 2); /* version */
+
+    /* Record failures; a fresh store over the same backend (reboot)
+     * reads them back, and the pairing policy restores the lockout
+     * in full from boot time. */
+    CHECK(lm_identity_store_record_pairing_failure(&store, 3, 60000) ==
+          LM_OK);
+    lm_identity_store_t rebooted;
+    CHECK(lm_identity_store_init(&rebooted, &backend, false) == LM_OK);
+    CHECK(lm_identity_store_load(&rebooted, &loaded) == LM_OK);
+    CHECK(loaded.pairing_failure_count == 3);
+    CHECK(loaded.pairing_lockout_remaining_ms == 60000);
+    lm_pairing_t pairing;
+    lm_pairing_init(&pairing);
+    CHECK(lm_pairing_restore_failures(
+              &pairing, loaded.pairing_failure_count,
+              loaded.pairing_lockout_remaining_ms, 100000) == LM_OK);
+    CHECK(lm_pairing_failure_count(&pairing) == 3);
+    CHECK(lm_pairing_lockout_remaining_ms(&pairing, 100000) == 60000);
+    uint32_t actions = 0;
+    CHECK(lm_pairing_open_window(&pairing,
+                                 LM_PAIRING_GESTURE_PHYSICAL_HOLD, false,
+                                 100000, &actions) == LM_ERR_INVALID);
+    /* Lockout served in RAM: persist served, count preserved; a
+     * later reboot does not re-apply it. */
+    (void)lm_pairing_poll(&pairing, 160000);
+    CHECK(lm_pairing_lockout_remaining_ms(&pairing, 160000) == 0);
+    CHECK(lm_identity_store_mark_pairing_lockout_served(&rebooted) ==
+          LM_OK);
+    CHECK(lm_identity_store_load(&rebooted, &loaded) == LM_OK);
+    CHECK(loaded.pairing_failure_count == 3);
+    CHECK(loaded.pairing_lockout_remaining_ms == 0);
+
+    /* Set/clear peer preserve failure accounting. */
+    uint8_t peer[32];
+    memset(peer, 0x77, sizeof(peer));
+    CHECK(lm_identity_store_set_peer(&rebooted, peer) == LM_OK);
+    CHECK(lm_identity_store_load(&rebooted, &loaded) == LM_OK);
+    CHECK(loaded.has_peer && loaded.pairing_failure_count == 3);
+    CHECK(lm_identity_store_clear_peer(&rebooted) == LM_OK);
+    CHECK(lm_identity_store_load(&rebooted, &loaded) == LM_OK);
+    CHECK(!loaded.has_peer && loaded.pairing_failure_count == 3);
+
+    /* Successful pairing clears both; over-cap remaining refused. */
+    CHECK(lm_identity_store_record_pairing_failure(
+              &rebooted, 4, LM_IDENTITY_MAX_PAIRING_LOCKOUT_MS + 1) ==
+          LM_ERR_INVALID);
+    CHECK(lm_identity_store_clear_pairing_failures(&rebooted) == LM_OK);
+    CHECK(lm_identity_store_load(&rebooted, &loaded) == LM_OK);
+    CHECK(loaded.pairing_failure_count == 0 &&
+          loaded.pairing_lockout_remaining_ms == 0);
+
+    /* Corrupt failure fields fail closed (CRC covers them). */
+    CHECK(lm_identity_store_record_pairing_failure(&rebooted, 5,
+                                                   120000) == LM_OK);
+    fake.blob[104] ^= 0xFF; /* failure count byte */
+    CHECK(lm_identity_store_load(&rebooted, &loaded) == LM_ERR_CORRUPT);
+    CHECK(loaded.pairing_failure_count == 0);
+    fake.blob[104] ^= 0xFF;
+    CHECK(lm_identity_store_load(&rebooted, &loaded) == LM_OK);
+    CHECK(loaded.pairing_failure_count == 5);
+
+    /* Factory reset erases failure accounting with the record. */
+    lm_identity_reset_level_t level = LM_IDENTITY_RESET_NONE;
+    CHECK(lm_identity_store_factory_reset(&rebooted, &level) == LM_OK);
+    CHECK(lm_identity_store_load(&rebooted, &loaded) ==
+          LM_ERR_NOT_FOUND);
+
+    /* v1 migration: hand-build a valid 108-byte v1 blob. Loading
+     * must not rewrite it; explicit migrate writes v2; plaintext
+     * migration without the bench allowance writes nothing. */
+    memset(&fake, 0, sizeof(fake));
+    uint8_t *blob = fake.blob;
+    memcpy(blob, "LMID", 4);
+    blob[4] = 1;    /* version */
+    blob[5] = 0x01; /* has_local */
+    memcpy(blob + 8, record.seed, 32);
+    memcpy(blob + 40, record.local_public, 32);
+    uint32_t crc = lm_crc32(blob, 104);
+    blob[104] = (uint8_t)(crc >> 24);
+    blob[105] = (uint8_t)(crc >> 16);
+    blob[106] = (uint8_t)(crc >> 8);
+    blob[107] = (uint8_t)crc;
+    fake.len = LM_IDENTITY_RECORD_V1_BYTES;
+    fake.present = true;
+    lm_identity_backend_t plain = fake_backend(&fake, false, true);
+    CHECK(lm_identity_store_init(&store, &plain, false) == LM_OK);
+    int writes_before = fake.writes;
+    CHECK(lm_identity_store_load(&store, &loaded) == LM_OK);
+    CHECK(loaded.has_local && loaded.pairing_failure_count == 0 &&
+          loaded.pairing_lockout_remaining_ms == 0);
+    CHECK(fake.len == LM_IDENTITY_RECORD_V1_BYTES); /* not rewritten */
+    CHECK(lm_identity_store_migrate(&store) == LM_ERR_NOT_SUPPORTED);
+    CHECK(fake.writes == writes_before); /* no silent plaintext */
+    CHECK(fake.len == LM_IDENTITY_RECORD_V1_BYTES);
+    CHECK(lm_identity_store_init(&store, &plain, true) == LM_OK);
+    CHECK(lm_identity_store_migrate(&store) == LM_OK);
+    CHECK(fake.len == LM_IDENTITY_RECORD_BYTES && fake.blob[4] == 2);
+    CHECK(lm_identity_store_load(&store, &loaded) == LM_OK);
+    CHECK(memcmp(loaded.seed, record.seed, 32) == 0);
+    /* Migrate with no record: NOT_FOUND, nothing written. */
+    memset(&fake, 0, sizeof(fake));
+    CHECK(lm_identity_store_migrate(&store) == LM_ERR_NOT_FOUND);
+    CHECK(fake.writes == 0);
+}
+
 /* ---- app controller: fake ops (lm_app.h) ---- */
 
 typedef struct {
@@ -1409,6 +1532,7 @@ int main(void)
     test_audio_ring();
     test_ble_fragmentation();
     test_identity_store();
+    test_identity_pairing_failures();
     test_app_controller();
 
     g_failures += lm_test_protocol();

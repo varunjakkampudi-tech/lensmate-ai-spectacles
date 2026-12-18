@@ -5,9 +5,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   MEDIA_NEGOTIATION_VERSION,
+  mediaCapsKinds,
   negotiateMedia,
+  negotiateWireMediaCaps,
   validateMediaCaps,
 } from "./negotiation.mjs";
+import { validateMediaCaps as validateWireMediaCaps } from "../protocol/src/codec.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const vectors = JSON.parse(
@@ -114,4 +117,84 @@ test("default request covers all kinds and fails if any is missing", () => {
     ok: false,
     error: { code: "no_common_codec", kind: "video" },
   });
+});
+
+test("wire caps: glasses preference order and producer subset decide", () => {
+  const glasses = {
+    version: 1,
+    photo: [
+      { codec: "png", maxWidth: 1920, maxHeight: 1440, maxBytes: 2097152 },
+      structuredClone(JPEG),
+    ],
+    audio: [structuredClone(OPUS)],
+  };
+  const phone = {
+    version: 1,
+    photo: [structuredClone(JPEG), { codec: "png", maxWidth: 1280, maxHeight: 960, maxBytes: 1048576 }],
+    video: [{
+      codec: "mp4", maxWidth: 1280, maxHeight: 720, maxFps: 30,
+      maxDurationMs: 60000, maxBitrateBps: 4000000, maxBytes: 33554432,
+    }],
+    audio: [{ codec: "opus", sampleRateHz: 16000, channels: 1, bitrateBps: 16000 }],
+  };
+  assert.deepEqual(mediaCapsKinds(glasses), ["photo", "audio"]);
+  const result = negotiateWireMediaCaps(glasses, phone);
+  assert.equal(result.ok, true);
+  assert.equal(result.photo.codec, "png");
+  assert.equal(result.photo.preferenceRank, 0);
+  assert.equal(result.photo.capsReduced, true);
+  assert.equal(result.audio.capsReduced, true);
+  assert.equal(result.video, null);
+});
+
+test("wire caps fail closed: unknown, duplicate, OOB, version, no kinds, require", () => {
+  const good = { version: 1, photo: [structuredClone(JPEG)] };
+  const cases = [
+    [{ version: 1 }, good, "invalid_caps"],
+    [{ version: 2, photo: [structuredClone(JPEG)] }, good, "unsupported_version"],
+    [good, { version: 1, photo: [structuredClone(JPEG), structuredClone(JPEG)] }, "invalid_caps"],
+    [good, { version: 1, photo: [{ ...JPEG, maxFps: 30 }] }, "invalid_caps"],
+    [good, { version: 1, photo: [{ ...JPEG, maxWidth: 99999 }] }, "invalid_caps"],
+    [good, { version: 1, lidar: [] }, "invalid_caps"],
+    [good, { version: 1, photo: [] }, "invalid_caps"],
+    [undefined, good, "invalid_caps"],
+    [good, undefined, "invalid_caps"],
+  ];
+  for (const [glasses, phone, error] of cases) {
+    const result = negotiateWireMediaCaps(glasses, phone);
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, error);
+    assert.equal(result.selection, undefined);
+  }
+  const required = negotiateWireMediaCaps(good, {
+    version: 1,
+    photo: [{ codec: "png", maxWidth: 1920, maxHeight: 1440, maxBytes: 2097152 }],
+  }, { require: { photo: "jpeg" } });
+  assert.equal(required.ok, false);
+  assert.equal(required.error.code, "required_codec_unavailable");
+  const badOption = negotiateWireMediaCaps(good, good, { kinds: ["photo"] });
+  assert.equal(badOption.ok, false);
+  assert.equal(badOption.error.code, "invalid_request");
+});
+
+test("wire vector caps agree between negotiation and protocol validators", () => {
+  for (const vectorCase of vectors.cases) {
+    for (const caps of [vectorCase.local, vectorCase.remote]) {
+      const negotiationValid = validateMediaCaps(structuredClone(caps)).ok;
+      let wireValid = true;
+      try {
+        validateWireMediaCaps(structuredClone(caps));
+      } catch {
+        wireValid = false;
+      }
+      // Unsupported version is the one deliberate difference: the
+      // negotiation layer reports it separately, the wire codec
+      // rejects any version other than the current one.
+      if (caps?.version === 1) {
+        assert.equal(wireValid, negotiationValid, vectorCase.id);
+      } else {
+        assert.equal(wireValid, false, vectorCase.id);
+      }
+    }
+  }
 });

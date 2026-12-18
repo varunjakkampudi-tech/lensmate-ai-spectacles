@@ -17,6 +17,7 @@ BIN := lm_host_tests
 CRYPTO_BIN := lm_crypto_vector_tests
 PROTOCOL_BIN := lm_protocol_layer_tests
 SODIUM_BIN := lm_ed25519_sodium_tests
+OPUS_BIN := lm_opus_backend_tests
 
 # Cross-language vectors (vectors/): generated from the JS protocol by
 # vectors/generate-vectors.mjs; --check fails if the fixtures drift.
@@ -32,6 +33,16 @@ HAVE_OPENSSL := $(shell printf '#include <openssl/evp.h>\n' | \
 # fail-closed stub even on machines with libsodium present.
 HAVE_LIBSODIUM := $(shell printf '#include <sodium.h>\n' | \
 	$(CC) -E -x c - >/dev/null 2>&1 && echo yes)
+# Production Opus adapter (lm_opus_backend.c) against system
+# libopus, when installed. Only this binary opts in via
+# -DLM_OPUS_USE_COMPONENT=1; other host binaries keep the
+# fail-closed stub even on machines with libopus present, exactly
+# like the libsodium binary above. Header may be <opus/opus.h>
+# (upstream layout) or <opus.h> (flattened include dir).
+HAVE_OPUS := $(shell (printf '#include <opus/opus.h>\n' | \
+	$(CC) -E -x c - >/dev/null 2>&1 || \
+	printf '#include <opus.h>\n' | \
+	$(CC) -E -x c - >/dev/null 2>&1) && echo yes)
 HAVE_NODE := $(shell command -v node >/dev/null 2>&1 && echo yes)
 
 .PHONY: all run clean vectors-check
@@ -63,6 +74,12 @@ $(SODIUM_BIN): test_ed25519_sodium.c vectors/protocol_vectors.h \
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DLM_ED25519_USE_LIBSODIUM=1 -o $@ \
 		test_ed25519_sodium.c $(wildcard $(CORE)/src/*.c) -lsodium
 
+$(OPUS_BIN): test_opus_backend.c \
+		$(wildcard $(CORE)/src/*.c) $(wildcard $(CORE)/include/*.h) \
+		$(CORE)/src/lm_opus_backend.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DLM_OPUS_USE_COMPONENT=1 -o $@ \
+		test_opus_backend.c $(wildcard $(CORE)/src/*.c) -lopus -lm
+
 vectors-check:
 ifeq ($(HAVE_NODE),yes)
 	node vectors/generate-vectors.mjs --check
@@ -86,6 +103,12 @@ ifeq ($(HAVE_LIBSODIUM),yes)
 else
 	@echo "SKIP: libsodium headers not found; Ed25519 glue tests not run"
 endif
+ifeq ($(HAVE_OPUS),yes)
+	$(MAKE) --no-print-directory $(OPUS_BIN)
+	./$(OPUS_BIN)
+else
+	@echo "SKIP: libopus headers not found; Opus backend tests not run"
+endif
 
 clean:
-	rm -f $(BIN) $(CRYPTO_BIN) $(PROTOCOL_BIN) $(SODIUM_BIN)
+	rm -f $(BIN) $(CRYPTO_BIN) $(PROTOCOL_BIN) $(SODIUM_BIN) $(OPUS_BIN)

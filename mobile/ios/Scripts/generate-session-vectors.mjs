@@ -203,6 +203,15 @@ sessionReadyNonce.writeBigUInt64BE(1n, 4);
 
 // Bootstrap/auth frames in first-pairing order. Payload object key order
 // here is the order the Swift ordered-JSON encoder must reproduce.
+const MEDIA_CAPS = {
+  version: 1,
+  photo: [{ codec: "jpeg", maxWidth: 1920, maxHeight: 1440, maxBytes: 2097152 }],
+  video: [{
+    codec: "mp4", maxWidth: 1280, maxHeight: 720, maxFps: 30,
+    maxDurationMs: 60000, maxBitrateBps: 4000000, maxBytes: 33554432,
+  }],
+  audio: [{ codec: "opus", sampleRateHz: 16000, channels: 1, bitrateBps: 24000 }],
+};
 const frames = {
   helloRequest: encodeFrame({
     type: "hello_request",
@@ -214,6 +223,7 @@ const frames = {
       capabilities: ["capture", "audio"],
       firmwareVersion: "1.0.0",
       hardwareRevision: "rev-a",
+      mediaCaps: MEDIA_CAPS,
     },
   }),
   helloResponse: encodeFrame({
@@ -227,6 +237,7 @@ const frames = {
       pairingRequired: true,
       maxFrameBytes: 16384,
       maxChunkBytes: 8192,
+      mediaCaps: MEDIA_CAPS,
     },
   }),
   pairingRequest: encodeFrame({
@@ -240,6 +251,7 @@ const frames = {
       keyAlgorithm: "ed25519",
       pairingMethod: "numeric_comparison",
       requestedCapabilities: ["capture", "audio"],
+      mediaCaps: MEDIA_CAPS,
     },
   }),
   pairingResponse: encodeFrame({
@@ -252,6 +264,7 @@ const frames = {
       phonePublicKeyHex: phoneIdentityPublicKeyHex,
       phoneFingerprintHex,
       keyAlgorithm: "ed25519",
+      mediaCaps: MEDIA_CAPS,
     },
   }),
   phoneAuthChallenge: encodeFrame({

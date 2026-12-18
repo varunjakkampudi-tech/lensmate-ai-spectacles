@@ -22,3 +22,17 @@
 dependencies:
   espressif/esp32-camera: "^2.1.0"
   espressif/libsodium: "==1.0.21"
+#
+# Opus (libopus): deliberately NO dependency entry yet. The backend
+# adapter exists (src/lm_opus_backend.c, compile-guarded, disabled
+# by default) and the licence position is recorded in
+# docs/opus-backend.md (libopus is BSD-3-Clause; the notice must
+# ship with any distributed binary that includes it). What is NOT
+# verified -- and must not be guessed into this manifest -- is the
+# exact registry component: namespace/name, version, ESP32-S3 and
+# ESP-IDF 5.x support, header path (<opus/opus.h> vs <opus.h>),
+# licence file in the component archive, and flash/RAM footprint.
+# docs/opus-backend.md lists the exact verification steps; only
+# after they pass does an exact pin ("==x.y.z", same style as
+# libsodium above, never a floating range for a codec) belong here,
+# with dependencies.lock committed after the first resolving build.

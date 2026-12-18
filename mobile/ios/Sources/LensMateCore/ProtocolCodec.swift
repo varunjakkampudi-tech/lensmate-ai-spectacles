@@ -277,6 +277,7 @@ public enum ProtocolCodec {
         case "pairing_request": _ = try PairingRequest.decode(object: object)
         case "pairing_response": _ = try PairingResponse.decode(object: object)
         case "pairing_confirmation": _ = try PairingConfirmation.decode(object: object)
+        case "pairing_repeat_request": _ = try PairingRepeatRequest.decode(object: object)
         case "auth_challenge": _ = try AuthChallengePayload.decode(object: object)
         case "auth_response": _ = try AuthResponsePayload.decode(object: object)
         case "session_ready": _ = try SessionReadyPayload.decode(object: object)
@@ -326,8 +327,7 @@ func parseJSONObject(_ payload: Data) throws -> [String: Any] {
     guard let text = String(data: payload, encoding: .utf8) else {
         throw ProtocolCodecError.invalidUTF8
     }
-    let keys = topLevelJSONKeys(text)
-    guard Set(keys).count == keys.count else {
+    guard !hasDuplicateJSONKeys(text) else {
         throw ProtocolCodecError.invalidJSON
     }
     let parsed: Any
@@ -342,10 +342,102 @@ func parseJSONObject(_ payload: Data) throws -> [String: Any] {
     return object
 }
 
-/// Extract top-level keys of a JSON object text. Payloads are flat, so
-/// top-level duplicate detection stops parser-ambiguity smuggling.
-/// Port of `topLevelKeys` in codec.mjs; malformed input yields a
-/// partial key list and JSONSerialization reports the real error.
+/// Duplicate-key detection at EVERY object level (mediaCaps nests
+/// objects), decoded spellings included, mirroring codec.mjs.
+/// Malformed input yields false and JSONSerialization reports the
+/// real error.
+func hasDuplicateJSONKeys(_ text: String) -> Bool {
+    let chars = Array(text)
+    var i = 0
+    let n = chars.count
+    func skipWhitespace() {
+        while i < n, chars[i] == " " || chars[i] == "\t" || chars[i] == "\n" || chars[i] == "\r" {
+            i += 1
+        }
+    }
+    func readString() -> String? {
+        guard i < n, chars[i] == "\"" else { return nil }
+        var out = ""
+        i += 1
+        while i < n, chars[i] != "\"" {
+            if chars[i] == "\\", i + 1 < n {
+                let esc = chars[i + 1]
+                if esc == "u", i + 5 < n,
+                   let code = UInt32(String(chars[(i + 2)...(i + 5)]), radix: 16),
+                   let scalar = Unicode.Scalar(code)
+                {
+                    out.append(Character(scalar))
+                    i += 6
+                } else {
+                    switch esc {
+                    case "n": out.append("\n")
+                    case "t": out.append("\t")
+                    case "r": out.append("\r")
+                    case "b": out.append("\u{08}")
+                    case "f": out.append("\u{0C}")
+                    default: out.append(esc)
+                    }
+                    i += 2
+                }
+            } else {
+                out.append(chars[i])
+                i += 1
+            }
+        }
+        guard i < n else { return nil }
+        i += 1
+        return out
+    }
+    func scanValue() -> Bool {
+        skipWhitespace()
+        guard i < n else { return false }
+        switch chars[i] {
+        case "{":
+            i += 1
+            var seen = Set<String>()
+            skipWhitespace()
+            if i < n, chars[i] == "}" { i += 1; return false }
+            while i < n {
+                skipWhitespace()
+                guard let key = readString() else { return false }
+                if !seen.insert(key).inserted { return true }
+                skipWhitespace()
+                guard i < n, chars[i] == ":" else { return false }
+                i += 1
+                if scanValue() { return true }
+                skipWhitespace()
+                if i < n, chars[i] == "," { i += 1; continue }
+                if i < n, chars[i] == "}" { i += 1 }
+                return false
+            }
+            return false
+        case "[":
+            i += 1
+            skipWhitespace()
+            if i < n, chars[i] == "]" { i += 1; return false }
+            while i < n {
+                if scanValue() { return true }
+                skipWhitespace()
+                if i < n, chars[i] == "," { i += 1; continue }
+                if i < n, chars[i] == "]" { i += 1 }
+                return false
+            }
+            return false
+        case "\"":
+            _ = readString()
+            return false
+        default:
+            while i < n, ![",", "]", "}", " ", "\t", "\n", "\r"].contains(chars[i]) {
+                i += 1
+            }
+            return false
+        }
+    }
+    return scanValue()
+}
+
+/// Extract top-level keys of a JSON object text (kept for callers
+/// that need the key list; duplicate rejection is above).
 func topLevelJSONKeys(_ text: String) -> [String] {
     let chars = Array(text)
     var keys: [String] = []
@@ -427,32 +519,37 @@ func topLevelJSONKeys(_ text: String) -> [String] {
 /// them. String escaping matches JSON.stringify for the restricted
 /// alphabets these payloads allow.
 enum OrderedJSON {
-    enum Value {
+    indirect enum Value {
         case string(String)
         case int(Int64)
         case bool(Bool)
         case stringArray([String])
         case intArray([Int])
+        case object([(String, Value)])
+        case array([Value])
     }
 
     static func object(_ fields: [(String, Value)]) -> Data {
-        var text = "{"
-        for (index, field) in fields.enumerated() {
-            if index > 0 { text += "," }
-            text += escape(field.0)
-            text += ":"
-            switch field.1 {
-            case .string(let value): text += escape(value)
-            case .int(let value): text += String(value)
-            case .bool(let value): text += value ? "true" : "false"
-            case .stringArray(let values):
-                text += "[" + values.map(escape).joined(separator: ",") + "]"
-            case .intArray(let values):
-                text += "[" + values.map(String.init).joined(separator: ",") + "]"
-            }
+        Data(render(.object(fields)).utf8)
+    }
+
+    static func render(_ value: Value) -> String {
+        switch value {
+        case .string(let value): return escape(value)
+        case .int(let value): return String(value)
+        case .bool(let value): return value ? "true" : "false"
+        case .stringArray(let values):
+            return "[" + values.map(escape).joined(separator: ",") + "]"
+        case .intArray(let values):
+            return "[" + values.map(String.init).joined(separator: ",") + "]"
+        case .object(let fields):
+            let body = fields
+                .map { escape($0.0) + ":" + render($0.1) }
+                .joined(separator: ",")
+            return "{" + body + "}"
+        case .array(let values):
+            return "[" + values.map(render).joined(separator: ",") + "]"
         }
-        text += "}"
-        return Data(text.utf8)
     }
 
     static func escape(_ value: String) -> String {
@@ -606,6 +703,16 @@ struct PayloadFields {
         return values
     }
 
+    func mediaCaps(_ name: String) throws -> MediaCaps {
+        guard let value = object[name] else { throw fail(name) }
+        return try MediaCaps.decode(value: value, field: "\(typeName).\(name)")
+    }
+
+    func optionalMediaCaps(_ name: String) throws -> MediaCaps? {
+        guard let value = object[name] else { return nil }
+        return try MediaCaps.decode(value: value, field: "\(typeName).\(name)")
+    }
+
     func versionList(_ name: String) throws -> [Int] {
         guard let raw = object[name] as? [Any], raw.count >= 1, raw.count <= 16 else {
             throw fail(name)
@@ -688,16 +795,19 @@ public struct HelloRequest: Sendable, Equatable {
     public var capabilities: [String]
     public var firmwareVersion: String
     public var hardwareRevision: String
+    /// Glasses producer media caps; required, never defaulted.
+    public var mediaCaps: MediaCaps
 
     public init(
         deviceID: String, supportedVersions: [Int], capabilities: [String],
-        firmwareVersion: String, hardwareRevision: String
+        firmwareVersion: String, hardwareRevision: String, mediaCaps: MediaCaps
     ) {
         self.deviceID = deviceID
         self.supportedVersions = supportedVersions
         self.capabilities = capabilities
         self.firmwareVersion = firmwareVersion
         self.hardwareRevision = hardwareRevision
+        self.mediaCaps = mediaCaps
     }
 
     public func validate() throws {
@@ -713,6 +823,7 @@ public struct HelloRequest: Sendable, Equatable {
         try PayloadValidation.string(
             hardwareRevision, field: "hello_request.hardwareRevision",
             minLength: 1, maxLength: 32, pattern: hardwareRevisionPattern)
+        try mediaCaps.validate(fieldPrefix: "hello_request.mediaCaps")
     }
 
     public func jsonData() throws -> Data {
@@ -723,6 +834,7 @@ public struct HelloRequest: Sendable, Equatable {
             ("capabilities", .stringArray(capabilities)),
             ("firmwareVersion", .string(firmwareVersion)),
             ("hardwareRevision", .string(hardwareRevision)),
+            ("mediaCaps", mediaCaps.orderedJSONValue()),
         ])
     }
 
@@ -734,7 +846,7 @@ public struct HelloRequest: Sendable, Equatable {
         let fields = try PayloadFields(
             typeName: "hello_request", object: object,
             required: ["deviceId", "supportedVersions", "capabilities",
-                       "firmwareVersion", "hardwareRevision"])
+                       "firmwareVersion", "hardwareRevision", "mediaCaps"])
         let value = HelloRequest(
             deviceID: try fields.string(
                 "deviceId", minLength: 8, maxLength: 64, pattern: deviceIDPattern),
@@ -744,7 +856,8 @@ public struct HelloRequest: Sendable, Equatable {
                 "firmwareVersion", minLength: 5, maxLength: 32, pattern: versionStringPattern),
             hardwareRevision: try fields.string(
                 "hardwareRevision", minLength: 1, maxLength: 32,
-                pattern: hardwareRevisionPattern))
+                pattern: hardwareRevisionPattern),
+            mediaCaps: try fields.mediaCaps("mediaCaps"))
         try value.validate()
         return value
     }
@@ -757,10 +870,13 @@ public struct HelloResponse: Sendable, Equatable {
     public var pairingRequired: Bool
     public var maxFrameBytes: Int
     public var maxChunkBytes: Int
+    /// Phone consumer media caps; required, never defaulted.
+    public var mediaCaps: MediaCaps
 
     public init(
         selectedVersion: Int, appVersion: String, capabilities: [String],
-        pairingRequired: Bool, maxFrameBytes: Int, maxChunkBytes: Int
+        pairingRequired: Bool, maxFrameBytes: Int, maxChunkBytes: Int,
+        mediaCaps: MediaCaps
     ) {
         self.selectedVersion = selectedVersion
         self.appVersion = appVersion
@@ -768,6 +884,7 @@ public struct HelloResponse: Sendable, Equatable {
         self.pairingRequired = pairingRequired
         self.maxFrameBytes = maxFrameBytes
         self.maxChunkBytes = maxChunkBytes
+        self.mediaCaps = mediaCaps
     }
 
     public func validate() throws {
@@ -782,6 +899,7 @@ public struct HelloResponse: Sendable, Equatable {
         try PayloadValidation.negotiatedChunkFits(
             typeName: "hello_response",
             maxFrameBytes: maxFrameBytes, maxChunkBytes: maxChunkBytes)
+        try mediaCaps.validate(fieldPrefix: "hello_response.mediaCaps")
     }
 
     public func jsonData() throws -> Data {
@@ -793,6 +911,7 @@ public struct HelloResponse: Sendable, Equatable {
             ("pairingRequired", .bool(pairingRequired)),
             ("maxFrameBytes", .int(Int64(maxFrameBytes))),
             ("maxChunkBytes", .int(Int64(maxChunkBytes))),
+            ("mediaCaps", mediaCaps.orderedJSONValue()),
         ])
     }
 
@@ -804,7 +923,8 @@ public struct HelloResponse: Sendable, Equatable {
         let fields = try PayloadFields(
             typeName: "hello_response", object: object,
             required: ["selectedVersion", "appVersion", "capabilities",
-                       "pairingRequired", "maxFrameBytes", "maxChunkBytes"])
+                       "pairingRequired", "maxFrameBytes", "maxChunkBytes",
+                       "mediaCaps"])
         let value = HelloResponse(
             selectedVersion: Int(try fields.int("selectedVersion", min: 1, max: 255)),
             appVersion: try fields.string(
@@ -814,7 +934,8 @@ public struct HelloResponse: Sendable, Equatable {
             maxFrameBytes: Int(try fields.int(
                 "maxFrameBytes", min: 1024, max: Int64(ProtocolConstants.maxFrameBytes))),
             maxChunkBytes: Int(try fields.int(
-                "maxChunkBytes", min: 256, max: Int64(ProtocolConstants.maxChunkDataBytes))))
+                "maxChunkBytes", min: 256, max: Int64(ProtocolConstants.maxChunkDataBytes))),
+            mediaCaps: try fields.mediaCaps("mediaCaps"))
         try value.validate()
         return value
     }
@@ -829,10 +950,13 @@ public struct PairingRequest: Sendable, Equatable {
     public var keyAlgorithm: String
     public var pairingMethod: String
     public var requestedCapabilities: [String]
+    /// Must exactly equal hello_request mediaCaps for the attempt.
+    public var mediaCaps: MediaCaps
 
     public init(
         deviceID: String, publicKeyHex: String, fingerprintHex: String,
-        keyAlgorithm: String, pairingMethod: String, requestedCapabilities: [String]
+        keyAlgorithm: String, pairingMethod: String,
+        requestedCapabilities: [String], mediaCaps: MediaCaps
     ) {
         self.deviceID = deviceID
         self.publicKeyHex = publicKeyHex
@@ -840,6 +964,7 @@ public struct PairingRequest: Sendable, Equatable {
         self.keyAlgorithm = keyAlgorithm
         self.pairingMethod = pairingMethod
         self.requestedCapabilities = requestedCapabilities
+        self.mediaCaps = mediaCaps
     }
 
     public func validate() throws {
@@ -862,6 +987,7 @@ public struct PairingRequest: Sendable, Equatable {
             field: "pairing_request.pairingMethod")
         try PayloadValidation.capabilities(
             requestedCapabilities, field: "pairing_request.requestedCapabilities")
+        try mediaCaps.validate(fieldPrefix: "pairing_request.mediaCaps")
     }
 
     public func jsonData() throws -> Data {
@@ -873,6 +999,7 @@ public struct PairingRequest: Sendable, Equatable {
             ("keyAlgorithm", .string(keyAlgorithm)),
             ("pairingMethod", .string(pairingMethod)),
             ("requestedCapabilities", .stringArray(requestedCapabilities)),
+            ("mediaCaps", mediaCaps.orderedJSONValue()),
         ])
     }
 
@@ -884,7 +1011,7 @@ public struct PairingRequest: Sendable, Equatable {
         let fields = try PayloadFields(
             typeName: "pairing_request", object: object,
             required: ["deviceId", "publicKeyHex", "fingerprintHex", "keyAlgorithm",
-                       "pairingMethod", "requestedCapabilities"])
+                       "pairingMethod", "requestedCapabilities", "mediaCaps"])
         let value = PairingRequest(
             deviceID: try fields.string(
                 "deviceId", minLength: 8, maxLength: 64, pattern: deviceIDPattern),
@@ -895,7 +1022,8 @@ public struct PairingRequest: Sendable, Equatable {
                 "keyAlgorithm", values: ProtocolConstants.enums["keyAlgorithm"] ?? []),
             pairingMethod: try fields.enumeration(
                 "pairingMethod", values: ProtocolConstants.enums["pairingMethod"] ?? []),
-            requestedCapabilities: try fields.capabilities("requestedCapabilities"))
+            requestedCapabilities: try fields.capabilities("requestedCapabilities"),
+            mediaCaps: try fields.mediaCaps("mediaCaps"))
         try value.validate()
         return value
     }
@@ -909,11 +1037,15 @@ public struct PairingResponse: Sendable, Equatable {
     public var phoneFingerprintHex: String?
     public var keyAlgorithm: String?
     public var reason: String?
+    /// Phone caps: required when accepted (exactly the
+    /// hello_response caps), forbidden when rejected.
+    public var mediaCaps: MediaCaps?
 
     public init(
         accepted: Bool, sessionID: UInt32,
         phonePublicKeyHex: String? = nil, phoneFingerprintHex: String? = nil,
-        keyAlgorithm: String? = nil, reason: String? = nil
+        keyAlgorithm: String? = nil, reason: String? = nil,
+        mediaCaps: MediaCaps? = nil
     ) {
         self.accepted = accepted
         self.sessionID = sessionID
@@ -921,6 +1053,7 @@ public struct PairingResponse: Sendable, Equatable {
         self.phoneFingerprintHex = phoneFingerprintHex
         self.keyAlgorithm = keyAlgorithm
         self.reason = reason
+        self.mediaCaps = mediaCaps
     }
 
     public func validate() throws {
@@ -941,6 +1074,10 @@ public struct PairingResponse: Sendable, Equatable {
                 ProtocolConstants.enums["keyAlgorithm"]?.contains(keyAlgorithm) == true,
                 field: "pairing_response.keyAlgorithm")
             try PayloadValidation.check(reason == nil, field: "pairing_response.reason")
+            guard let mediaCaps else {
+                throw ProtocolCodecError.validation(field: "pairing_response.mediaCaps")
+            }
+            try mediaCaps.validate(fieldPrefix: "pairing_response.mediaCaps")
         } else {
             try PayloadValidation.check(sessionID == 0, field: "pairing_response.sessionId")
             guard let reason else {
@@ -952,6 +1089,8 @@ public struct PairingResponse: Sendable, Equatable {
             try PayloadValidation.check(
                 phonePublicKeyHex == nil && phoneFingerprintHex == nil && keyAlgorithm == nil,
                 field: "pairing_response.phonePublicKeyHex")
+            try PayloadValidation.check(
+                mediaCaps == nil, field: "pairing_response.mediaCaps")
         }
     }
 
@@ -965,6 +1104,7 @@ public struct PairingResponse: Sendable, Equatable {
         if let phoneFingerprintHex { fields.append(("phoneFingerprintHex", .string(phoneFingerprintHex))) }
         if let keyAlgorithm { fields.append(("keyAlgorithm", .string(keyAlgorithm))) }
         if let reason { fields.append(("reason", .string(reason))) }
+        if let mediaCaps { fields.append(("mediaCaps", mediaCaps.orderedJSONValue())) }
         return OrderedJSON.object(fields)
     }
 
@@ -976,7 +1116,8 @@ public struct PairingResponse: Sendable, Equatable {
         let fields = try PayloadFields(
             typeName: "pairing_response", object: object,
             required: ["accepted", "sessionId"],
-            optional: ["phonePublicKeyHex", "phoneFingerprintHex", "keyAlgorithm", "reason"])
+            optional: ["phonePublicKeyHex", "phoneFingerprintHex", "keyAlgorithm",
+                       "reason", "mediaCaps"])
         let value = PairingResponse(
             accepted: try fields.bool("accepted"),
             sessionID: UInt32(try fields.int("sessionId", min: 0, max: Int64(UInt32.max))),
@@ -987,7 +1128,8 @@ public struct PairingResponse: Sendable, Equatable {
             keyAlgorithm: try fields.optionalEnumeration(
                 "keyAlgorithm", values: ProtocolConstants.enums["keyAlgorithm"] ?? []),
             reason: try fields.optionalEnumeration(
-                "reason", values: ProtocolConstants.enums["pairingRejectReason"] ?? []))
+                "reason", values: ProtocolConstants.enums["pairingRejectReason"] ?? []),
+            mediaCaps: try fields.optionalMediaCaps("mediaCaps"))
         try value.validate()
         return value
     }
@@ -1109,6 +1251,132 @@ public struct PairingConfirmation: Sendable, Equatable {
                 max: Int64(
                     ProtocolConstants.pairingConfirmationMaxExpiresInMs))),
             attemptDigestHex: try fields.hex("attemptDigestHex", chars: 64))
+        try value.validate()
+        return value
+    }
+}
+
+/// Phone-to-glasses D3 repeat-code request (bootstrap v1, header
+/// sessionId 0). Build only from the owner's explicit repeat tap
+/// (see PhonePairingSender); `requestID` is the repeat ordinal
+/// (1, then 2), rate/time bounded by the sender and re-checked by
+/// the glasses. The glasses replay the digits on their private
+/// speaker only — never the phone speaker — and the code itself
+/// is never sent. `requestDigestHex` is SHA-256 over
+/// `pairingRepeatRequestDomain` || sessionId || requestId ||
+/// expiresInMs (u32 BE each) || glasses fingerprint || phone
+/// fingerprint || glasses ephemeral || phone ephemeral.
+public struct PairingRepeatRequest: Sendable, Equatable {
+    public var sessionID: UInt32
+    public var requestID: Int
+    public var glassesFingerprintHex: String
+    public var phoneFingerprintHex: String
+    public var glassesEphemeralPublicKeyHex: String
+    public var phoneEphemeralPublicKeyHex: String
+    public var expiresInMs: Int
+    public var requestDigestHex: String
+
+    public init(
+        sessionID: UInt32, requestID: Int,
+        glassesFingerprintHex: String, phoneFingerprintHex: String,
+        glassesEphemeralPublicKeyHex: String,
+        phoneEphemeralPublicKeyHex: String,
+        expiresInMs: Int, requestDigestHex: String
+    ) {
+        self.sessionID = sessionID
+        self.requestID = requestID
+        self.glassesFingerprintHex = glassesFingerprintHex
+        self.phoneFingerprintHex = phoneFingerprintHex
+        self.glassesEphemeralPublicKeyHex = glassesEphemeralPublicKeyHex
+        self.phoneEphemeralPublicKeyHex = phoneEphemeralPublicKeyHex
+        self.expiresInMs = expiresInMs
+        self.requestDigestHex = requestDigestHex
+    }
+
+    public func validate() throws {
+        try PayloadValidation.check(
+            sessionID != 0, field: "pairing_repeat_request.sessionId")
+        try PayloadValidation.check(
+            requestID >= 1
+                && requestID
+                    <= ProtocolConstants.pairingRepeatMaxRequestsPerAttempt,
+            field: "pairing_repeat_request.requestId")
+        try PayloadValidation.check(
+            Hex.isLowerHex(glassesFingerprintHex, chars: 64),
+            field: "pairing_repeat_request.glassesFingerprintHex")
+        try PayloadValidation.check(
+            Hex.isLowerHex(phoneFingerprintHex, chars: 64),
+            field: "pairing_repeat_request.phoneFingerprintHex")
+        try PayloadValidation.check(
+            Hex.isLowerHex(glassesEphemeralPublicKeyHex, chars: 64),
+            field: "pairing_repeat_request.glassesEphemeralPublicKeyHex")
+        try PayloadValidation.check(
+            Hex.isLowerHex(phoneEphemeralPublicKeyHex, chars: 64),
+            field: "pairing_repeat_request.phoneEphemeralPublicKeyHex")
+        try PayloadValidation.check(
+            expiresInMs >= ProtocolConstants.pairingRepeatMinExpiresInMs
+                && expiresInMs
+                    <= ProtocolConstants.pairingRepeatMaxExpiresInMs,
+            field: "pairing_repeat_request.expiresInMs")
+        try PayloadValidation.check(
+            Hex.isLowerHex(requestDigestHex, chars: 64),
+            field: "pairing_repeat_request.requestDigestHex")
+        try PayloadValidation.check(
+            glassesFingerprintHex != phoneFingerprintHex,
+            field: "pairing_repeat_request.phoneFingerprintHex")
+        try PayloadValidation.check(
+            glassesEphemeralPublicKeyHex != phoneEphemeralPublicKeyHex,
+            field: "pairing_repeat_request.phoneEphemeralPublicKeyHex")
+    }
+
+    public func jsonData() throws -> Data {
+        try validate()
+        return OrderedJSON.object([
+            ("sessionId", .int(Int64(sessionID))),
+            ("requestId", .int(Int64(requestID))),
+            ("glassesFingerprintHex", .string(glassesFingerprintHex)),
+            ("phoneFingerprintHex", .string(phoneFingerprintHex)),
+            ("glassesEphemeralPublicKeyHex",
+             .string(glassesEphemeralPublicKeyHex)),
+            ("phoneEphemeralPublicKeyHex",
+             .string(phoneEphemeralPublicKeyHex)),
+            ("expiresInMs", .int(Int64(expiresInMs))),
+            ("requestDigestHex", .string(requestDigestHex)),
+        ])
+    }
+
+    public static func decode(jsonData: Data) throws -> PairingRepeatRequest {
+        try decode(object: parseJSONObject(jsonData))
+    }
+
+    static func decode(object: [String: Any]) throws -> PairingRepeatRequest {
+        let fields = try PayloadFields(
+            typeName: "pairing_repeat_request", object: object,
+            required: ["sessionId", "requestId", "glassesFingerprintHex",
+                       "phoneFingerprintHex",
+                       "glassesEphemeralPublicKeyHex",
+                       "phoneEphemeralPublicKeyHex", "expiresInMs",
+                       "requestDigestHex"])
+        let value = PairingRepeatRequest(
+            sessionID: UInt32(try fields.int(
+                "sessionId", min: 1, max: Int64(UInt32.max))),
+            requestID: Int(try fields.int(
+                "requestId", min: 1,
+                max: Int64(
+                    ProtocolConstants.pairingRepeatMaxRequestsPerAttempt))),
+            glassesFingerprintHex: try fields.hex(
+                "glassesFingerprintHex", chars: 64),
+            phoneFingerprintHex: try fields.hex(
+                "phoneFingerprintHex", chars: 64),
+            glassesEphemeralPublicKeyHex: try fields.hex(
+                "glassesEphemeralPublicKeyHex", chars: 64),
+            phoneEphemeralPublicKeyHex: try fields.hex(
+                "phoneEphemeralPublicKeyHex", chars: 64),
+            expiresInMs: Int(try fields.int(
+                "expiresInMs",
+                min: Int64(ProtocolConstants.pairingRepeatMinExpiresInMs),
+                max: Int64(ProtocolConstants.pairingRepeatMaxExpiresInMs))),
+            requestDigestHex: try fields.hex("requestDigestHex", chars: 64))
         try value.validate()
         return value
     }

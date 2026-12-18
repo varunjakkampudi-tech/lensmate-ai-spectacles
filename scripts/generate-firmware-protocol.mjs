@@ -17,6 +17,8 @@ const flags = Object.entries(constants.flags).sort((a, b) => a[1] - b[1]);
 const limits = constants.limits;
 const crypto = constants.crypto;
 const pairingConfirmation = constants.pairingConfirmation;
+const pairingRepeatRequest = constants.pairingRepeatRequest;
+const mediaCaps = constants.mediaCaps;
 const typeGroup = (name) =>
   constants[name].map((type) => `LM_MSG_${screaming(type)}`).join(", ");
 const groupDecl = (label, name) => `
@@ -82,6 +84,27 @@ ${flags.map(([name, value]) => `    LM_PROTOCOL_FLAG_${screaming(name)} = ${valu
 #define LM_PROTOCOL_PAIRING_CONFIRMATION_ATTEMPT_DIGEST_BYTES ${pairingConfirmation.attemptDigestBytes}u
 #define LM_PROTOCOL_PAIRING_CONFIRMATION_MIN_EXPIRES_IN_MS ${pairingConfirmation.minExpiresInMs}u
 #define LM_PROTOCOL_PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS ${pairingConfirmation.maxExpiresInMs}u
+
+/* D3 repeat-code request: requestDigestHex is SHA-256 over the
+ * domain-separated input defined in protocol/schema.json; the
+ * glasses replay the digits only on the private glasses speaker.
+ * At most maxRequestsPerAttempt repeats, rate-bounded, inside the
+ * live pairing window; the code itself is never sent. */
+#define LM_PROTOCOL_PAIRING_REPEAT_REQUEST_DOMAIN "${pairingRepeatRequest.domain}"
+#define LM_PROTOCOL_PAIRING_REPEAT_REQUEST_DIGEST_BYTES ${pairingRepeatRequest.requestDigestBytes}u
+#define LM_PROTOCOL_PAIRING_REPEAT_MIN_EXPIRES_IN_MS ${pairingRepeatRequest.minExpiresInMs}u
+#define LM_PROTOCOL_PAIRING_REPEAT_MAX_EXPIRES_IN_MS ${pairingRepeatRequest.maxExpiresInMs}u
+#define LM_PROTOCOL_PAIRING_REPEAT_MAX_REQUESTS_PER_ATTEMPT ${pairingRepeatRequest.maxRequestsPerAttempt}u
+#define LM_PROTOCOL_PAIRING_REPEAT_MIN_INTERVAL_MS ${pairingRepeatRequest.minIntervalMs}u
+
+/* Media caps carried on the wire in hello/pairing (mediaCaps).
+ * Bounds/floors live in lm_media_negotiation; these are the wire
+ * shape constants shared with protocol/schema.json. */
+#define LM_PROTOCOL_MEDIA_CAPS_VERSION ${mediaCaps.version}u
+#define LM_PROTOCOL_MEDIA_CAPS_MAX_OFFERS_PER_KIND ${mediaCaps.maxOffersPerKind}u
+#define LM_PROTOCOL_MEDIA_CAPS_AUDIO_SAMPLE_RATE_HZ ${mediaCaps.audioSampleRateHz}u
+#define LM_PROTOCOL_MEDIA_CAPS_AUDIO_CHANNELS ${mediaCaps.audioChannels}u
+#define LM_PROTOCOL_MEDIA_CAPS_PCM_BITS_PER_SAMPLE ${mediaCaps.pcmBitsPerSample}u
 ${groupDecl("BOOTSTRAP", "bootstrapTypes")}
 ${groupDecl("AUTH", "authTypes")}
 ${groupDecl("PRE_SESSION", "preSessionTypes")}

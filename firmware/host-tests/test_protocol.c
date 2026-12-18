@@ -100,7 +100,8 @@ static void test_type_groups_and_versions(void)
     CHECK(lm_protocol_is_known_type(LM_MSG_SEALED_FRAME));
     CHECK(!lm_protocol_is_known_type(0));
     CHECK(lm_protocol_is_known_type(LM_MSG_PAIRING_CONFIRMATION));
-    CHECK(!lm_protocol_is_known_type(21)); /* first unassigned code */
+    CHECK(lm_protocol_is_known_type(LM_MSG_PAIRING_REPEAT_REQUEST));
+    CHECK(!lm_protocol_is_known_type(22)); /* first unassigned code */
     CHECK(lm_codec_default_version(LM_MSG_HELLO_REQUEST) == 1);
     CHECK(lm_codec_default_version(LM_MSG_PAIRING_RESPONSE) == 1);
     CHECK(lm_codec_default_version(LM_MSG_PAIRING_CONFIRMATION) == 1);
@@ -111,6 +112,10 @@ static void test_type_groups_and_versions(void)
     CHECK(lm_codec_is_bootstrap_type(LM_MSG_HELLO_REQUEST));
     CHECK(lm_codec_is_bootstrap_type(LM_MSG_PAIRING_CONFIRMATION));
     CHECK(lm_codec_is_pre_session_type(LM_MSG_PAIRING_CONFIRMATION));
+    CHECK(lm_codec_default_version(LM_MSG_PAIRING_REPEAT_REQUEST) == 1);
+    CHECK(lm_codec_is_bootstrap_type(LM_MSG_PAIRING_REPEAT_REQUEST));
+    CHECK(lm_codec_is_pre_session_type(LM_MSG_PAIRING_REPEAT_REQUEST));
+    CHECK(!lm_codec_is_sealed_inner_type(LM_MSG_PAIRING_REPEAT_REQUEST));
     CHECK(!lm_codec_is_sealed_inner_type(LM_MSG_PAIRING_CONFIRMATION));
     CHECK(!lm_codec_is_bootstrap_type(LM_MSG_AUTH_CHALLENGE));
     CHECK(lm_codec_is_auth_type(LM_MSG_AUTH_RESPONSE));
@@ -316,10 +321,19 @@ static void test_encode_rejections_and_bounds(void)
                               (const uint8_t *)dup_escaped,
                               strlen(dup_escaped), out, sizeof(out), &out_len),
               LM_CODEC_ERR_INVALID_JSON);
+    /* Nested objects are structurally valid (mediaCaps); field
+     * validation rejects them where they do not belong. Duplicate
+     * nested keys are invalid JSON at every level. */
     const char *nested = "{\"a\":{\"b\":1}}";
     CHECK_ERR(lm_codec_encode(LM_MSG_HEARTBEAT, 0, 0, 5, 1,
                               (const uint8_t *)nested, strlen(nested), out,
                               sizeof(out), &out_len),
+              LM_CODEC_OK);
+    const char *nested_dup = "{\"a\":{\"b\":1,\"b\":2}}";
+    CHECK_ERR(lm_codec_encode(LM_MSG_HEARTBEAT, 0, 0, 5, 1,
+                              (const uint8_t *)nested_dup,
+                              strlen(nested_dup), out, sizeof(out),
+                              &out_len),
               LM_CODEC_ERR_INVALID_JSON);
     const char *trailing = "{\"uptimeMs\":1} garbage";
     CHECK_ERR(lm_codec_encode(LM_MSG_HEARTBEAT, 0, 0, 5, 1,

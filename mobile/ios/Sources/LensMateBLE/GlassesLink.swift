@@ -49,11 +49,14 @@ public enum GlassesLinkError: Error, Sendable, Equatable {
 public protocol GlassesLink: Sendable {
     /// Scan for unpaired glasses. Must time out; never scan indefinitely.
     func scan(timeout: TimeInterval) async throws -> [DiscoveredGlasses]
-    /// Pair with owner confirmation. `confirmCode` shows the numeric
-    /// comparison code and returns the owner's decision.
+    /// Pair with owner confirmation. `ownerDecision` shows the
+    /// numeric comparison code (and repeats remaining) and returns
+    /// the owner's explicit decision: codes match, codes mismatch,
+    /// or repeat the code on the glasses' private speaker.
     func pair(
         _ device: DiscoveredGlasses,
-        confirmCode: @Sendable (String) async -> Bool
+        ownerDecision: @Sendable (PairingConfirmationPrompt) async
+            -> PairingOwnerDecision
     ) async throws -> DeviceState
     /// Reconnect to the bonded glasses and re-authenticate a fresh session.
     func reconnect() async throws -> DeviceState
@@ -86,7 +89,7 @@ extension GlassesLink {
 /// returns the paired device identifier (glasses identity fingerprint
 /// hex) only after mutual signed-ephemeral auth and sealed
 /// session_ready. Implementations must enforce owner confirmation on
-/// first pairing (confirmCode), fingerprint match, challenge expiry,
+/// first pairing (ownerDecision), fingerprint match, challenge expiry,
 /// and abort-on-mismatch; a bonded BLE link alone never reports
 /// "paired", and no capture/media/speech may flow before this
 /// returns. The established session stays owned by the authenticator
@@ -95,7 +98,8 @@ public protocol GlassesSessionAuthenticating: Sendable {
     func runHandshake(
         link: any GlassesLink,
         isFirstPairing: Bool,
-        confirmCode: @escaping @Sendable (String) async -> Bool
+        ownerDecision: @escaping @Sendable (PairingConfirmationPrompt) async
+            -> PairingOwnerDecision
     ) async throws -> String
     /// Synchronously abort any pending handshake and close/discard
     /// the established session keys. Called on every disconnect path;

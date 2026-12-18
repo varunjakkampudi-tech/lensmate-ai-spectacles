@@ -45,7 +45,9 @@ static uint32_t abort_internal(lm_pairing_t *pairing, uint32_t now_ms,
     bool attempt_pending = pairing->state == LM_PAIRING_AWAITING_CONFIRM;
     zeroize_code(pairing);
     if (count_failure) {
-        pairing->consecutive_failures++;
+        if (pairing->consecutive_failures < UINT32_MAX) {
+            pairing->consecutive_failures++; /* saturates, never wraps */
+        }
         uint32_t lockout =
             lm_pairing_lockout_ms_for_failures(pairing->consecutive_failures);
         if (lockout > 0) {
@@ -89,6 +91,33 @@ void lm_pairing_init(lm_pairing_t *pairing)
         memset(pairing, 0, sizeof(*pairing));
         pairing->state = LM_PAIRING_IDLE;
     }
+}
+
+uint32_t lm_pairing_failure_count(const lm_pairing_t *pairing)
+{
+    return pairing == NULL ? 0 : pairing->consecutive_failures;
+}
+
+lm_err_t lm_pairing_restore_failures(lm_pairing_t *pairing,
+                                     uint32_t failure_count,
+                                     uint32_t lockout_remaining_ms,
+                                     uint32_t now_ms)
+{
+    if (pairing == NULL ||
+        lockout_remaining_ms > LM_PAIRING_LOCKOUT_MAX_MS ||
+        (pairing->state != LM_PAIRING_IDLE &&
+         pairing->state != LM_PAIRING_LOCKED_OUT)) {
+        return LM_ERR_INVALID;
+    }
+    pairing->consecutive_failures = failure_count;
+    if (lockout_remaining_ms > 0) {
+        pairing->lockout_until_ms = now_ms + lockout_remaining_ms;
+        pairing->state = LM_PAIRING_LOCKED_OUT;
+    } else {
+        pairing->lockout_until_ms = 0;
+        pairing->state = LM_PAIRING_IDLE;
+    }
+    return LM_OK;
 }
 
 uint32_t lm_pairing_lockout_remaining_ms(const lm_pairing_t *pairing,

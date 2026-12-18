@@ -69,6 +69,7 @@ public enum ProtocolConstants {
         "disconnect": 18,
         "sealed_frame": 19,
         "pairing_confirmation": 20,
+        "pairing_repeat_request": 21,
     ]
 
     public static let typeNames: [UInt8: String] = Dictionary(
@@ -81,7 +82,7 @@ public enum ProtocolConstants {
     /// Bootstrap types, always version 1 framing with sessionId 0.
     public static let bootstrapTypes: [String] = [
         "hello_request", "hello_response", "pairing_request", "pairing_response",
-        "pairing_confirmation",
+        "pairing_confirmation", "pairing_repeat_request",
     ]
 
     /// Pairing-confirmation attempt binding: `attemptDigestHex` is
@@ -91,6 +92,32 @@ public enum ProtocolConstants {
     public static let pairingConfirmationAttemptDigestBytes = 32
     public static let pairingConfirmationMinExpiresInMs = 1000
     public static let pairingConfirmationMaxExpiresInMs = 60000
+
+    /// D3 repeat-code request: at most 2 requests per attempt (3
+    /// code plays total including the initial play), at least
+    /// 1000 ms apart, digest-bound like the confirmation. The
+    /// glasses replay digits on their private speaker only.
+    public static let pairingRepeatRequestDomain = "lensmate-pairing-repeat-request-v1"
+    public static let pairingRepeatRequestDigestBytes = 32
+    public static let pairingRepeatMinExpiresInMs = 1000
+    public static let pairingRepeatMaxExpiresInMs = 60000
+    public static let pairingRepeatMaxRequestsPerAttempt = 2
+    public static let pairingRepeatMinIntervalMs = 1000
+
+    /// Media caps carried as `mediaCaps` in hello/pairing
+    /// (media/negotiation.mjs, firmware lm_media_negotiation).
+    public static let mediaCapsVersion = 1
+    public static let mediaCapsKinds = ["photo", "video", "audio"]
+    public static let mediaCapsCodecs: [String: [String]] = [
+        "photo": ["jpeg", "png"],
+        "video": ["mp4"],
+        "audio": ["opus", "pcm-wav"],
+    ]
+    public static let mediaCapsMaxOffersPerKind = 4
+    public static let mediaCapsAudioSampleRateHz = 16000
+    public static let mediaCapsAudioChannels = 1
+    public static let mediaCapsPcmBitsPerSample = 16
+    public static let mediaCapsOpusBitratesBps = [16000, 24000, 32000]
 
     /// Plaintext version 2 types carrying signed ephemeral keys.
     public static let authTypes: [String] = ["auth_challenge", "auth_response"]
@@ -110,6 +137,7 @@ public enum ProtocolConstants {
         "pairing_request",
         "pairing_response",
         "pairing_confirmation",
+        "pairing_repeat_request",
         "error",
         "disconnect",
     ]

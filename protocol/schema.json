@@ -221,6 +221,50 @@
       }
     },
     {
+      "title": "pairing_repeat_request",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1,
+          "description": "Bootstrap framing is always version 1."
+        },
+        "type": {
+          "const": "pairing_repeat_request"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "const": 0,
+          "description": "Bootstrap header sessionId is always 0; the attempt sessionId is bound inside the payload."
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/pairing_repeat_request"
+        }
+      }
+    },
+    {
       "title": "auth_challenge",
       "type": "object",
       "additionalProperties": false,
@@ -894,7 +938,8 @@
         "supportedVersions",
         "capabilities",
         "firmwareVersion",
-        "hardwareRevision"
+        "hardwareRevision",
+        "mediaCaps"
       ],
       "properties": {
         "deviceId": {
@@ -935,6 +980,10 @@
           "minLength": 1,
           "maxLength": 32,
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$"
+        },
+        "mediaCaps": {
+          "$ref": "#/$defs/media_caps",
+          "description": "Glasses media caps (producer offers). Required: absent caps fail closed, never assumed."
         }
       }
     },
@@ -947,7 +996,8 @@
         "capabilities",
         "pairingRequired",
         "maxFrameBytes",
-        "maxChunkBytes"
+        "maxChunkBytes",
+        "mediaCaps"
       ],
       "properties": {
         "selectedVersion": {
@@ -982,6 +1032,10 @@
           "type": "integer",
           "minimum": 256,
           "maximum": 8192
+        },
+        "mediaCaps": {
+          "$ref": "#/$defs/media_caps",
+          "description": "Phone media caps (consumer offers). Required: absent caps fail closed, never assumed."
         }
       }
     },
@@ -994,7 +1048,8 @@
         "fingerprintHex",
         "keyAlgorithm",
         "pairingMethod",
-        "requestedCapabilities"
+        "requestedCapabilities",
+        "mediaCaps"
       ],
       "properties": {
         "deviceId": {
@@ -1040,6 +1095,10 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,31}$"
           }
+        },
+        "mediaCaps": {
+          "$ref": "#/$defs/media_caps",
+          "description": "Glasses media caps; must exactly match hello_request mediaCaps for this attempt or pairing aborts (no mid-attempt downgrade)."
         }
       }
     },
@@ -1089,6 +1148,10 @@
             "already_paired",
             "internal_error"
           ]
+        },
+        "mediaCaps": {
+          "$ref": "#/$defs/media_caps",
+          "description": "Phone media caps; required when accepted and must exactly match hello_response mediaCaps for this attempt or pairing aborts (no mid-attempt downgrade); must be absent when rejected."
         }
       },
       "allOf": [
@@ -1107,7 +1170,8 @@
             "required": [
               "phonePublicKeyHex",
               "phoneFingerprintHex",
-              "keyAlgorithm"
+              "keyAlgorithm",
+              "mediaCaps"
             ],
             "properties": {
               "sessionId": {
@@ -1159,12 +1223,214 @@
                   "required": [
                     "keyAlgorithm"
                   ]
+                },
+                {
+                  "required": [
+                    "mediaCaps"
+                  ]
                 }
               ]
             }
           }
         }
       ]
+    },
+    "media_caps": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Media codec caps carried on the wire in hello_request/hello_response/pairing_request and accepted pairing_response (docs/media-negotiation.md). Offer array order is preference order; a kind with no offers is absent. Unknown codecs/fields, duplicate offers, duplicate JSON keys at any level, irrelevant cap fields, and out-of-bounds caps are invalid and fail closed, never ignored. Version above 1 is refused, not guessed at. Negotiation kinds are the kinds the glasses offer; every such kind must have a common codec meeting the quality floor or the attempt fails with no partial selection and no silent downgrade (selection rank/unavailable/below-floor/caps-reduced are reported to the caller, who must accept the reported selection before capture). Pixel-count and exact audio-format rules are codec-enforced in JS/C/iOS.",
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "photo": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "codec",
+                  "maxWidth",
+                  "maxHeight",
+                  "maxBytes"
+                ],
+                "properties": {
+                  "codec": {
+                    "const": "jpeg"
+                  },
+                  "maxWidth": {
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 8192
+                  },
+                  "maxHeight": {
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 8192
+                  },
+                  "maxBytes": {
+                    "type": "integer",
+                    "minimum": 1024,
+                    "maximum": 67108864
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "codec",
+                  "maxWidth",
+                  "maxHeight",
+                  "maxBytes"
+                ],
+                "properties": {
+                  "codec": {
+                    "const": "png"
+                  },
+                  "maxWidth": {
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 8192
+                  },
+                  "maxHeight": {
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 8192
+                  },
+                  "maxBytes": {
+                    "type": "integer",
+                    "minimum": 1024,
+                    "maximum": 67108864
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "video": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "codec",
+              "maxWidth",
+              "maxHeight",
+              "maxFps",
+              "maxDurationMs",
+              "maxBitrateBps",
+              "maxBytes"
+            ],
+            "properties": {
+              "codec": {
+                "const": "mp4"
+              },
+              "maxWidth": {
+                "type": "integer",
+                "minimum": 16,
+                "maximum": 8192
+              },
+              "maxHeight": {
+                "type": "integer",
+                "minimum": 16,
+                "maximum": 8192
+              },
+              "maxFps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              },
+              "maxDurationMs": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 600000
+              },
+              "maxBitrateBps": {
+                "type": "integer",
+                "minimum": 50000,
+                "maximum": 50000000
+              },
+              "maxBytes": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 536870912
+              }
+            }
+          }
+        },
+        "audio": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "codec",
+                  "sampleRateHz",
+                  "channels",
+                  "bitrateBps"
+                ],
+                "properties": {
+                  "codec": {
+                    "const": "opus"
+                  },
+                  "sampleRateHz": {
+                    "const": 16000
+                  },
+                  "channels": {
+                    "const": 1
+                  },
+                  "bitrateBps": {
+                    "type": "integer",
+                    "enum": [
+                      16000,
+                      24000,
+                      32000
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "codec",
+                  "sampleRateHz",
+                  "channels",
+                  "bitsPerSample"
+                ],
+                "properties": {
+                  "codec": {
+                    "const": "pcm-wav"
+                  },
+                  "sampleRateHz": {
+                    "const": 16000
+                  },
+                  "channels": {
+                    "const": 1
+                  },
+                  "bitsPerSample": {
+                    "const": 16
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
     },
     "pairing_confirmation": {
       "type": "object",
@@ -1231,6 +1497,75 @@
           "maxLength": 64,
           "pattern": "^[0-9a-f]+$",
           "description": "Lowercase hex SHA-256 of: ASCII lensmate-pairing-confirmation-v1 || confirmed (one byte, 0 or 1) || sessionId (u32 BE) || expiresInMs (u32 BE) || glassesFingerprint (32 bytes) || phoneFingerprint (32 bytes) || glassesEphemeralPublicKey (32 bytes) || phoneEphemeralPublicKey (32 bytes). Binds the decision to this attempt; it is not a MAC or signature and carries no code or secret."
+        }
+      }
+    },
+    "pairing_repeat_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Phone-to-glasses D3 repeat-code request for exactly one first-pairing attempt, sent only after the owner explicitly taps repeat on the phone. The glasses replay the 8-digit code only through the private glasses speaker, never the phone speaker; the code itself is never sent. Receiver rules (codec/firmware-enforced): valid only while that attempt awaits confirmation inside the pairing window; sessionId, both identity fingerprints, and both ephemeral public keys must exactly match the live attempt; requestDigestHex must equal SHA-256 of the domain-separated input in its field description; requestId must be the next expected value (1 then 2, at most 2 repeats per attempt, 3 plays total including the initial play) and repeats are at least 1000 ms apart. A duplicate, replay, wrong-attempt, expired, over-cap, or too-soon request replays nothing (fail-closed, no extra leakage) and does not by itself confirm or abort pairing. This signal is not authentication and never completes pairing.",
+      "required": [
+        "sessionId",
+        "requestId",
+        "glassesFingerprintHex",
+        "phoneFingerprintHex",
+        "glassesEphemeralPublicKeyHex",
+        "phoneEphemeralPublicKeyHex",
+        "expiresInMs",
+        "requestDigestHex"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295,
+          "description": "Attempt sessionId assigned in pairing_response. The bootstrap header sessionId remains 0."
+        },
+        "requestId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2,
+          "description": "Repeat ordinal for this attempt: 1 for the first repeat, 2 for the second. No other value is ever valid."
+        },
+        "glassesFingerprintHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "SHA-256 fingerprint of the glasses identity public key for this attempt. Must differ from phoneFingerprintHex (codec-enforced)."
+        },
+        "phoneFingerprintHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "SHA-256 fingerprint of the phone identity public key that would be pinned by this attempt."
+        },
+        "glassesEphemeralPublicKeyHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Glasses X25519 ephemeral public key for this attempt. Must differ from phoneEphemeralPublicKeyHex (codec-enforced)."
+        },
+        "phoneEphemeralPublicKeyHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Phone X25519 ephemeral public key for this attempt."
+        },
+        "expiresInMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 60000
+        },
+        "requestDigestHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "SHA-256 hex of: UTF-8 \"lensmate-pairing-repeat-request-v1\" || sessionId (u32 BE) || requestId (u32 BE) || expiresInMs (u32 BE) || glassesFingerprint (32 raw bytes) || phoneFingerprint || glassesEphemeralPublicKey || phoneEphemeralPublicKey. Fixed lengths, no separators. The 8-digit code is not an input."
         }
       }
     },

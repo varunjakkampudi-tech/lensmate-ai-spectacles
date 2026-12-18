@@ -20,8 +20,9 @@
  * rejected; nothing is truncated, padded, or ignored.
  *
  * Scope boundary: this is the framing layer. For JSON control payloads it
- * enforces the size bound, strict UTF-8, flat-object JSON structure (no
- * nested objects, no duplicate top-level keys), matching the JS codec's
+ * enforces the size bound, strict UTF-8, and bounded JSON structure
+ * (mediaCaps is the one nested object; duplicate keys at any level
+ * are invalid), matching the JS codec's
  * structural checks. Per-type field validation (required/unknown fields,
  * enums, ranges, cross-field rules in codec.mjs VALIDATORS) is NOT done
  * here: the caller must run lm_json_validate_payload() (lm_json_validate.h)

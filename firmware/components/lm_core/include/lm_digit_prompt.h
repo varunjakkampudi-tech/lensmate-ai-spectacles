@@ -56,6 +56,10 @@
 /* DECIDED D3: initial play + phone-requested repeats, 3 total per
  * attempt, same window (pairing-ux.md). Bench may tune pacing. */
 #define LM_DIGIT_PROMPT_MAX_PLAYS 3u
+/* Minimum interval between plays (initial and D3 repeats), matching
+ * the pairing_repeat_request wire bound: a too-soon repeat refuses
+ * with the attempt unharmed and the sink untouched. */
+#define LM_DIGIT_PROMPT_MIN_PLAY_INTERVAL_MS 1000u
 
 /* Pacing hints carried on tokens for the sink. TODO(bench): tune
  * with the real speaker and real listeners; grouped 4+4 pacing
@@ -106,6 +110,7 @@ typedef struct {
     lm_pairing_t pairing; /* window/attempt/lockout policy */
     lm_digit_prompt_sequence_t sequence; /* zeroized on every exit */
     uint32_t plays;          /* successful full deliveries, this attempt */
+    uint32_t last_play_ms;   /* last successful play (interval bound) */
     bool delivered_once;     /* full sequence delivered >= once */
     bool auth_gate_open;     /* both sides confirmed, not yet consumed */
 } lm_digit_prompt_t;
@@ -176,6 +181,14 @@ lm_err_t lm_digit_prompt_consume_auth_gate(lm_digit_prompt_t *prompt);
 
 /* Lockout backoff remaining (0 = window may open) and the current
  * pairing state, for caller copy/telemetry without exposing code. */
+/* Failure accounting passthrough for persistence (identity record):
+ * restore at boot, read count + lockout remaining to persist. */
+lm_err_t lm_digit_prompt_restore_failures(lm_digit_prompt_t *prompt,
+                                          uint32_t failure_count,
+                                          uint32_t lockout_remaining_ms,
+                                          uint32_t now_ms);
+uint32_t lm_digit_prompt_failure_count(const lm_digit_prompt_t *prompt);
+
 uint32_t lm_digit_prompt_lockout_remaining_ms(
     const lm_digit_prompt_t *prompt, uint32_t now_ms);
 lm_pairing_state_t lm_digit_prompt_state(const lm_digit_prompt_t *prompt);

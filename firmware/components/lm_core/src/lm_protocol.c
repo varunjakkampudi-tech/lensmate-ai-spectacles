@@ -172,8 +172,10 @@ static bool json_parse_string(const uint8_t *p, size_t len, size_t *pos,
 }
 
 /* Skip one JSON value at *pos, recording its span and kind. Nesting
- * is depth-bounded; the validator has already rejected nested objects
- * for control payloads, this is defence in depth. */
+ * is depth-bounded; the validator has already strictly validated the
+ * one nested object (mediaCaps), this is defence in depth. Field
+ * lookup is top-level only, so nested caps fields can never shadow
+ * a top-level field. */
 static bool json_skip_value(const uint8_t *p, size_t len, size_t *pos,
                             json_value_t *value_out)
 {
@@ -566,6 +568,96 @@ static void jb_capabilities(json_builder_t *jb,
     jb_raw(jb, "]");
 }
 
+/* Canonical mediaCaps JSON: version, photo, video, audio; offers in
+ * preference order; codec first, then cap fields in schema order.
+ * Config caps were validated at init and the built payload is
+ * JSON-validated before encoding, so an invalid caps struct fails
+ * closed instead of reaching the wire. */
+static void jb_media_offer(json_builder_t *jb,
+                           const lm_media_offer_t *offer)
+{
+    jb_raw(jb, "{\"codec\":\"");
+    const char *name = lm_media_codec_name(offer->codec);
+    jb_raw(jb, name != NULL ? name : "");
+    jb_raw(jb, "\"");
+    switch (offer->codec) {
+    case LM_MEDIA_CODEC_JPEG:
+    case LM_MEDIA_CODEC_PNG:
+        jb_raw(jb, ",\"maxWidth\":");
+        jb_u32(jb, offer->max_width);
+        jb_raw(jb, ",\"maxHeight\":");
+        jb_u32(jb, offer->max_height);
+        jb_raw(jb, ",\"maxBytes\":");
+        jb_u32(jb, offer->max_bytes);
+        break;
+    case LM_MEDIA_CODEC_MP4:
+        jb_raw(jb, ",\"maxWidth\":");
+        jb_u32(jb, offer->max_width);
+        jb_raw(jb, ",\"maxHeight\":");
+        jb_u32(jb, offer->max_height);
+        jb_raw(jb, ",\"maxFps\":");
+        jb_u32(jb, offer->max_fps);
+        jb_raw(jb, ",\"maxDurationMs\":");
+        jb_u32(jb, offer->max_duration_ms);
+        jb_raw(jb, ",\"maxBitrateBps\":");
+        jb_u32(jb, offer->max_bitrate_bps);
+        jb_raw(jb, ",\"maxBytes\":");
+        jb_u32(jb, offer->max_bytes);
+        break;
+    case LM_MEDIA_CODEC_OPUS:
+        jb_raw(jb, ",\"sampleRateHz\":");
+        jb_u32(jb, offer->sample_rate_hz);
+        jb_raw(jb, ",\"channels\":");
+        jb_u32(jb, offer->channels);
+        jb_raw(jb, ",\"bitrateBps\":");
+        jb_u32(jb, offer->bitrate_bps);
+        break;
+    case LM_MEDIA_CODEC_PCM_WAV:
+        jb_raw(jb, ",\"sampleRateHz\":");
+        jb_u32(jb, offer->sample_rate_hz);
+        jb_raw(jb, ",\"channels\":");
+        jb_u32(jb, offer->channels);
+        jb_raw(jb, ",\"bitsPerSample\":");
+        jb_u32(jb, offer->bits_per_sample);
+        break;
+    default:
+        jb->ok = false;
+        break;
+    }
+    jb_raw(jb, "}");
+}
+
+static void jb_media_caps(json_builder_t *jb, const lm_media_caps_t *caps)
+{
+    jb_raw(jb, "{\"version\":");
+    jb_u32(jb, caps->version);
+    const struct {
+        const char *name;
+        const lm_media_offer_t *offers;
+        size_t count;
+    } kinds[] = {
+        {"photo", caps->photo, caps->photo_count},
+        {"video", caps->video, caps->video_count},
+        {"audio", caps->audio, caps->audio_count},
+    };
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+        if (kinds[k].count == 0) {
+            continue; /* absent kind, never an empty array */
+        }
+        jb_raw(jb, ",\"");
+        jb_raw(jb, kinds[k].name);
+        jb_raw(jb, "\":[");
+        for (size_t i = 0; i < kinds[k].count; i++) {
+            if (i > 0) {
+                jb_raw(jb, ",");
+            }
+            jb_media_offer(jb, &kinds[k].offers[i]);
+        }
+        jb_raw(jb, "]");
+    }
+    jb_raw(jb, "}");
+}
+
 static void build_hello_request(const lm_protocol_config_t *config,
                                 json_builder_t *jb)
 {
@@ -577,7 +669,9 @@ static void build_hello_request(const lm_protocol_config_t *config,
     jb_raw(jb, config->firmware_version);
     jb_raw(jb, "\",\"hardwareRevision\":\"");
     jb_raw(jb, config->hardware_revision);
-    jb_raw(jb, "\"}");
+    jb_raw(jb, "\",\"mediaCaps\":");
+    jb_media_caps(jb, &config->local_media_caps);
+    jb_raw(jb, "}");
 }
 
 static void build_pairing_request(const lm_protocol_config_t *config,
@@ -594,6 +688,8 @@ static void build_pairing_request(const lm_protocol_config_t *config,
     jb_raw(jb, config->pairing_method);
     jb_raw(jb, "\",\"requestedCapabilities\":");
     jb_capabilities(jb, config);
+    jb_raw(jb, ",\"mediaCaps\":");
+    jb_media_caps(jb, &config->local_media_caps);
     jb_raw(jb, "}");
 }
 
@@ -721,6 +817,14 @@ static void teardown(lm_protocol_t *proto,
     proto->pairing_flow = false;
     proto->pairing_confirmed = false;
     proto->pairing_phone_confirmation_received = false;
+    proto->pairing_repeat_requests_accepted = 0;
+    proto->pairing_code_presented_ms = 0;
+    proto->pairing_last_repeat_ms = 0;
+    memset(&proto->peer_media_caps, 0, sizeof(proto->peer_media_caps));
+    proto->media_negotiated = false;
+    memset(&proto->media_negotiation, 0, sizeof(proto->media_negotiation));
+    memset(&proto->media_negotiation_error, 0,
+           sizeof(proto->media_negotiation_error));
     proto->challenge_issued = false;
     proto->negotiated_max_frame_bytes = 0;
     proto->negotiated_max_chunk_bytes = 0;
@@ -970,6 +1074,8 @@ lm_err_t lm_protocol_init(lm_protocol_t *proto,
           config->challenge_expires_ms > 60000)) ||
         config->max_session_frames >
             LM_PROTOCOL_MAX_SESSION_FRAMES_PER_DIRECTION ||
+        lm_media_caps_validate(&config->local_media_caps) != LM_OK ||
+        lm_media_caps_kind_mask(&config->local_media_caps) == 0 ||
         (strcmp(config->pairing_method, "ble_oob") != 0 &&
          strcmp(config->pairing_method, "qr_code") != 0 &&
          strcmp(config->pairing_method, "numeric_comparison") != 0)) {
@@ -1064,6 +1170,20 @@ bool lm_protocol_pairing_window_open(const lm_protocol_t *proto)
 uint32_t lm_protocol_session_id(const lm_protocol_t *proto)
 {
     return proto == NULL ? 0 : proto->session_id;
+}
+
+bool lm_protocol_media_negotiation(
+    const lm_protocol_t *proto, lm_media_negotiation_result_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    if (proto == NULL || !proto->media_negotiated) {
+        return false;
+    }
+    *out = proto->media_negotiation;
+    return true;
 }
 
 lm_err_t lm_protocol_open_pairing_window(lm_protocol_t *proto,
@@ -1219,6 +1339,38 @@ static lm_err_t handle_hello_response(lm_protocol_t *proto,
             ? max_chunk
             : LM_PROTOCOL_MAX_CHUNK_DATA_BYTES;
 
+    /* Media caps on the wire: negotiate now, before pairing/auth.
+     * Glasses-offered kinds, glasses preference order, so both peers
+     * compute the identical selection. Any failure -- unknown,
+     * duplicate, irrelevant, or out-of-bounds caps (already refused
+     * by JSON validation), no common codec, or a below-floor
+     * intersection -- tears the attempt down. No silent downgrade,
+     * no partial selection. */
+    if (lm_json_extract_media_caps(LM_MSG_HELLO_RESPONSE, frame->payload,
+                                   frame->payload_len,
+                                   &proto->peer_media_caps,
+                                   NULL) != LM_CODEC_OK) {
+        return fail(proto, LM_PROTOCOL_END_PROTOCOL_VIOLATION,
+                    LM_ERR_INVALID);
+    }
+    {
+        lm_media_negotiation_request_t request;
+        memset(&request, 0, sizeof(request));
+        request.kind_mask =
+            lm_media_caps_kind_mask(&proto->config.local_media_caps);
+        lm_err_t negotiate_err = lm_media_negotiate(
+            &proto->config.local_media_caps, &proto->peer_media_caps,
+            &request, &proto->media_negotiation,
+            &proto->media_negotiation_error);
+        if (negotiate_err != LM_OK) {
+            send_error_hint(proto, "protocol_violation",
+                            "media negotiation failed");
+            return fail(proto, LM_PROTOCOL_END_PROTOCOL_VIOLATION,
+                        negotiate_err);
+        }
+        proto->media_negotiated = true;
+    }
+
     if (!pairing_required) {
         if (!proto->config.has_peer) {
             /* The phone believes we are paired; we hold no pinned
@@ -1326,6 +1478,22 @@ static lm_err_t handle_pairing_response(lm_protocol_t *proto,
     if (memcmp(computed, peer_fingerprint, sizeof(computed)) != 0) {
         return fail(proto, LM_PROTOCOL_END_AUTH_FAILED,
                     LM_ERR_AUTH_FAILED);
+    }
+    /* Caps must not change mid-attempt: the accepted pairing caps
+     * must exactly repeat the hello caps already negotiated (offer
+     * order included). A change is a downgrade/substitution attempt. */
+    {
+        lm_media_caps_t pairing_caps;
+        if (lm_json_extract_media_caps(LM_MSG_PAIRING_RESPONSE,
+                                       frame->payload,
+                                       frame->payload_len, &pairing_caps,
+                                       NULL) != LM_CODEC_OK ||
+            !proto->media_negotiated ||
+            !lm_media_caps_equal(&pairing_caps,
+                                 &proto->peer_media_caps)) {
+            return fail(proto, LM_PROTOCOL_END_PROTOCOL_VIOLATION,
+                        LM_ERR_INVALID);
+        }
     }
     if (!proto->pairing_window_open ||
         time_reached(now_ms, proto->pairing_window_deadline_ms)) {
@@ -1535,6 +1703,145 @@ static lm_err_t handle_pairing_confirmation(lm_protocol_t *proto,
     return LM_OK;
 }
 
+/*
+ * D3 repeat-code request (pairing_repeat_request, bootstrap v1,
+ * header sessionId 0). Unlike a confirmation decision, an invalid
+ * repeat does NOT tear the attempt down and does NOT confirm or
+ * reject anything: it simply replays nothing. Garbage repeat traffic
+ * must not be able to kill a legitimate pairing attempt, and must
+ * never be able to extract an extra spoken code. A valid request --
+ * live attempt awaiting confirmation, inside the pairing window,
+ * exact session/fingerprint/ephemeral binding, recomputed request
+ * digest, next requestId ordinal, per-attempt cap, minimum interval
+ * since presentation/last repeat, unexpired -- is consumed exactly
+ * once and emitted; the caller replays the digits only on the
+ * private glasses speaker (never the phone speaker) through the
+ * pairing flow, which enforces its own play cap and interval.
+ * The 8-digit code is never on the wire and never checked here.
+ */
+static lm_err_t handle_pairing_repeat_request(lm_protocol_t *proto,
+                                              const lm_frame_t *frame,
+                                              uint32_t now_ms)
+{
+    if (!proto->pairing_flow || proto->pairing_confirmed ||
+        proto->pairing_phone_confirmation_received ||
+        !proto->handshake_active ||
+        !proto->handshake.peer_ephemeral_pinned ||
+        !proto->handshake.responded || !proto->pairing_window_open ||
+        time_reached(now_ms, proto->pairing_window_deadline_ms)) {
+        return LM_ERR_INVALID; /* replay nothing; attempt untouched */
+    }
+    uint32_t session_id = 0;
+    uint32_t request_id = 0;
+    uint32_t expires_in_ms = 0;
+    uint8_t glasses_fingerprint[LM_PROTOCOL_FINGERPRINT_BYTES];
+    uint8_t phone_fingerprint[LM_PROTOCOL_FINGERPRINT_BYTES];
+    uint8_t glasses_ephemeral[LM_PROTOCOL_EPHEMERAL_PUBLIC_KEY_BYTES];
+    uint8_t phone_ephemeral[LM_PROTOCOL_EPHEMERAL_PUBLIC_KEY_BYTES];
+    uint8_t request_digest[LM_PROTOCOL_PAIRING_REPEAT_REQUEST_DIGEST_BYTES];
+    if (!json_field_u32(frame->payload, frame->payload_len, "sessionId",
+                        &session_id) ||
+        !json_field_u32(frame->payload, frame->payload_len, "requestId",
+                        &request_id) ||
+        !json_field_hex(frame->payload, frame->payload_len,
+                        "glassesFingerprintHex", glasses_fingerprint,
+                        sizeof(glasses_fingerprint)) ||
+        !json_field_hex(frame->payload, frame->payload_len,
+                        "phoneFingerprintHex", phone_fingerprint,
+                        sizeof(phone_fingerprint)) ||
+        !json_field_hex(frame->payload, frame->payload_len,
+                        "glassesEphemeralPublicKeyHex", glasses_ephemeral,
+                        sizeof(glasses_ephemeral)) ||
+        !json_field_hex(frame->payload, frame->payload_len,
+                        "phoneEphemeralPublicKeyHex", phone_ephemeral,
+                        sizeof(phone_ephemeral)) ||
+        !json_field_u32(frame->payload, frame->payload_len, "expiresInMs",
+                        &expires_in_ms) ||
+        !json_field_hex(frame->payload, frame->payload_len,
+                        "requestDigestHex", request_digest,
+                        sizeof(request_digest))) {
+        return LM_ERR_INVALID;
+    }
+    if (session_id != proto->session_id ||
+        request_id != proto->pairing_repeat_requests_accepted + 1 ||
+        request_id > LM_PROTOCOL_PAIRING_REPEAT_MAX_REQUESTS_PER_ATTEMPT ||
+        expires_in_ms < LM_PROTOCOL_PAIRING_REPEAT_MIN_EXPIRES_IN_MS ||
+        expires_in_ms > LM_PROTOCOL_PAIRING_REPEAT_MAX_EXPIRES_IN_MS ||
+        (int32_t)(now_ms - proto->pairing_last_repeat_ms) <
+            (int32_t)LM_PROTOCOL_PAIRING_REPEAT_MIN_INTERVAL_MS ||
+        !constant_time_equal(glasses_fingerprint,
+                             proto->handshake.local_fingerprint,
+                             sizeof(glasses_fingerprint)) ||
+        !constant_time_equal(phone_fingerprint,
+                             proto->handshake.peer_fingerprint,
+                             sizeof(phone_fingerprint)) ||
+        !constant_time_equal(glasses_ephemeral,
+                             proto->handshake.local_ephemeral_public,
+                             sizeof(glasses_ephemeral)) ||
+        !constant_time_equal(phone_ephemeral,
+                             proto->handshake.peer_ephemeral_public,
+                             sizeof(phone_ephemeral))) {
+        lm_secure_zero(request_digest, sizeof(request_digest));
+        return LM_ERR_INVALID;
+    }
+    /* Request digest: SHA-256(domain || sessionId u32 BE ||
+     * requestId u32 BE || expiresInMs u32 BE || glassesFingerprint ||
+     * phoneFingerprint || glassesEphemeral || phoneEphemeral).
+     * Mirrors buildPairingRepeatRequestDigestInput in codec.mjs. */
+    uint8_t digest_input[sizeof(LM_PROTOCOL_PAIRING_REPEAT_REQUEST_DOMAIN) -
+                         1 + 4 + 4 + 4 +
+                         2 * LM_PROTOCOL_FINGERPRINT_BYTES +
+                         2 * LM_PROTOCOL_EPHEMERAL_PUBLIC_KEY_BYTES];
+    uint8_t *p = digest_input;
+    size_t domain_len =
+        sizeof(LM_PROTOCOL_PAIRING_REPEAT_REQUEST_DOMAIN) - 1;
+    memcpy(p, LM_PROTOCOL_PAIRING_REPEAT_REQUEST_DOMAIN, domain_len);
+    p += domain_len;
+    const uint32_t words[3] = {session_id, request_id, expires_in_ms};
+    for (size_t i = 0; i < 3; i++) {
+        *p++ = (uint8_t)(words[i] >> 24);
+        *p++ = (uint8_t)(words[i] >> 16);
+        *p++ = (uint8_t)(words[i] >> 8);
+        *p++ = (uint8_t)words[i];
+    }
+    memcpy(p, glasses_fingerprint, sizeof(glasses_fingerprint));
+    p += sizeof(glasses_fingerprint);
+    memcpy(p, phone_fingerprint, sizeof(phone_fingerprint));
+    p += sizeof(phone_fingerprint);
+    memcpy(p, glasses_ephemeral, sizeof(glasses_ephemeral));
+    p += sizeof(glasses_ephemeral);
+    memcpy(p, phone_ephemeral, sizeof(phone_ephemeral));
+    p += sizeof(phone_ephemeral);
+    uint8_t computed_digest[LM_PROTOCOL_PAIRING_REPEAT_REQUEST_DIGEST_BYTES];
+    lm_err_t sha_err = proto->config.crypto_ops->sha256(
+        proto->config.crypto_ops->ctx, digest_input,
+        (size_t)(p - digest_input), computed_digest);
+    lm_secure_zero(digest_input, sizeof(digest_input));
+    bool digest_ok =
+        sha_err == LM_OK &&
+        constant_time_equal(computed_digest, request_digest,
+                            sizeof(request_digest));
+    lm_secure_zero(computed_digest, sizeof(computed_digest));
+    lm_secure_zero(request_digest, sizeof(request_digest));
+    if (!digest_ok) {
+        return LM_ERR_INVALID;
+    }
+    /* Consume before emitting: this ordinal can never replay twice,
+     * even if the caller's private playback then fails. */
+    proto->pairing_repeat_requests_accepted = request_id;
+    proto->pairing_last_repeat_ms = now_ms;
+    uint32_t deadline_ms = now_ms + expires_in_ms;
+    if ((int32_t)(proto->pairing_window_deadline_ms - deadline_ms) < 0) {
+        deadline_ms = proto->pairing_window_deadline_ms;
+    }
+    lm_protocol_event_t event;
+    base_event(proto, LM_PROTOCOL_EVENT_PAIRING_REPEAT_REQUESTED, &event);
+    event.pairing_repeat_request_id = request_id;
+    event.pairing_repeat_deadline_ms = deadline_ms;
+    emit_event(proto, &event);
+    return LM_OK;
+}
+
 static lm_err_t handle_auth_challenge(lm_protocol_t *proto,
                                       const lm_frame_t *frame,
                                       uint32_t now_ms)
@@ -1614,6 +1921,12 @@ static lm_err_t handle_auth_challenge(lm_protocol_t *proto,
                         result_for_session_err(err));
         }
         proto->state = LM_PROTOCOL_STATE_AWAITING_CONFIRMATION;
+        /* D3 repeat interval anchor: the initial private play
+         * follows this presentation, so no repeat is accepted
+         * within the minimum interval of it (the digit prompt
+         * enforces the same bound from the actual play). */
+        proto->pairing_code_presented_ms = now_ms;
+        proto->pairing_last_repeat_ms = now_ms;
         lm_protocol_event_t event;
         base_event(proto,
                    LM_PROTOCOL_EVENT_PAIRING_CONFIRMATION_REQUIRED,
@@ -1769,6 +2082,8 @@ static lm_err_t handle_sealed(lm_protocol_t *proto, const uint8_t *bytes,
         event.heartbeat_interval_ms = heartbeat_ms;
         event.max_frame_bytes = proto->negotiated_max_frame_bytes;
         event.max_chunk_bytes = proto->negotiated_max_chunk_bytes;
+        event.media_negotiated = proto->media_negotiated;
+        event.media_negotiation = proto->media_negotiation;
         lm_secure_zero(proto->inner, inner_len);
         emit_event(proto, &event);
         return LM_OK;
@@ -1898,7 +2213,8 @@ lm_err_t lm_protocol_on_frame(lm_protocol_t *proto,
                   decoded.type == LM_MSG_AUTH_RESPONSE;
         break;
     case LM_PROTOCOL_STATE_AWAITING_CONFIRMATION:
-        allowed = decoded.type == LM_MSG_PAIRING_CONFIRMATION;
+        allowed = decoded.type == LM_MSG_PAIRING_CONFIRMATION ||
+                  decoded.type == LM_MSG_PAIRING_REPEAT_REQUEST;
         break;
     default:
         allowed = false;
@@ -1942,6 +2258,8 @@ lm_err_t lm_protocol_on_frame(lm_protocol_t *proto,
         return handle_pairing_response(proto, &decoded, now_ms);
     case LM_MSG_PAIRING_CONFIRMATION:
         return handle_pairing_confirmation(proto, &decoded, now_ms);
+    case LM_MSG_PAIRING_REPEAT_REQUEST:
+        return handle_pairing_repeat_request(proto, &decoded, now_ms);
     case LM_MSG_AUTH_CHALLENGE:
         return handle_auth_challenge(proto, &decoded, now_ms);
     case LM_MSG_AUTH_RESPONSE:
@@ -1967,6 +2285,14 @@ lm_err_t lm_protocol_on_link_encrypted(lm_protocol_t *proto,
     proto->pairing_flow = false;
     proto->pairing_confirmed = false;
     proto->pairing_phone_confirmation_received = false;
+    proto->pairing_repeat_requests_accepted = 0;
+    proto->pairing_code_presented_ms = 0;
+    proto->pairing_last_repeat_ms = 0;
+    memset(&proto->peer_media_caps, 0, sizeof(proto->peer_media_caps));
+    proto->media_negotiated = false;
+    memset(&proto->media_negotiation, 0, sizeof(proto->media_negotiation));
+    memset(&proto->media_negotiation_error, 0,
+           sizeof(proto->media_negotiation_error));
     proto->challenge_issued = false;
     proto->handshake_active = false;
     proto->session_established = false;

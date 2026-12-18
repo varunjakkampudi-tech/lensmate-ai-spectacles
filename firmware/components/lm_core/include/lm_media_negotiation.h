@@ -189,6 +189,20 @@ const char *lm_media_codec_name(lm_media_codec_t codec);
  */
 lm_err_t lm_media_caps_validate(const lm_media_caps_t *caps);
 
+/* Kinds a caps object offers, as an LM_MEDIA_KIND_MASK bitmask
+ * (0 when it offers nothing / is NULL). Wire negotiation negotiates
+ * exactly the glasses-offered kinds: the glasses are the producer. */
+uint32_t lm_media_caps_kind_mask(const lm_media_caps_t *caps);
+
+/*
+ * Exact caps equality for the hello -> pairing consistency rule:
+ * same version, same kinds, same offers in the same (preference)
+ * order with identical cap values. Any change -- including a
+ * reordered offer list -- is not equal: caps must not change
+ * mid-attempt. Invalid caps are never equal, even to themselves.
+ */
+bool lm_media_caps_equal(const lm_media_caps_t *a, const lm_media_caps_t *b);
+
 /*
  * Negotiate local against remote caps. Preference order is the local
  * offer order. On success *out holds one selection per requested

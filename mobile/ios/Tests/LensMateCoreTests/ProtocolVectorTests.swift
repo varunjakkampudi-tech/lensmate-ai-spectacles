@@ -43,6 +43,26 @@ final class ProtocolVectorTests: XCTestCase {
             let preSessionTypes: [String]
             let sealedInnerTypes: [String]
             let enums: [String: [String]]
+            struct PairingRepeatRequest: Decodable {
+                let domain: String
+                let digestBytes: Int
+                let minExpiresInMs: Int
+                let maxExpiresInMs: Int
+                let maxRequestsPerAttempt: Int
+                let minIntervalMs: Int
+            }
+            let pairingRepeatRequest: PairingRepeatRequest
+            struct MediaCaps: Decodable {
+                let version: Int
+                let kinds: [String]
+                let codecs: [String: [String]]
+                let maxOffersPerKind: Int
+                let audioSampleRateHz: Int
+                let audioChannels: Int
+                let pcmBitsPerSample: Int
+                let opusBitratesBps: [Int]
+            }
+            let mediaCaps: MediaCaps
         }
         struct Session: Decodable {
             let sessionCryptoVersion: Int
@@ -146,6 +166,42 @@ final class ProtocolVectorTests: XCTestCase {
         XCTAssertEqual(ProtocolConstants.preSessionTypes, codec.preSessionTypes)
         XCTAssertEqual(ProtocolConstants.sealedInnerTypes, codec.sealedInnerTypes)
         XCTAssertEqual(ProtocolConstants.enums, codec.enums)
+        XCTAssertEqual(
+            ProtocolConstants.pairingRepeatRequestDomain,
+            codec.pairingRepeatRequest.domain)
+        XCTAssertEqual(
+            ProtocolConstants.pairingRepeatRequestDigestBytes,
+            codec.pairingRepeatRequest.digestBytes)
+        XCTAssertEqual(
+            ProtocolConstants.pairingRepeatMinExpiresInMs,
+            codec.pairingRepeatRequest.minExpiresInMs)
+        XCTAssertEqual(
+            ProtocolConstants.pairingRepeatMaxExpiresInMs,
+            codec.pairingRepeatRequest.maxExpiresInMs)
+        XCTAssertEqual(
+            ProtocolConstants.pairingRepeatMaxRequestsPerAttempt,
+            codec.pairingRepeatRequest.maxRequestsPerAttempt)
+        XCTAssertEqual(
+            ProtocolConstants.pairingRepeatMinIntervalMs,
+            codec.pairingRepeatRequest.minIntervalMs)
+        XCTAssertEqual(ProtocolConstants.mediaCapsVersion, codec.mediaCaps.version)
+        XCTAssertEqual(ProtocolConstants.mediaCapsKinds, codec.mediaCaps.kinds)
+        XCTAssertEqual(ProtocolConstants.mediaCapsCodecs, codec.mediaCaps.codecs)
+        XCTAssertEqual(
+            ProtocolConstants.mediaCapsMaxOffersPerKind,
+            codec.mediaCaps.maxOffersPerKind)
+        XCTAssertEqual(
+            ProtocolConstants.mediaCapsAudioSampleRateHz,
+            codec.mediaCaps.audioSampleRateHz)
+        XCTAssertEqual(
+            ProtocolConstants.mediaCapsAudioChannels,
+            codec.mediaCaps.audioChannels)
+        XCTAssertEqual(
+            ProtocolConstants.mediaCapsPcmBitsPerSample,
+            codec.mediaCaps.pcmBitsPerSample)
+        XCTAssertEqual(
+            ProtocolConstants.mediaCapsOpusBitratesBps,
+            codec.mediaCaps.opusBitratesBps)
     }
 
     func testSessionConstantsMatchFixture() throws {

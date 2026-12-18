@@ -339,3 +339,45 @@ export function negotiateMedia(local, remote, options = {}) {
   }
   return deepFreeze(result);
 }
+
+/** Kinds a caps object offers, in canonical order. */
+export function mediaCapsKinds(caps) {
+  if (!isPlainObject(caps)) return [];
+  return MEDIA_KINDS.filter((kind) => kind in caps);
+}
+
+/**
+ * Negotiate caps exactly as carried on the wire. The glasses are
+ * the media producer, so the negotiated kinds are the kinds the
+ * glasses offer and glasses offer order is the preference order;
+ * both peers therefore compute the identical selection (the phone
+ * must not re-run negotiation with itself as "local" and pick a
+ * different codec). Every glasses-offered kind must have a common
+ * codec meeting the quality floor: any failure refuses the whole
+ * negotiation with no partial selection and no silent downgrade.
+ * A successful result still reports preferenceRank,
+ * preferredUnavailable, skippedBelowFloor, and capsReduced per
+ * kind, and the caller must accept that reported selection before
+ * capture starts. Glasses offering no kind at all is invalid on
+ * the wire (absent caps likewise never reach here: the codec
+ * requires mediaCaps in hello/pairing).
+ */
+export function negotiateWireMediaCaps(glassesCaps, phoneCaps, options = {}) {
+  if (!isPlainObject(options)) return failure("invalid_request");
+  for (const key of Object.keys(options)) {
+    if (key !== "require") return failure("invalid_request");
+  }
+  for (const caps of [glassesCaps, phoneCaps]) {
+    if (isPlainObject(caps) && Number.isSafeInteger(caps.version) &&
+        caps.version > MEDIA_NEGOTIATION_VERSION) {
+      return failure("unsupported_version");
+    }
+    if (!validateMediaCaps(caps).ok) return failure("invalid_caps");
+  }
+  const kinds = mediaCapsKinds(glassesCaps);
+  if (kinds.length === 0) return failure("invalid_caps");
+  return negotiateMedia(glassesCaps, phoneCaps, {
+    kinds,
+    require: options.require ?? {},
+  });
+}

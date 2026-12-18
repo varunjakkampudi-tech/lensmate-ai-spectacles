@@ -345,3 +345,30 @@ lm_pairing_state_t lm_pairing_flow_state(const lm_pairing_flow_t *flow)
     return flow == NULL ? LM_PAIRING_IDLE
                         : lm_digit_prompt_state(&flow->prompt);
 }
+
+lm_err_t lm_pairing_flow_restore_failures(lm_pairing_flow_t *flow,
+                                          uint32_t failure_count,
+                                          uint32_t lockout_remaining_ms,
+                                          uint32_t now_ms)
+{
+    if (flow == NULL || flow->window_open ||
+        flow->confirmation_pending) {
+        return LM_ERR_INVALID;
+    }
+    return lm_digit_prompt_restore_failures(&flow->prompt, failure_count,
+                                            lockout_remaining_ms, now_ms);
+}
+
+uint32_t lm_pairing_flow_failure_count(const lm_pairing_flow_t *flow)
+{
+    return flow == NULL ? 0 : lm_digit_prompt_failure_count(&flow->prompt);
+}
+
+uint32_t lm_pairing_flow_lockout_remaining_ms(
+    const lm_pairing_flow_t *flow, uint32_t now_ms)
+{
+    return flow == NULL
+               ? 0
+               : lm_digit_prompt_lockout_remaining_ms(&flow->prompt,
+                                                      now_ms);
+}

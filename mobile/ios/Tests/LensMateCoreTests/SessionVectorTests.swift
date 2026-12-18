@@ -210,6 +210,18 @@ final class SessionVectorTests: XCTestCase {
         XCTAssertFalse(SessionAuth.pairingCodesMatch(code, "1234567"))
     }
 
+    /// mediaCaps in the generated session vectors.
+    private var vectorCaps: MediaCaps {
+        MediaCaps(
+            photo: [MediaPhotoOffer(
+                codec: "jpeg", maxWidth: 1920, maxHeight: 1440, maxBytes: 2097152)],
+            video: [MediaVideoOffer(
+                codec: "mp4", maxWidth: 1280, maxHeight: 720, maxFps: 30,
+                maxDurationMs: 60000, maxBitrateBps: 4000000, maxBytes: 33554432)],
+            audio: [MediaAudioOffer(
+                codec: "opus", sampleRateHz: 16000, channels: 1, bitrateBps: 24000)])
+    }
+
     // MARK: - Handshake frame bytes
 
     func testHandshakeFramesMatchVectorsByteForByte() throws {
@@ -224,14 +236,15 @@ final class SessionVectorTests: XCTestCase {
                 supportedVersions: [1, 2],
                 capabilities: ["capture", "audio"],
                 firmwareVersion: "1.0.0",
-                hardwareRevision: "rev-a").jsonData())
+                hardwareRevision: "rev-a", mediaCaps: vectorCaps).jsonData())
         XCTAssertEqual(Hex.encode(helloRequest), fixture.frames.helloRequest)
 
         let helloResponse = try ProtocolCodec.encodeFrame(
             typeName: "hello_response", sessionID: 0, sequence: 1,
             payload: HelloResponse(
                 selectedVersion: 2, appVersion: "1.0.0", capabilities: [],
-                pairingRequired: true, maxFrameBytes: 16384, maxChunkBytes: 8192
+                pairingRequired: true, maxFrameBytes: 16384, maxChunkBytes: 8192,
+                mediaCaps: vectorCaps
             ).jsonData())
         XCTAssertEqual(Hex.encode(helloResponse), fixture.frames.helloResponse)
 
@@ -243,7 +256,8 @@ final class SessionVectorTests: XCTestCase {
                 fingerprintHex: fixture.glasses.fingerprintHex,
                 keyAlgorithm: "ed25519",
                 pairingMethod: "numeric_comparison",
-                requestedCapabilities: ["capture", "audio"]).jsonData())
+                requestedCapabilities: ["capture", "audio"],
+                mediaCaps: vectorCaps).jsonData())
         XCTAssertEqual(Hex.encode(pairingRequest), fixture.frames.pairingRequest)
 
         let pairingResponse = try ProtocolCodec.encodeFrame(
@@ -252,7 +266,7 @@ final class SessionVectorTests: XCTestCase {
                 accepted: true, sessionID: sessionID,
                 phonePublicKeyHex: fixture.phone.identityPublicKeyHex,
                 phoneFingerprintHex: fixture.phone.fingerprintHex,
-                keyAlgorithm: "ed25519").jsonData())
+                keyAlgorithm: "ed25519", mediaCaps: vectorCaps).jsonData())
         XCTAssertEqual(Hex.encode(pairingResponse), fixture.frames.pairingResponse)
 
         let phoneChallenge = try ProtocolCodec.encodeFrame(
@@ -453,7 +467,7 @@ final class SessionVectorTests: XCTestCase {
             payload: HelloRequest(
                 deviceID: fixture.inputs.deviceId, supportedVersions: [1, 2],
                 capabilities: [], firmwareVersion: "1.0.0",
-                hardwareRevision: "rev-a").jsonData())
+                hardwareRevision: "rev-a", mediaCaps: vectorCaps).jsonData())
         ) { error in
             XCTAssertEqual(error as? ProtocolCodecError, .unsupportedVersion(2))
         }
@@ -463,7 +477,7 @@ final class SessionVectorTests: XCTestCase {
             payload: HelloRequest(
                 deviceID: fixture.inputs.deviceId, supportedVersions: [1, 2],
                 capabilities: [], firmwareVersion: "1.0.0",
-                hardwareRevision: "rev-a").jsonData())
+                hardwareRevision: "rev-a", mediaCaps: vectorCaps).jsonData())
         ) { error in
             XCTAssertEqual(error as? ProtocolCodecError, .invalidSession)
         }
@@ -484,7 +498,7 @@ final class SessionVectorTests: XCTestCase {
         XCTAssertThrowsError(try AuthChallengePayload.decode(jsonData: uppercaseHex))
         // Boolean masquerading as an integer must not pass.
         let boolAsInt = Data(
-            "{\"selectedVersion\":true,\"appVersion\":\"1.0.0\",\"capabilities\":[],\"pairingRequired\":true,\"maxFrameBytes\":16384,\"maxChunkBytes\":8192}".utf8)
+            "{\"selectedVersion\":true,\"appVersion\":\"1.0.0\",\"capabilities\":[],\"pairingRequired\":true,\"maxFrameBytes\":16384,\"maxChunkBytes\":8192,\"mediaCaps\":{\"version\":1,\"photo\":[{\"codec\":\"jpeg\",\"maxWidth\":1920,\"maxHeight\":1440,\"maxBytes\":2097152}]}}".utf8)
         XCTAssertThrowsError(try HelloResponse.decode(jsonData: boolAsInt))
     }
 

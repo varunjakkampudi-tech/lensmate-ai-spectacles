@@ -651,7 +651,7 @@ static void test_digit_prompt_plays_and_lockout(void)
     for (uint32_t i = 0; i < LM_DIGIT_PROMPT_MAX_PLAYS; i++) {
         CHECK(lm_digit_prompt_play(&prompt,
                                    LM_AUDIO_ROUTE_GLASSES_PRIVATE,
-                                   recording_sink, &sink, 200 + i * 100,
+                                   recording_sink, &sink, 200 + i * 1000,
                                    &actions) == LM_OK);
     }
     CHECK(prompt.plays == LM_DIGIT_PROMPT_MAX_PLAYS);

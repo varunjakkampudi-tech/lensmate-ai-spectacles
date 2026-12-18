@@ -186,6 +186,59 @@ lm_err_t lm_media_caps_validate(const lm_media_caps_t *caps)
     return LM_OK;
 }
 
+uint32_t lm_media_caps_kind_mask(const lm_media_caps_t *caps)
+{
+    if (caps == NULL) {
+        return 0;
+    }
+    uint32_t mask = 0;
+    if (caps->photo_count > 0) {
+        mask |= LM_MEDIA_KIND_MASK(LM_MEDIA_KIND_PHOTO);
+    }
+    if (caps->video_count > 0) {
+        mask |= LM_MEDIA_KIND_MASK(LM_MEDIA_KIND_VIDEO);
+    }
+    if (caps->audio_count > 0) {
+        mask |= LM_MEDIA_KIND_MASK(LM_MEDIA_KIND_AUDIO);
+    }
+    return mask;
+}
+
+bool lm_media_caps_equal(const lm_media_caps_t *a, const lm_media_caps_t *b)
+{
+    if (lm_media_caps_validate(a) != LM_OK ||
+        lm_media_caps_validate(b) != LM_OK || a->version != b->version) {
+        return false;
+    }
+    for (int k = 0; k < (int)LM_MEDIA_KIND_COUNT; k++) {
+        size_t a_count = 0;
+        size_t b_count = 0;
+        const lm_media_offer_t *a_offers =
+            offers_for(a, (lm_media_kind_t)k, &a_count);
+        const lm_media_offer_t *b_offers =
+            offers_for(b, (lm_media_kind_t)k, &b_count);
+        if (a_count != b_count) {
+            return false;
+        }
+        for (size_t i = 0; i < a_count; i++) {
+            const lm_media_offer_t *x = &a_offers[i];
+            const lm_media_offer_t *y = &b_offers[i];
+            if (x->codec != y->codec || x->max_width != y->max_width ||
+                x->max_height != y->max_height ||
+                x->max_bytes != y->max_bytes || x->max_fps != y->max_fps ||
+                x->max_duration_ms != y->max_duration_ms ||
+                x->max_bitrate_bps != y->max_bitrate_bps ||
+                x->sample_rate_hz != y->sample_rate_hz ||
+                x->bitrate_bps != y->bitrate_bps ||
+                x->channels != y->channels ||
+                x->bits_per_sample != y->bits_per_sample) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 static uint32_t min_u32(uint32_t a, uint32_t b)
 {
     return a < b ? a : b;

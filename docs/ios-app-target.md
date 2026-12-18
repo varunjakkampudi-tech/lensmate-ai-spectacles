@@ -24,14 +24,15 @@ mobile/ios/
     ViewModels/          AppModel (device), Ask, Memories, Settings
     Views/               Root (5 tabs), Home, Ask, Memories, Device,
                          Settings, shared ruled-section components
-    Info.plist           Bluetooth usage string; no camera/mic strings
+    Info.plist           Bluetooth + deliberate-camera strings; bluetooth-central
     LensMate.entitlements  complete file protection; notes inline
     PrivacyInfo.xcprivacy  no tracking; UserDefaults reason declared
     Assets.xcassets/     accent colour (Theme A teal); icon slots empty
 ```
 
 Screens are Version 1 simple tasks only: Home (truthful status), Ask
-(deliberate capture + per-send cloud consent + text answer), Memories
+(deliberate capture + per-send cloud consent + text answer + private
+Listen), Memories
 (encrypted save/recall/search/delete/warned export), Device
 (scan/pair/reconnect/disconnect/forget), Settings (broker HTTPS address,
 Keychain device token, privacy facts). No display, calls, messages,
@@ -47,13 +48,30 @@ or placeholder.
   mutual authentication pairing refuses. The numeric comparison code is
   shown for owner confirmation; rejection pairs nothing.
 - Ask refuses, in order, on: device block (unpaired/muted/disconnected),
-  missing capture, empty question, consent off, broker unconfigured.
-  Consent defaults off, is single-send, and resets after every attempt.
-  There is no always-allow setting.
-- Answers are always shown as text. `playbackDecision` gates speech to a
-  verified private route; route detection is not wired yet, so the route
-  is `.unknown` and answers stay text-only. The phone speaker is never a
-  fallback, in code or copy.
+  missing capture, empty question, consent off or bound to a different
+  capture/question, broker unconfigured. Consent defaults off, is
+  single-send, is bound to the exact capture + question, and resets
+  after every attempt or capture change. There is no always-allow.
+  Capture sources are deliberate and labelled truthfully: verified
+  glasses capture (sealed-media path only), one photo chosen in the
+  system picker, or one photo taken with the phone camera
+  (`AskCapture`, `CapturePicker.swift`). Phone photos are re-encoded
+  to JPEG (EXIF/location stripped), size-capped, and bypass no gate —
+  pairing and physical mute are still checked before sending. The
+  glasses-capture attach point exists
+  (`attachVerifiedGlassesCapture`); feeding it from live sealed-media
+  reassembly still needs the bench link.
+- Answers are always shown as text. Speech is owner-started
+  (Listen privately) through `PrivateSpeechController` (iOS
+  `AVSpeechSynthesizer`) only when `AVAudioSession` route detection
+  verifies a private accessory (wired/Bluetooth headphones) and
+  `playbackDecision` approves. Route loss, disconnect, interruption,
+  or media-services reset stops speech immediately; it never resumes
+  by itself and never falls back to the phone speaker (no speaker
+  override anywhere). The glasses BLE speaker is not an
+  `AVAudioSession` port, so detection can never claim the glasses
+  route; glasses answer audio remains sealed BLE frames under the
+  link layer. Not device-verified yet.
 - Broker token is entered in Settings, stored only in the Keychain
   (`SecretAccount.brokerDeviceToken`), never prefilled or logged. The
   broker address must be HTTPS; plain HTTP is refused. Provider keys
@@ -71,8 +89,9 @@ swift build
 swift test
 ```
 
-App code uses cross-platform SwiftUI only (no UIKit, no iOS-only
-modifiers) so the macOS `LensMateApp` executable target builds. If a
+App code uses cross-platform SwiftUI with iOS-only pieces
+(camera picker, `AVAudioSession`/`AVSpeechSynthesizer`) behind
+`#if os(iOS)` so the macOS `LensMateApp` executable target builds. If a
 future change breaks that, remove the `LensMateApp` product/target from
 `Package.swift`; the library tests are unaffected and the Xcode app
 below still builds from the same sources.
@@ -95,18 +114,24 @@ of truth. Regenerate after adding/removing app files.
 
 ## Entitlements and privacy notes
 
-- `Info.plist`: `NSBluetoothAlwaysUsageDescription` only. No camera or
-  microphone usage strings — the phone never captures; capture is
-  deliberate and starts on the glasses. No `UIBackgroundModes` yet:
-  add `bluetooth-central` (state restoration) only if device testing
-  proves it is needed, and pass a restore identifier to
-  `CoreBluetoothGlassesLink` in the same change.
+- `Info.plist`: Bluetooth and camera usage strings. Camera is for the
+  one deliberate phone photo in Ask only (image only); there is no
+  microphone string (the phone never records audio) and no
+  photo-library string (the system picker is out of process).
+  `UIBackgroundModes` declares `bluetooth-central` with the stable
+  restore identifier in `BackgroundBLE.swift`: restoration/reconnect
+  events for the paired glasses only, no background capture/mic/
+  speech, restored link unauthenticated until mutual auth re-runs,
+  restored peripheral adopted only if it matches the stored record.
+  If device testing shows foreground-only reconnect is enough, remove
+  mode + restore identifier together.
 - Entitlements: `com.apple.developer.default-data-protection` =
   `NSFileProtectionComplete`. No keychain access group (app-only default;
   items are `WhenUnlockedThisDeviceOnly`), no push, no app groups, no
   iCloud. Add an entitlement only with a feature that needs it.
 - `PrivacyInfo.xcprivacy`: no tracking, no collected data types, one
-  required-reason API (UserDefaults `CA92.1`, broker address only).
+  required-reason API (UserDefaults `CA92.1`: broker address and the
+  opaque paired-peripheral identifier record, neither a secret).
   Re-audit against the final binary and dependency manifests before any
   App Store submission; a consented ask to the owner's broker must be
   reflected in App Store Connect privacy answers.
@@ -114,17 +139,25 @@ of truth. Regenerate after adding/removing app files.
   artwork (ink spectacles, deep-teal pupils, paper tile) before any
   TestFlight/App Store build. Xcode warns until then; local runs work.
 
-## Not wired yet (do not claim otherwise)
+## Structure landed, proof still owed (do not claim otherwise)
 
-- Media pipeline into Ask: `AskViewModel.captureJPEG` is set by nothing
-  yet, so asks refuse with "No capture yet" until verified capture
-  ingestion (sealed media reassembly in `LensMateCore`) is connected.
-- Speech: no TTS engine and no audio-route detection. Answers are text
-  until a verified private route is proven on a device.
-- Persistent peripheral identifier: the link uses the in-memory store,
-  so reconnect after relaunch needs a fresh scan.
-- Background Bluetooth/state restoration, Live Activities, widgets,
-  notifications: none, by design for Version 1.
+- Capture into Ask: picker/camera/glasses-attach structure, consent
+  binding, and pure-logic XCTest are in. Live sealed-media feeding,
+  picker/camera behaviour, and EXIF stripping are not device-proven.
+- Speech: TTS + `AVAudioSession` private-route detection + stop on
+  disconnect/route loss/interruption are structured and gate-tested
+  in pure logic. Actual routing (especially Bluetooth HFP vs car
+  kits, and mid-sentence disconnect) must pass the private-audio
+  acceptance check on a physical iPhone; any phone-speaker leak
+  fails and speech stays text-only until fixed.
+- Persistent peripheral identifier: UserDefaults store bound to the
+  paired identity fingerprint, no silent replacement (different
+  glasses require forget first), corrupt record never silently
+  overwritten, reconnect fingerprint mismatch fails closed.
+  Relaunch/background reconnect still needs device proof.
+- Background Bluetooth: mode + restore identifier + adoption policy
+  are in; relaunch/restoration timing is unmeasured. Live
+  Activities, widgets, notifications: none, by design for Version 1.
 - Localisation: English copy only; Telugu/Hindi need native review
   before shipping.
 

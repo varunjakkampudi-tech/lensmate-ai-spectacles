@@ -20,9 +20,11 @@ struct AppDependencies {
     /// is unavailable; memories then refuse instead of using plaintext.
     var makeMemoryStore: () -> (any MemoryStore)?
     var keychain: KeychainStore
-    /// Current audio route. Until route detection is wired and proven on
-    /// a device this returns `.unknown`, which the LensMateAudio policy
-    /// treats as text-only. The phone speaker is never a fallback.
+    /// Current audio route from the live AVAudioSession on iOS
+    /// (`PrivateSpeechController.currentRoute()`), `.unknown`
+    /// elsewhere. The classifier can only verify a private accessory;
+    /// it can never report the glasses BLE route or the phone speaker
+    /// as speakable. Not device-verified yet.
     var audioRoute: @Sendable () -> AudioRoute
 
     static let brokerURLDefaultsKey = "brokerBaseURL"
@@ -46,16 +48,26 @@ struct AppDependencies {
             makeLink: {
                 // Session authenticator injected: pairing/reconnect fail
                 // closed without mutual authentication. The peripheral
-                // identifier store is in-memory for now, so reconnect
-                // after relaunch needs a fresh scan until a persistent
-                // store lands (docs/ios-app-target.md).
+                // identifier persists in UserDefaults bound to the
+                // paired fingerprint (no silent replacement), and the
+                // restore identifier + bluetooth-central background
+                // mode enable state restoration. A restored link is
+                // unauthenticated until reconnect re-runs mutual auth.
                 CoreBluetoothGlassesLink(
-                    authenticator: LensMateSessionAuthenticator.production()
+                    authenticator: LensMateSessionAuthenticator.production(),
+                    identifierStore: UserDefaultsPeripheralIdentifierStore(),
+                    restoreIdentifier: BackgroundBLE.restoreIdentifier
                 )
             },
             makeMemoryStore: { try? EncryptedMemoryStore.production() },
             keychain: KeychainStore(),
-            audioRoute: { .unknown }
+            audioRoute: {
+                #if os(iOS)
+                PrivateSpeechController.currentRoute()
+                #else
+                .unknown
+                #endif
+            }
         )
     }
 }

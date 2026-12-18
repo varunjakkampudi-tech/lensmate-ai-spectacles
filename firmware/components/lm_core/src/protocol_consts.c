@@ -12,6 +12,7 @@ static const uint16_t k_known_types[] = {
     LM_MSG_MEDIA_CHUNK,     LM_MSG_ACK,            LM_MSG_NACK,
     LM_MSG_CANCEL,          LM_MSG_ERROR,          LM_MSG_DISCONNECT,
     LM_MSG_SEALED_FRAME,    LM_MSG_PAIRING_CONFIRMATION,
+    LM_MSG_PAIRING_REPEAT_REQUEST,
 };
 
 bool lm_protocol_is_known_type(uint16_t msg_type)

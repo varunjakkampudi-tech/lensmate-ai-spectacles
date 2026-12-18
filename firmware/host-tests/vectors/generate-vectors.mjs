@@ -235,6 +235,15 @@ const frameVector = (name, frameBytes) => {
   };
 };
 
+const MEDIA_CAPS = {
+  version: 1,
+  photo: [{ codec: "jpeg", maxWidth: 1920, maxHeight: 1440, maxBytes: 2097152 }],
+  video: [{
+    codec: "mp4", maxWidth: 1280, maxHeight: 720, maxFps: 30,
+    maxDurationMs: 60000, maxBitrateBps: 4000000, maxBytes: 33554432,
+  }],
+  audio: [{ codec: "opus", sampleRateHz: 16000, channels: 1, bitrateBps: 24000 }],
+};
 const frames = [
   frameVector(
     "hello_request",
@@ -248,6 +257,7 @@ const frames = [
         capabilities: ["photo", "audio_request"],
         firmwareVersion: "0.1.0",
         hardwareRevision: "bench-1",
+        mediaCaps: MEDIA_CAPS,
       },
     }),
   ),
@@ -264,6 +274,7 @@ const frames = [
         pairingRequired: true,
         maxFrameBytes: 16384,
         maxChunkBytes: 8192,
+        mediaCaps: MEDIA_CAPS,
       },
     }),
   ),
@@ -280,6 +291,7 @@ const frames = [
         keyAlgorithm: "ed25519",
         pairingMethod: "numeric_comparison",
         requestedCapabilities: ["photo", "audio_request"],
+        mediaCaps: MEDIA_CAPS,
       },
     }),
   ),
@@ -295,6 +307,7 @@ const frames = [
         phonePublicKeyHex: phoneIdentityPublicHex,
         phoneFingerprintHex,
         keyAlgorithm: "ed25519",
+        mediaCaps: MEDIA_CAPS,
       },
     }),
   ),

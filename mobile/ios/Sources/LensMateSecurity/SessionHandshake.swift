@@ -195,6 +195,25 @@ public final class SessionHandshake: @unchecked Sendable {
                 ? peerEphemeral : ephemeralPublicKeyHex)
     }
 
+    /// Public attempt binding for the phone-side owner-decision
+    /// sender (pairing_confirmation / pairing_repeat_request
+    /// digests). Phone role only, and only after the peer
+    /// ephemeral key is pinned by a verified glasses auth
+    /// response; contains no private key or seed material.
+    public func pairingAttemptBinding() throws -> PairingAttemptBinding {
+        lock.lock()
+        defer { lock.unlock() }
+        try requirePending("build a pairing attempt binding")
+        guard role == .phone, let peerEphemeral = peerEphemeralPublicKeyHex
+        else { throw sessionValidation("peerEphemeralPublicKeyHex") }
+        return PairingAttemptBinding(
+            sessionID: sessionID,
+            glassesFingerprintHex: peerIdentityFingerprintHex,
+            phoneFingerprintHex: localIdentityFingerprintHex,
+            glassesEphemeralPublicKeyHex: peerEphemeral,
+            phoneEphemeralPublicKeyHex: ephemeralPublicKeyHex)
+    }
+
     /// Issue this side's auth challenge payload. One outstanding
     /// challenge per attempt: issuing a second before the first is
     /// answered is a state error, and a timed-out attempt must

@@ -68,6 +68,7 @@ static void clear_attempt(lm_digit_prompt_t *prompt)
 {
     lm_digit_prompt_sequence_zeroize(&prompt->sequence);
     prompt->plays = 0;
+    prompt->last_play_ms = 0;
     prompt->delivered_once = false;
     prompt->auth_gate_open = false;
 }
@@ -141,6 +142,13 @@ lm_err_t lm_digit_prompt_play(lm_digit_prompt_t *prompt,
         prompt->plays >= LM_DIGIT_PROMPT_MAX_PLAYS) {
         return LM_ERR_INVALID;
     }
+    if (prompt->plays > 0 &&
+        (int32_t)(now_ms - prompt->last_play_ms) <
+            (int32_t)LM_DIGIT_PROMPT_MIN_PLAY_INTERVAL_MS) {
+        /* Too soon after the last play: refuse, sink untouched,
+         * attempt unharmed (D3 rate bound). */
+        return LM_ERR_INVALID;
+    }
     uint8_t digits[LM_PAIRING_CODE_DIGITS];
     lm_err_t err = lm_pairing_spoken_digits(&prompt->pairing, route, now_ms,
                                             digits);
@@ -184,6 +192,7 @@ lm_err_t lm_digit_prompt_play(lm_digit_prompt_t *prompt,
     }
     lm_digit_prompt_sequence_zeroize(&prompt->sequence);
     prompt->plays++;
+    prompt->last_play_ms = now_ms;
     prompt->delivered_once = true;
     *actions_out = LM_PAIRING_ACTION_SPEAK_CODE;
     return LM_OK;
@@ -292,6 +301,24 @@ lm_err_t lm_digit_prompt_consume_auth_gate(lm_digit_prompt_t *prompt)
     lm_err_t err = lm_pairing_complete(&prompt->pairing);
     clear_attempt(prompt); /* one-shot; code zeroized by complete() */
     return err;
+}
+
+lm_err_t lm_digit_prompt_restore_failures(lm_digit_prompt_t *prompt,
+                                          uint32_t failure_count,
+                                          uint32_t lockout_remaining_ms,
+                                          uint32_t now_ms)
+{
+    if (prompt == NULL) {
+        return LM_ERR_INVALID;
+    }
+    return lm_pairing_restore_failures(&prompt->pairing, failure_count,
+                                       lockout_remaining_ms, now_ms);
+}
+
+uint32_t lm_digit_prompt_failure_count(const lm_digit_prompt_t *prompt)
+{
+    return prompt == NULL ? 0
+                          : lm_pairing_failure_count(&prompt->pairing);
 }
 
 uint32_t lm_digit_prompt_lockout_remaining_ms(

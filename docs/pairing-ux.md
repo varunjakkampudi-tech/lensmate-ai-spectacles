@@ -6,9 +6,14 @@ behaviour, not pending owner questions. Only hardware spending and physical acce
 to the owner. The policy boundary, physical-gesture classifier, digit-asset manifest/player,
 pairing-flow coordinator, and the phone-side `pairing_confirmation` protocol signal (type 20,
 attempt-bound, code never sent) are implemented and host-tested and wired in `app_main`.
-Still true: no recorded digit assets exist yet, nothing has run on hardware, no radio has
-paired, and the phone app sender/UI (including the D3 repeat button transport) is not built —
-pairing still cannot complete end-to-end today, for those implementation reasons only.
+The phone-side sender now exists in JS (`protocol/src/pairing-sender.mjs`) and iOS
+(`PhonePairingSender` + Theme A repeat button): it sends only from an explicit owner
+decision, never automatically. D3 repeat transport is `pairing_repeat_request` (type 21,
+bootstrap v1, digest-bound, max 2 requests/attempt = 3 plays total, ≥1 s apart, inside
+the window); the glasses replay digits on the private speaker only. Still true: no
+recorded digit assets exist yet, nothing has run on hardware, no radio has paired, and
+the Swift code is not compiled/device-verified — pairing still cannot complete
+end-to-end today, for those reasons only.
 
 Context: the glasses have no display and no keyboard, so BLE pairing is Just Works LE Secure
 Connections — encrypted, but with no man-in-the-middle authentication at the BLE layer
@@ -122,10 +127,10 @@ failure. The app should show a countdown so expiry is not a surprise; the glasse
 
 Lockout (D4 DECIDED): failures 1–2 just close the window; from failure 3, pairing locks out for 60 s,
 doubling per further failure (120 s, 240 s, …) capped at 15 min. A successful pairing resets the
-count. The lockout survives only in RAM in the current boundary — DECIDED: persist the failure count with the identity record once identity storage lands
-(an attacker with physical access can power-cycle; one without cannot), because the whole
-point is bounding radio-range attempts over time. Until then lockout is RAM-only — a known
-gap, not a pending decision.
+count. The failure count and lockout remaining persist with the identity record
+(record v2, explicit v1 migration, never silent plaintext); a reboot reapplies the
+full persisted lockout remaining, so power-cycling cannot shorten it. Persistence
+failure disables pairing rather than falling back to RAM-only lockout.
 
 ## Decisions (DECIDED 2026-12-18)
 
