@@ -9,8 +9,8 @@
   "orientation": "portrait",
   "lang": "en",
   "dir": "ltr",
-  "background_color": "#070b16",
-  "theme_color": "#0b1020",
+  "background_color": "#f7f4ee",
+  "theme_color": "#f7f4ee",
   "categories": [
     "utilities",
     "productivity"

@@ -26,6 +26,13 @@ No display, calls, messages, social, shopping, or ambient features.
 
 ## UI rules
 
+- Theme A — Swiss instrument (owner-selected 2026-12-18; see
+  `docs/design-theme.md`): warm off-white paper, near-black ink, one
+  deep-teal accent, hairline dividers, small-caps labels, SF typography.
+  Flat colours only — no gradients, glassmorphism, purple, or glow.
+  Use `LensMateTheme` tokens from LensMateCore; map them to SwiftUI
+  `Color` in one place, never hard-code hex in views.
+
 - No personal names anywhere in UI, placeholders, or examples.
 - Simulated states must be labelled simulated until hardware is paired.
 - Muted, disconnected, and text-only states are first-class, visible states —

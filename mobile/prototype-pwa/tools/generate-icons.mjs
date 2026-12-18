@@ -1,5 +1,6 @@
 // Generates the PWA PNG icons (no dependencies; run: node tools/generate-icons.mjs).
-// Draws a simple spectacles glyph: two lens rings and a bridge on a dark tile.
+// Draws a simple spectacles glyph: ink lens rings and bridge, deep-teal
+// pupils, on warm off-white paper (Theme A — Swiss instrument).
 import { deflateSync } from "node:zlib";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -61,8 +62,8 @@ function encodePng(size, pixelAt) {
 function pixelFactory(maskable) {
   const scale = maskable ? 0.72 : 0.92;
   return (u, v) => {
-    // Background tile with a subtle vertical gradient.
-    const bg = [11 + Math.round(10 * v), 16 + Math.round(14 * v), 32 + Math.round(26 * v), 255];
+    // Flat warm off-white paper tile; no gradient (Theme A).
+    const bg = [247, 244, 238, 255];
     const x = (u - 0.5) / scale + 0.5;
     const y = (v - 0.5) / scale + 0.5;
     const lens = (cx) => Math.abs(Math.hypot(x - cx, (y - 0.52) * 1.15) - 0.155);
@@ -71,8 +72,8 @@ function pixelFactory(maskable) {
     const templeLeft = y > 0.44 && y < 0.485 && x > 0.06 && x < 0.17;
     const templeRight = y > 0.44 && y < 0.485 && x > 0.83 && x < 0.94;
     const pupil = Math.hypot(x - 0.3, y - 0.52) < 0.035 || Math.hypot(x - 0.7, y - 0.52) < 0.035;
-    if (pupil) return [125, 240, 220, 255];
-    if (ring || bridge || templeLeft || templeRight) return [124, 140, 255, 255];
+    if (pupil) return [11, 94, 87, 255];
+    if (ring || bridge || templeLeft || templeRight) return [22, 24, 26, 255];
     return bg;
   };
 }

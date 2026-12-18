@@ -5,6 +5,9 @@ shape **without claiming capabilities a web page cannot have**. The glasses link
 mute, battery, firmware, and private-audio playback are **simulated and labelled as such in the
 UI**. Encrypted memories, the cloud-photo resize, and broker HTTP requests are **real**.
 
+Theme A — Swiss instrument (owner-selected 2026-12-18) is applied to
+every screen/state; see `docs/design-theme.md` for tokens and rules.
+
 ## Run locally
 
 From the repository root:

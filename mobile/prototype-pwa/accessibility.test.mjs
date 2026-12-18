@@ -89,9 +89,8 @@ test("focus, reduced motion, forced colors, target size in CSS", () => {
   assert.match(css, /::placeholder \{ color: var\(--muted\); opacity: 1; \}/);
 });
 
-// WCAG contrast for the colour tokens as actually composited: card and
-// control backgrounds are translucent over the page background, so blend
-// them first, then apply the relative-luminance formula.
+// WCAG contrast for Theme A (Swiss instrument) colour tokens. Surfaces
+// are flat solids (no translucency or gradients), so pairs are direct.
 function luminance([r, g, b]) {
   const channel = (value) => {
     const srgb = value / 255;
@@ -100,7 +99,6 @@ function luminance([r, g, b]) {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 }
 const hex = (value) => [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16));
-const blend = (fg, alpha, bg) => fg.map((value, i) => Math.round(alpha * value + (1 - alpha) * bg[i]));
 function contrast(fg, bg) {
   const [lighter, darker] = [luminance(fg), luminance(bg)].sort((a, b) => b - a);
   return (lighter + 0.05) / (darker + 0.05);
@@ -108,26 +106,27 @@ function contrast(fg, bg) {
 
 test("contrast tokens pass WCAG AA for normal text (>= 4.5:1)", () => {
   const token = (name) => hex(css.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i"))[1]);
-  const page = hex("#070b16");
-  const card = blend(hex("#0d1426"), 0.88, page);
+  const paper = token("paper");
+  const surface = token("surface");
   const pairs = [
-    ["body text on card", hex("#f4f7ff"), card],
-    ["muted on card", token("muted"), card],
-    ["accent on card", token("accent"), card],
-    ["danger on card", token("danger"), card],
-    ["danger on error summary", token("danger"), blend(hex("#ff5c5c"), 0.1, card)],
-    ["warn pill", hex("#ffd166"), blend(hex("#ffd166"), 0.16, card)],
-    ["ok pill", token("accent"), blend(hex("#00c2a8"), 0.18, card)],
-    ["button text", hex("#eef3ff"), blend(hex("#ffffff"), 0.12, card)],
-    ["primary text on gradient start", hex("#04121a"), hex("#6677ff")],
-    ["primary text on gradient end", hex("#04121a"), hex("#00bfa6")],
-    ["muted on header gradient", token("muted"), blend(hex("#5865f2"), 0.35, page)],
-    ["focus ring on card (non-text, >= 3:1)", token("focus"), card],
+    ["body text on paper", token("ink"), paper],
+    ["body text on surface", token("ink"), surface],
+    ["muted on paper", token("muted"), paper],
+    ["muted on surface", token("muted"), surface],
+    ["accent on surface", token("accent"), surface],
+    ["accent on accent tint (ok pill)", token("accent"), token("accent-tint")],
+    ["white on accent (primary button)", hex("#ffffff"), token("accent")],
+    ["danger on surface", token("danger"), surface],
+    ["danger on danger tint", token("danger"), token("danger-tint")],
+    ["warn pill", token("warn"), token("warn-tint")],
+    ["focus ring on paper (non-text, >= 3:1)", token("focus"), paper],
   ];
   for (const [name, fg, bg] of pairs) {
     const minimum = name.includes("non-text") ? 3 : 4.5;
     assert.ok(contrast(fg, bg) >= minimum, `${name}: ${contrast(fg, bg).toFixed(2)}:1`);
   }
+  // Theme A bans: no gradients, glassmorphism, or purple anywhere.
+  assert.doesNotMatch(stripComments(css), /gradient|backdrop-filter|blur\(/);
 });
 
 test("manifest is complete and icons match their declared sizes", () => {
