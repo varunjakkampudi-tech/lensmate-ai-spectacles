@@ -1369,6 +1369,12 @@ bool lm_crypto_platform_ed25519_available(void)
     return lm_ed25519_sodium_available();
 }
 
+lm_err_t lm_crypto_platform_ed25519_public_from_seed(
+    const uint8_t seed[32], uint8_t public_out[32])
+{
+    return lm_ed25519_sodium_public_from_seed(seed, public_out);
+}
+
 #else /* host: no production backend, fail closed */
 
 const lm_crypto_ops_t *lm_crypto_platform_ops(void)
@@ -1384,6 +1390,14 @@ lm_err_t lm_crypto_platform_init(void)
 bool lm_crypto_platform_ed25519_available(void)
 {
     return false;
+}
+
+lm_err_t lm_crypto_platform_ed25519_public_from_seed(
+    const uint8_t seed[32], uint8_t public_out[32])
+{
+    (void)seed;
+    (void)public_out;
+    return LM_ERR_NOT_SUPPORTED;
 }
 
 #endif /* ESP_PLATFORM */

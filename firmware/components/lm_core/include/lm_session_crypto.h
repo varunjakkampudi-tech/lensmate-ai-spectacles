@@ -142,6 +142,11 @@ lm_err_t lm_crypto_platform_init(void);
  * (ESP_PLATFORM with the libsodium component linked). False on host
  * and in component-less ESP builds. */
 bool lm_crypto_platform_ed25519_available(void);
+/* Derive the Ed25519 public key from a seed for identity
+ * provisioning (lm_provisioning.h). LM_ERR_NOT_SUPPORTED when
+ * libsodium is absent; never a fallback derivation. */
+lm_err_t lm_crypto_platform_ed25519_public_from_seed(
+    const uint8_t seed[32], uint8_t public_out[32]);
 
 /* ------------------------------------------- pure byte constructions */
 /* These build the exact byte strings the JS implementation signs,

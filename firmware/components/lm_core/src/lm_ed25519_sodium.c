@@ -49,6 +49,26 @@ lm_err_t lm_ed25519_sodium_init(void)
     return sodium_init() < 0 ? LM_ERR_HW : LM_OK;
 }
 
+lm_err_t lm_ed25519_sodium_public_from_seed(const uint8_t seed[32],
+                                            uint8_t public_out[32])
+{
+    if (seed == NULL || public_out == NULL) {
+        return LM_ERR_INVALID;
+    }
+    if (lm_ed25519_sodium_init() != LM_OK) {
+        return LM_ERR_HW;
+    }
+    uint8_t secret_key[crypto_sign_SECRETKEYBYTES];
+    lm_err_t err = crypto_sign_seed_keypair(public_out, secret_key, seed) == 0
+                       ? LM_OK
+                       : LM_ERR_HW;
+    sodium_memzero(secret_key, sizeof(secret_key));
+    if (err != LM_OK) {
+        sodium_memzero(public_out, crypto_sign_PUBLICKEYBYTES);
+    }
+    return err;
+}
+
 lm_err_t lm_ed25519_sodium_sign(const uint8_t seed[32],
                                 const uint8_t *message, size_t message_len,
                                 uint8_t signature_out[64])
@@ -106,6 +126,14 @@ bool lm_ed25519_sodium_available(void)
 
 lm_err_t lm_ed25519_sodium_init(void)
 {
+    return LM_ERR_NOT_SUPPORTED;
+}
+
+lm_err_t lm_ed25519_sodium_public_from_seed(const uint8_t seed[32],
+                                            uint8_t public_out[32])
+{
+    (void)seed;
+    (void)public_out;
     return LM_ERR_NOT_SUPPORTED;
 }
 

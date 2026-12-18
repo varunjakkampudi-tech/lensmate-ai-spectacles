@@ -12,7 +12,8 @@ set(CORE ${CMAKE_CURRENT_SOURCE_DIR}/../components/lm_core)
 file(GLOB CORE_SRCS ${CORE}/src/*.c)
 
 add_executable(lm_host_tests test_main.c test_protocol.c
-               test_json_validate.c test_boundaries.c ${CORE_SRCS})
+               test_json_validate.c test_boundaries.c test_media_transfer.c test_provisioning.c
+               ${CORE_SRCS})
 target_include_directories(lm_host_tests PRIVATE ${CORE}/include)
 
 enable_testing()

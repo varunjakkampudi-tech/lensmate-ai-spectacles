@@ -9,6 +9,7 @@ CPPFLAGS += -I$(CORE)/include
 # All lm_core sources compile on host: hardware paths are behind
 # #ifdef ESP_PLATFORM and return LM_ERR_NOT_SUPPORTED here.
 SRCS := test_main.c test_protocol.c test_json_validate.c test_boundaries.c \
+	test_media_transfer.c test_provisioning.c \
 	$(wildcard $(CORE)/src/*.c)
 BIN := lm_host_tests
 CRYPTO_BIN := lm_crypto_vector_tests
@@ -35,6 +36,7 @@ HAVE_NODE := $(shell command -v node >/dev/null 2>&1 && echo yes)
 all: run
 
 $(BIN): $(SRCS) test_protocol.h test_json_validate.h test_boundaries.h \
+		test_media_transfer.h test_provisioning.h \
 		vectors/protocol_vectors.h \
 		$(wildcard $(CORE)/include/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SRCS)

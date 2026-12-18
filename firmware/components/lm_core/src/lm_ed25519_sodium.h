@@ -37,6 +37,12 @@ bool lm_ed25519_sodium_available(void);
  * sign/verify also call it defensively (idempotent upstream). */
 lm_err_t lm_ed25519_sodium_init(void);
 
+/* Derive the public key from a seed (identity provisioning,
+ * lm_provisioning.h). The derived 64-byte secret key is zeroized
+ * before return; only the public key leaves. */
+lm_err_t lm_ed25519_sodium_public_from_seed(const uint8_t seed[32],
+                                            uint8_t public_out[32]);
+
 lm_err_t lm_ed25519_sodium_sign(const uint8_t seed[32],
                                 const uint8_t *message, size_t message_len,
                                 uint8_t signature_out[64]);

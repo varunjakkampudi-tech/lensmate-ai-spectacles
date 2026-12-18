@@ -133,6 +133,7 @@ reads config only at startup, by design.
 
 ```bash
 git clone <repo> && cd <repo>/broker   # develop branch
+node scripts/validate-deployment.mjs   # static artifact consistency; not a build proof
 cp .env.example .env && chmod 600 .env # then edit in real values (§4)
 docker compose -f deploy/docker-compose.yml config   # renders + validates; fails if .env missing
 docker compose -f deploy/docker-compose.yml up -d --build
@@ -352,6 +353,17 @@ secrets — and what was not. Do not read this as "deployment tested".
 
 Verified:
 
+- `node broker/scripts/validate-deployment.mjs` (zero-dependency, also run
+  by `broker/src/deployment.test.mjs` under `npm run check`): 225 static
+  checks over Dockerfile/Compose/systemd/Caddy/nginx/`.dockerignore`/
+  `.env.example` cross-checked against `src/config.mjs` env names/defaults
+  and `src/app.mjs` routes — referenced files exist, ports/env names/body
+  caps/timeouts agree across artifacts, no secret values committed,
+  `.dockerignore` excludes env/key material, healthcheck probes
+  unauthenticated `/health`. Only warnings: placeholder domain/origin.
+  Mutation tests prove the validator rejects a public port publish, a
+  committed-looking key, a missing `.env` dockerignore rule, an
+  authenticated healthcheck route, env-name typos, proxy drift and more.
 - `deploy/docker-compose.yml` parses as YAML; localhost-only port mapping,
   read-only rootfs, `cap_drop: ALL`, `no-new-privileges`, log rotation and
   env overrides asserted programmatically.
@@ -390,3 +402,10 @@ challenge location (webroot renewal would have been redirected and
 failed), systemd `RestrictAddressFamilies` missing `AF_UNIX` (DNS via
 local resolver socket), and operations.md claiming backup scripts were
 not in the Docker image (they are; Dockerfile copies `scripts/`).
+Follow-up static validation (same date) also fixed: `.dockerignore`
+`*.pem`/`*.key`/`*.log` matching the context root only (a key under `src/`
+would have been COPYed into the image; nested `**/` patterns and
+`credentials*.json`/`secrets*.json` added, tests and the host-side
+validator excluded from the image), and the Compose header comment giving
+a `cp ../.env.example` path inconsistent with its own
+`docker compose -f deploy/...` working directory.

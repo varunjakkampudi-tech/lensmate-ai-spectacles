@@ -1,10 +1,26 @@
 # Build context is broker/ (see deploy/docker-compose.yml). The real env
 # file holds the provider key and device tokens: it must never enter the
 # build context, even though the Dockerfile only COPYs src/ and scripts/.
+# Patterns without a slash match the context root only, so nested variants
+# are listed too: a key dropped under src/ would otherwise be COPYed in.
 .env
 .env.*
 !.env.example
+**/.env
+**/.env.*
+!**/.env.example
 data/
 *.log
+**/*.log
 *.pem
+**/*.pem
 *.key
+**/*.key
+credentials*.json
+**/credentials*.json
+secrets*.json
+**/secrets*.json
+# Tests and the host-side deployment validator are not runtime code; the
+# validator needs deploy/ artifacts that are deliberately not in the image.
+src/*.test.mjs
+scripts/validate-deployment.mjs

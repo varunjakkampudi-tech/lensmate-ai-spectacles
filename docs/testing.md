@@ -13,13 +13,15 @@ each layer is allowed to claim.
 | Protocol codec + session crypto | `node --test protocol/` | Framing, bounds, CRC, validation, replay window, chunk reassembly, Ed25519 auth, pairing code, X25519/HKDF AES-GCM seal/open, tamper/replay rejection | Radio behaviour, transport binding, key storage on device |
 | Transit adapter | `node --test mobile/transit/` | Normalization, freshness, proximity, confirm/refuse decisions on synthetic fixtures | Live transit data accuracy |
 | iOS companion core | `swift test` in `mobile/ios/` (Mac only) | Device state machine, mute refusal, audio fail-closed policy | BLE, Keychain, audio routing on a real iPhone |
-| Broker | `node --test broker/` | Auth, consent, quota/spend persistence, provider error mapping, headers, log redaction with stub provider | Real provider behaviour, deployed TLS/host hardening |
+| Broker | `node --test broker/src/*.test.mjs` | Auth, consent, quota/spend persistence, provider error mapping, headers, log redaction with stub provider; static deployment-artifact consistency (Dockerfile/Compose/systemd/Caddy/nginx vs config/routes, via `broker/scripts/validate-deployment.mjs`) | Real provider behaviour, Docker image build/run, deployed TLS/host hardening |
 | Phone PWA logic | `node --test mobile/` | Device state machine, memory records/search/edit/export shape, bus refusal, claim formatting, broker client errors | Native BLE, OS audio routing, secure key storage |
 | Firmware host tests | `make -C firmware/host-tests` (see firmware README) | State-machine invariants, debounce, battery thresholds on the host compiler | ESP-IDF build, pin behaviour, peripherals, power, heat |
 | Physical acceptance | [`acceptance.md`](acceptance.md) | The spectacles actually work for the owner | Anything not recorded with commit, hardware revision, and conditions |
 
-`npm run check` runs every software layer. CI runs the same command on every push to `develop` and
-every pull request, plus the firmware host tests.
+`npm run check` runs the JavaScript layers above (foundation/repo/syntax/protocol checks plus the
+prototype, protocol, broker, PWA and transit tests); it does not run the iOS `swift test` layer or
+the firmware host tests (`npm run test:firmware`). CI runs the same command on every push to
+`develop` and every pull request, plus the firmware host tests.
 
 ## Rules
 

@@ -34,6 +34,8 @@
 #include "storage_none.h"
 #include "test_boundaries.h"
 #include "test_json_validate.h"
+#include "test_media_transfer.h"
+#include "test_provisioning.h"
 #include "test_protocol.h"
 
 static int g_checks = 0;
@@ -1408,6 +1410,8 @@ int main(void)
     g_failures += lm_test_protocol();
     g_failures += lm_test_json_validate();
     g_failures += lm_test_boundaries();
+    g_failures += lm_test_media_transfer();
+    g_failures += lm_test_provisioning();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     if (g_failures == 0) {

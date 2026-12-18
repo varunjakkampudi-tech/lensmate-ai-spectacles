@@ -78,7 +78,9 @@ curl -X POST http://127.0.0.1:8787/v1/ask \
   -d '{"question":"What does that sign say?","imageDataUrl":"data:image/jpeg;base64,...","consentToCloud":true}'
 ```
 
-Tests: `node --test broker/src/*.test.mjs`
+Tests: `node --test broker/src/*.test.mjs` (includes static deployment-artifact validation;
+`node broker/scripts/validate-deployment.mjs` runs that check alone — consistency only, it does
+not prove the Docker image builds or runs)
 
 ## Configuration
 
@@ -167,7 +169,7 @@ terminates HTTPS and the broker binds `127.0.0.1:8787` only. Artifacts live in [
 5. **HTTPS reverse proxy:** install Caddy and use [`deploy/Caddyfile`](deploy/Caddyfile) (replace the
    domain; certificates are automatic), or nginx with
    [`deploy/nginx.conf.example`](deploy/nginx.conf.example) + certbot. Both cap request bodies at
-   8 MB and allow 75 s for provider calls.
+   8 MiB (matching `BROKER_MAX_BODY_BYTES`) and allow 75 s for provider calls.
 6. **Verify:**
    ```bash
    curl https://<domain>/health
