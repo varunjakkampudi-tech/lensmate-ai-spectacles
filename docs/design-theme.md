@@ -13,6 +13,17 @@ approval, per the UI theme selection rule.
 - Small-caps labels (uppercase, tracked, muted), precise grid
 - SF-like system typography; tabular numerals for battery/status values
 - Flat solid colours only: **no gradients, glassmorphism, purple, or glow**
+- Fields use the warm surface (`#fffdf8`), never pure white; status pills
+  use the same 6px radius as every other control (no 999px capsules)
+- Banners, error summaries, answers, and results are ruled sections
+  (hairline top/bottom + 3px left rule), never boxed cards
+- Switches are drawn in-theme (52×32px, 6px radius, teal when on) instead
+  of native checkboxes; the 48px row keeps the touch target
+- Danger (`#9c2b2b` / tint `#f9ece7`) and warn (`#7a5200` / tint
+  `#f6ead0`) are **semantic exceptions only** — errors, destructive
+  actions, and caution states. They are not accents and never decorate;
+  deep teal stays the sole accent colour. Both pairs pass WCAG AA on
+  their tints (asserted in `accessibility.test.mjs`)
 - Human-crafted, shipped-app look; nothing that reads as AI-generated
 
 ## Where it lives

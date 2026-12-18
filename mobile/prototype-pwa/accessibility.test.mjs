@@ -127,6 +127,18 @@ test("contrast tokens pass WCAG AA for normal text (>= 4.5:1)", () => {
   }
   // Theme A bans: no gradients, glassmorphism, or purple anywhere.
   assert.doesNotMatch(stripComments(css), /gradient|backdrop-filter|blur\(/);
+  // Swiss exactness: warm fields, 6px pill radius, ruled (unboxed)
+  // banners/errors, in-theme switches, no unused .primary rule.
+  const bare = stripComments(css);
+  assert.match(bare, /--field:\s*#fffdf8/);
+  assert.doesNotMatch(bare, /999px/);
+  assert.match(bare, /\.pill \{[^}]*border-radius: 6px/);
+  assert.match(bare, /\.banner \{[^}]*border-left: 3px solid var\(--accent\)/);
+  assert.doesNotMatch(bare, /\.banner \{[^}]*border: 1px/);
+  assert.doesNotMatch(bare, /\.error-summary \{[^}]*border: 1px/);
+  assert.match(bare, /\.switch-row input \{[^}]*appearance: none/);
+  assert.match(bare, /\.switch-row input:checked \{[^}]*background: var\(--accent\)/);
+  assert.doesNotMatch(bare, /(^|\n)\.primary[, ]/);
 });
 
 test("manifest is complete and icons match their declared sizes", () => {
