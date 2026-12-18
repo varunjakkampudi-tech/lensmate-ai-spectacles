@@ -126,3 +126,24 @@ test("unwritable state directory fails closed instead of running unaccounted", (
   assert.equal(quota.checkWritable(), false);
   assert.equal(quota.usageFor("phone1").dailyUsed, 1, "failed reservation rolled back");
 });
+
+test("strict state validation: arrays, bad period keys, reserved ids fail closed", (t) => {
+  const dir = tempDir(t);
+  const write = (value) => writeFileSync(join(dir, "quota-state.json"), JSON.stringify(value));
+  write({ version: 1, tokens: [] });
+  assert.throws(() => store({ dataDir: dir }), QuotaStoreError);
+  write({ version: 1, tokens: { phone1: { days: { "2026-13-40": 1 }, months: {} } } });
+  assert.throws(() => store({ dataDir: dir }), QuotaStoreError);
+  write(JSON.parse('{"version":1,"tokens":{"__proto__":{"days":{},"months":{}}}}'));
+  assert.throws(() => store({ dataDir: dir }), QuotaStoreError);
+  write({ version: 1, tokens: { phone1: { days: {}, months: {}, extra: 1 } } });
+  assert.throws(() => store({ dataDir: dir }), QuotaStoreError);
+});
+
+test("a reserved token id in memory cannot pollute the prototype chain", () => {
+  const quota = store();
+  assert.equal(quota.reserve("__proto__", 0).ok, true);
+  assert.equal(quota.usageFor("__proto__").dailyUsed, 1);
+  assert.equal({}.dailyUsed, undefined);
+  assert.equal(Object.prototype.days, undefined);
+});

@@ -54,6 +54,11 @@ export function evaluateBusCheck({
       reasons.push("Route data is stale.");
     }
     const fromData = normalizeRoute(dataRoute);
+    if (!fromData) {
+      // A fresh timestamp alone is not route data: without the route the
+      // data reports, agreement cannot be established.
+      reasons.push("Current route data does not name a route.");
+    }
     if (fromData && expected && fromData !== expected) {
       reasons.push(`Route data says ${fromData}, which conflicts with expected route ${expected}.`);
     }
@@ -114,12 +119,39 @@ export function parseSources(sourcesText) {
     .filter(Boolean);
 }
 
+// Caps mirror the broker's claim-check validation so the user gets a field
+// error here instead of a generic broker rejection after consenting.
+export const CLAIM_MAX_CHARS = 1000;
+export const CLAIM_MAX_SOURCES = 8;
+export const CLAIM_MAX_SOURCE_CHARS = 2000;
+export const CLAIM_MAX_SOURCE_URL_CHARS = 500;
+
 export function validateClaimInputs({ claim, consent, sourcesText } = {}) {
   const errors = {};
   if (!String(claim ?? "").trim()) errors.claim = "Enter the claim you heard.";
+  else if (String(claim).trim().length > CLAIM_MAX_CHARS) {
+    errors.claim = `Keep the claim under ${CLAIM_MAX_CHARS} characters.`;
+  }
   if (consent !== true) errors.consent = "Claim checking needs your explicit consent first.";
-  if (parseSources(sourcesText).length === 0) {
+  const sources = parseSources(sourcesText);
+  if (sources.length === 0) {
     errors.sources = "Add at least one source (one per line) to check against.";
+  } else if (sources.length > CLAIM_MAX_SOURCES) {
+    errors.sources = `Use at most ${CLAIM_MAX_SOURCES} sources (one per line).`;
+  } else if (sources.some((line) => /^https:\/\/\S+$/.test(line) && line.length > CLAIM_MAX_SOURCE_URL_CHARS)) {
+    errors.sources = `Source URLs must be under ${CLAIM_MAX_SOURCE_URL_CHARS} characters.`;
+  } else if (sources.some((line) => line.length > CLAIM_MAX_SOURCE_CHARS)) {
+    errors.sources = `Each source must be under ${CLAIM_MAX_SOURCE_CHARS} characters.`;
+  } else if (sources.some((line) => {
+    if (!/^https:\/\/\S+$/.test(line)) return false;
+    try {
+      const parsed = new URL(line);
+      return Boolean(parsed.username || parsed.password);
+    } catch {
+      return true;
+    }
+  })) {
+    errors.sources = "Source URLs must not contain a username or password.";
   }
   return errors;
 }

@@ -25,6 +25,8 @@
 
 import { accessSync, constants, existsSync, fsyncSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { validateQuotaState } from "./quota-ops.mjs";
 
 export class QuotaStoreError extends Error {
   constructor(message) {
@@ -144,7 +146,9 @@ export class QuotaStore {
     const now = this.now();
     const day = dayKey(now);
     const month = monthKey(now);
-    const tokenState = this.state.tokens[tokenId] ?? { days: {}, months: {} };
+    const tokenState = Object.hasOwn(this.state.tokens, tokenId)
+      ? this.state.tokens[tokenId]
+      : { days: {}, months: {} };
     return {
       tokenId,
       day,
@@ -174,7 +178,12 @@ export class QuotaStore {
   }
 
   #tokenState(tokenId) {
-    if (!this.state.tokens[tokenId]) this.state.tokens[tokenId] = { days: {}, months: {} };
+    if (!Object.hasOwn(this.state.tokens, tokenId)) {
+      // defineProperty so even a reserved id cannot hit the prototype chain.
+      Object.defineProperty(this.state.tokens, tokenId, {
+        value: { days: {}, months: {} }, enumerable: true, writable: true, configurable: true,
+      });
+    }
     return this.state.tokens[tokenId];
   }
 
@@ -205,35 +214,29 @@ export class QuotaStore {
       parsed = JSON.parse(readFileSync(this.statePath, "utf8"));
     } catch (error) {
       throw new QuotaStoreError(
-        `quota state file ${this.statePath} is corrupt (${error.message}); refusing to start unaccounted. ` +
+        `quota state file ${this.statePath} is corrupt or has an unrecognised shape (${error.message}); refusing to start unaccounted. ` +
           "Restore it from backup or delete it to reset accounting deliberately.",
       );
     }
-    if (!parsed || parsed.version !== STATE_VERSION || typeof parsed.tokens !== "object" || parsed.tokens === null) {
+    // Same strict validation as backup/restore (shape, token ids, real
+    // date/month keys, numeric ranges, no extra/secret-shaped fields), so
+    // state the broker accepts is always state the ops tools accept.
+    try {
+      validateQuotaState(parsed, "quota state file");
+    } catch (error) {
       throw new QuotaStoreError(
-        `quota state file ${this.statePath} has an unrecognised shape; refusing to start unaccounted.`,
+        `quota state file ${this.statePath} is corrupt or has an unrecognised shape (${error.message}); refusing to start unaccounted. ` +
+          "Restore it from backup or delete it to reset accounting deliberately.",
       );
-    }
-    for (const [tokenId, tokenState] of Object.entries(parsed.tokens)) {
-      if (
-        !tokenState || typeof tokenState !== "object" ||
-        typeof tokenState.days !== "object" || tokenState.days === null ||
-        typeof tokenState.months !== "object" || tokenState.months === null ||
-        !Object.values(tokenState.days).every(isNonNegativeNumber) ||
-        !Object.values(tokenState.months).every(isNonNegativeNumber)
-      ) {
-        throw new QuotaStoreError(
-          `quota state for token "${tokenId}" is corrupt; refusing to start unaccounted.`,
-        );
-      }
     }
     return parsed;
   }
 
   #persist() {
     if (!this.dataDir) return;
-    const tmpPath = `${this.statePath}.tmp-${process.pid}`;
-    writeFileSync(tmpPath, `${JSON.stringify(this.state)}\n`, { mode: 0o600 });
+    const tmpPath = `${this.statePath}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+    // "wx": never follow a pre-planted symlink at the temp path.
+    writeFileSync(tmpPath, `${JSON.stringify(this.state)}\n`, { mode: 0o600, flag: "wx" });
     const fileFd = openSync(tmpPath, "r");
     try {
       fsyncSync(fileFd);
@@ -248,10 +251,6 @@ export class QuotaStore {
       closeSync(dirFd);
     }
   }
-}
-
-function isNonNegativeNumber(value) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 function roundUsd(value) {

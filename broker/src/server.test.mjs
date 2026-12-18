@@ -662,3 +662,55 @@ test("claim check sends only supplied sources and parses the verdict", async () 
     assert.doesNotMatch(logText, /bus stand opens|First bus departs/);
   });
 });
+
+test("auth scheme is case-insensitive; token with internal space is refused", async () => {
+  await withServer(baseConfig(), async ({ baseUrl }) => {
+    const lower = await fetch(`${baseUrl}/v1/usage`, {
+      headers: { authorization: `bearer ${TOKEN}` },
+    });
+    assert.equal(lower.status, 200);
+    const spaced = await fetch(`${baseUrl}/v1/usage`, {
+      headers: { authorization: `Bearer ${TOKEN} extra` },
+    });
+    assert.equal(spaced.status, 401);
+  });
+});
+
+test("claim source URL with embedded credentials is refused, never forwarded", async () => {
+  await withServer(baseConfig(), async ({ baseUrl }) => {
+    const response = await claimCheck(baseUrl, {
+      ...validClaim,
+      sources: [{ url: "https://user:secretpass@example.org/notice", excerpt: "Text." }],
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error, "invalid_source_url");
+  });
+});
+
+test("provider that stalls after headers still times out and releases quota", async () => {
+  const fetchImpl = async (url, options) => {
+    const stream = new ReadableStream({
+      start(controller) {
+        options.signal.addEventListener("abort", () => {
+          controller.error(new DOMException("aborted", "AbortError"));
+        });
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "content-type": "application/json" } });
+  };
+  await withServer(
+    providerConfig({ providerTimeoutMs: 1000 }),
+    { fetchImpl },
+    async ({ baseUrl }) => {
+      const started = Date.now();
+      const response = await ask(baseUrl, validAsk);
+      assert.equal(response.status, 504);
+      assert.equal((await response.json()).error, "provider_timeout");
+      assert.ok(Date.now() - started < 5000, "timeout must cover the body read");
+      const usage = await fetch(`${baseUrl}/v1/usage`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      assert.equal((await usage.json()).reservedUsd, 0, "reservation released");
+    },
+  );
+});

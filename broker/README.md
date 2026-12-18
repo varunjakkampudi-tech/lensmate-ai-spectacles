@@ -10,7 +10,7 @@ Glasses photo + question
   -> POST /v1/ask on this broker (HTTPS via reverse proxy)
   -> vision AI provider
   -> answer text
-  -> phone speech
+  -> phone companion (private-audio route only, never the phone speaker)
   -> glasses private speaker
 ```
 
@@ -18,7 +18,7 @@ Glasses photo + question
 
 | Endpoint       | Auth         | Purpose                                                                 |
 | -------------- | ------------ | ----------------------------------------------------------------------- |
-| `GET /health`  | none         | Liveness only. No secrets, no config detail. Safe for load balancers.   |
+| `GET /health`  | none         | Liveness only: `ok`, provider mode, and whether a model is configured. No secrets, tokens, or quota detail. Safe for load balancers. |
 | `GET /ready`   | device token | Readiness: config valid, quota store writable, provider configured. Authenticated because it reveals operational state. No live provider ping (it would spend quota/money); provider failures surface as mapped errors on `/v1/ask`. |
 | `POST /v1/ask` | device token | Ask about one deliberately captured image.                              |
 | `POST /v1/claim-check` | device token | Check a claim against owner-supplied sources only. Text-only, no photo. |
@@ -32,7 +32,9 @@ Glasses photo + question
 
 Response keeps the prototype fields (`answer`, `provider`, `providerMode`, `model`, `stored: false`)
 and adds `usage.costUsd` and `requestId`. Images are JPEG/PNG/WebP data URLs, checked by decoded-size
-cap and magic bytes, forwarded to the provider, and never stored by the broker.
+cap (default 6,000,000 bytes, sized so the base64 form fits the 8 MiB body cap) and magic bytes,
+forwarded to the provider, and never stored by the broker. The phone PWA sends only its resized
+1280px JPEG (quality 0.82) cloud copy, never the original photo.
 
 `POST /v1/claim-check` request:
 
@@ -47,7 +49,8 @@ cap and magic bytes, forwarded to the provider, and never stored by the broker.
 ```
 
 The broker never fetches source URLs and never searches the web (no SSRF surface, no invented
-citations). The model compares the claim only against the supplied sources and must answer with a
+citations). Source URLs must be https without embedded credentials (they are forwarded to the
+provider and echoed in citations). The model compares the claim only against the supplied sources and must answer with a
 `VERDICT: supported|contradicted|uncertain` first line, cited support/contradiction, and what stays
 uncertain. Response adds `verdict` and `citations` (index/title/url echo) to the standard fields.
 Mock mode always returns `uncertain`. Claim errors: `claim_required`, `claim_too_long`,
@@ -70,7 +73,9 @@ spend caps bound that.
 ## Run locally in mock mode
 
 ```bash
-LENSMATE_DEVICE_TOKEN=dev-token node broker/src/server.mjs
+# Terminal 1: start the broker in mock mode (no provider call, no spend).
+LENSMATE_DEVICE_TOKEN=dev-token node broker/src/server.mjs node broker/src/server.mjs
+# Terminal 2:
 curl http://127.0.0.1:8787/health
 curl -X POST http://127.0.0.1:8787/v1/ask \
   -H 'authorization: Bearer dev-token' \
@@ -88,8 +93,11 @@ All configuration is environment-only; see [`.env.example`](.env.example) for ev
 Invalid configuration fails fast at startup with **all** problems listed. With `BROKER_ENV=production`
 the broker additionally requires: `openai-compatible` provider mode, device tokens of at least 32
 random characters (placeholders refused), an HTTPS provider URL (http only for localhost), HTTPS
-CORS origins (no wildcards, exact origins only), a model inside `AI_ALLOWED_MODELS`, and a durable
-`BROKER_DATA_DIR`.
+CORS origins (no wildcards, exact origins only), a model inside `AI_ALLOWED_MODELS`, a positive
+`BROKER_ESTIMATED_COST_USD` (so a provider response without usage cost cannot settle at 0 and
+bypass the spend cap), and a durable `BROKER_DATA_DIR`. Token ids must not be reserved names
+(`__proto__`, `constructor`, `prototype`), and each id needs its own distinct token value so
+revoking one id cannot be bypassed by the same secret under another id.
 
 Device tokens support multiple ids for rotation/revocation:
 

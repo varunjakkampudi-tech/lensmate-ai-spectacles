@@ -1,10 +1,12 @@
 # Pairing UX: owner decision needed
 
-Status: **decision needed from the owner.** The policy boundary is implemented and host-tested
-(`firmware/components/lm_core/include/lm_pairing.h`); the gesture and button mapping below are the
-recommended defaults coded into that boundary, not approved product behaviour. Nothing here has run
-on hardware, no radio has paired, and the flow is not wired into `app_main`, the radio, or the iOS
-app yet.
+Status: **decision needed from the owner — D1–D5 below are all still pending.** The policy
+boundary, the physical-gesture classifier, and the digit-asset manifest/player structure are
+implemented and host-tested (`lm_pairing.h`, `lm_pairing_gesture.h`, `lm_digit_assets.h`); the
+gesture and button mappings below are the recommended defaults coded into those boundaries, not
+approved product behaviour, and coding a default does not approve it. No recorded digit assets exist
+yet, nothing here has run on hardware, no radio has paired, and the flow is not wired into
+`app_main`, the radio, or the app yet — pairing still refuses end-to-end today.
 
 Context: the glasses have no display and no keyboard, so BLE pairing is Just Works LE Secure
 Connections — encrypted, but with no man-in-the-middle authentication at the BLE layer
@@ -27,6 +29,51 @@ glasses.
    window.
 5. Mismatch, reject, timeout, or a second attempt in the window aborts pairing, **deletes any bond
    just created**, disconnects, and counts toward exponential lockout. Never warn-and-continue.
+
+## Gesture and digit-asset structure (implemented; decisions pending)
+
+Two structure pieces now exist under the policy above, both host-tested and
+neither wired into `app_main` yet:
+
+- **Gesture state machine** (`lm_pairing_gesture.h`): consumes classified
+  button events (`button.h`) plus live context and emits the physical-hold
+  token only for a completed deliberate gesture while disconnected, unbonded,
+  and not locked out. All three D1 candidates are implemented behind config
+  (extra-long default, long, triple-short with gap/total timeouts) so the
+  owner's D1 decision is a config change, not new logic. Connected context
+  refuses and resets any partial sequence (extra-long while connected means
+  video, never pairing); lockout refuses; after emitting, the machine latches
+  for the 60 s window so a held/repeated gesture cannot re-open or extend it.
+  `lm_pairing_gesture_try_open` derives lockout from the policy module itself
+  and the policy re-checks everything independently — two layers, either of
+  which alone keeps the window shut. Mic mute does not gate pairing (speaker,
+  not microphone).
+- **Digit asset manifest + player** (`lm_digit_assets.h`): the format recorded
+  digits will land in. Raw s16le PCM, 16 kHz mono (the pipeline format, no
+  on-device decode/resample), exactly digits 0–9 once each, per-digit duration
+  bounds, and a SHA-256 per digit verified through an injected hash op before
+  playback — a corrupt or swapped asset set fails closed instead of speaking
+  wrong digits and voiding the comparison. The player is an
+  `lm_digit_prompt_sink_fn`: it re-samples the route before every token and
+  refuses anything but the private glasses route with the sinks untouched (no
+  phone-speaker value exists to fall back to), enqueues whole 20 ms frames
+  (final frame zero-padded), and honours group/end pacing through a pause op.
+  **No audio assets are generated or bundled**; recording them, the prompt
+  volume cap, and leakage measurement are bench work. Nothing in this path logs
+  digits — the playback order is code-equivalent.
+
+### Owner decisions D1–D5: all pending
+
+| Decision | Recommendation coded as default | Status |
+|---|---|---|
+| D1 open-window gesture | (a) extra-long press while disconnected | **Pending** — all three candidates implemented behind config |
+| D2 accept/reject mapping | (a) short = accept, long = reject | **Pending** |
+| D3 repeating the spoken code | (a) phone app repeat button, capped plays per attempt | **Pending** |
+| D4 lockout limits | (a) 2 free failures, then 60 s doubling to 15 min | **Pending** |
+| D5 alternatives to spoken code | Rejected for v1 (recorded below) | **Pending** owner confirmation |
+
+Until the owner decides, these defaults must not be described as approved
+product behaviour, and the app copy must not promise a gesture.
 
 ## Why speaking the code is safe enough
 
@@ -55,10 +102,10 @@ Residual risks, stated plainly:
 
 | Step | Glasses | Phone app | Boundary (`lm_pairing.h`) |
 |---|---|---|---|
-| Open window | Extra-long press while disconnected (D1); short private prompt tone/voice "pairing" | Shows "put glasses in pairing mode" instructions | `lm_pairing_open_window` — gesture + not bonded + not locked out, 60 s deadline |
+| Open window | Extra-long press while disconnected (D1); short private prompt tone/voice "pairing" | Shows "put glasses in pairing mode" instructions | `lm_pairing_gesture_try_open` classifies the physical gesture (disconnected + unbonded + not locked out) into the token `lm_pairing_open_window` re-checks; 60 s deadline |
 | Connect + bond | Advertise connectably for pairing only; single connection | Scan by service UUID, owner selects glasses, iOS system pairing prompt | Radio glue (not yet wired); window deadline keeps running |
 | Identity exchange | `pairing_request/response`, derive code | Same derivation, display `1234 5678` | Protocol layer; code handed to `lm_pairing_begin_attempt` (single attempt) |
-| Speak code | Speak grouped digits via glasses speaker; repeat on short-press-and-hold? (D3) | "Listen to the glasses and compare" | `lm_pairing_spoken_digits` — private route only, live window only |
+| Speak code | Speak grouped digits via glasses speaker; repeat on short-press-and-hold? (D3) | "Listen to the glasses and compare" | `lm_digit_prompt_play` + `lm_digit_assets_player_sink` — private route re-sampled per token, live window only, validated assets only |
 | Confirm | Short press = match, long press = reject (D2) | Owner taps "codes match" or "doesn't match" | `lm_pairing_button` + `lm_pairing_phone_confirm` — both required |
 | Accept | Persist peer identity, close window, private "paired" prompt | Persist glasses identity, proceed to session auth | `ACCEPTED` action, then `lm_pairing_complete` zeroizes the code |
 | Abort | Delete bond just created, disconnect, stop speech, close window | Show plain failure + retry guidance | `DELETE_BOND \| DISCONNECT \| STOP_SPEECH \| CLOSE_WINDOW` actions |
@@ -148,10 +195,15 @@ measurements.
 
 Implemented and host-tested: window gating, single attempt, code format/grouping, private-route-only
 spoken digits, button accept/reject, dual confirmation, timeout, abort actions, exponential
-lockout, code zeroization (`lm_pairing.c`, `firmware/host-tests/test_boundaries.c`).
+lockout, code zeroization (`lm_pairing.c`, `lm_digit_prompt.c`), the physical-gesture classifier
+with timeout/latch/lockout refusal (`lm_pairing_gesture.c`), and digit-asset manifest validation
+plus the private-route-only asset player (`lm_digit_assets.c`), including an end-to-end host test
+from gesture through dual confirmation to the one-shot auth gate
+(`firmware/host-tests/test_audio_codec_pairing.c`).
 
-Not implemented: radio/bond glue executing the action flags, speech synthesis or recorded digit
-prompts, app UI and countdown, identity persistence on accept, lockout persistence across reboot,
-and every bench item above. Acceptance remains the physical check in
+Not implemented: wiring any of this into `app_main`/radio (pairing still refuses there), radio/bond
+glue executing the action flags, recorded digit assets themselves (none exist; the player refuses
+without a validated manifest), app UI and countdown, identity persistence on accept, lockout
+persistence across reboot, owner decisions D1–D5, and every bench item above. Acceptance remains the physical check in
 [`acceptance.md`](acceptance.md): pair the spectacles, reject unpaired/replayed senders, disconnect
 ends capture and speech.

@@ -104,7 +104,7 @@
               <img id="photoPreview" alt="Photo you selected for this question" hidden />
               <span id="photoPlaceholder">Tap to capture or choose a photo</span>
             </label>
-            <input id="photoInput" type="file" accept="image/*" capture="environment" class="visually-hidden" />
+            <input id="photoInput" type="file" accept="image/*" capture="environment" class="visually-hidden" aria-describedby="photoMeta" />
             <p id="photoMeta" class="note" aria-live="polite"></p>
 
             <label class="field" for="question">
@@ -129,8 +129,8 @@
                 <strong>Send this photo and question to the AI broker</strong>
                 <small id="cloudConsentHint">
                   Consent is per-send and switches off after each ask. Off keeps answers mocked on
-                  this device. The broker copy is resized to a 1280px long edge; the original
-                  stays on this device.
+                  this device. The broker copy is a JPEG resized to a 1280px long edge
+                  (quality 0.82, camera metadata stripped); the original stays on this device.
                 </small>
               </span>
               <input id="cloudConsent" type="checkbox" aria-label="Send this photo and question to the AI broker" aria-describedby="cloudConsentHint" />
@@ -217,7 +217,7 @@
             </label>
             <p id="claimConsentError" class="field-error" hidden></p>
 
-            <button class="primary-inline" type="submit">Check claim</button>
+            <button id="claimButton" class="primary-inline" type="submit">Check claim</button>
           </form>
           <div id="claimResult" class="result visually-hidden" aria-live="polite"></div>
         </section>

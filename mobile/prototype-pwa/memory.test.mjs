@@ -126,3 +126,21 @@ test("storage size helpers", () => {
   assert.equal(formatBytes(2048), "2.0 KB");
   assert.equal(formatBytes(Number.NaN), "unknown");
 });
+
+test("import refuses unknown versions and skips non-photo/oversize entries", () => {
+  assert.throws(
+    () => parseImport(JSON.stringify({ format: "lensmate-memory-export", version: 99, records: [] })),
+    /not supported/,
+  );
+  const { records, skipped } = parseImport(JSON.stringify({
+    format: "lensmate-memory-export",
+    version: 1,
+    records: [
+      { title: "SVG is not a photo memory", photoDataUrl: "data:image/svg+xml;base64,AAAA" },
+      { title: "Good", note: "kept", createdAt: "not-a-date" },
+    ],
+  }));
+  assert.equal(records.length, 1);
+  assert.equal(skipped, 1);
+  assert.equal(records[0].createdAt, new Date(0).toISOString(), "invalid dates normalise to epoch");
+});

@@ -7,6 +7,10 @@ UI**. Encrypted memories, the cloud-photo resize, and broker HTTP requests are *
 
 Theme A — Swiss instrument (owner-selected 2026-12-18) is applied to
 every screen/state; see `docs/design-theme.md` for tokens and rules.
+Project checkpoint: 58% deployment-ready. Sealed media transfer,
+provisioning, and the digit prompt are done in firmware/host tests; Opus
+audio, native pairing, and the iOS companion are in progress. This PWA
+remains the simulated-link prototype until the native companion lands.
 
 ## Run locally
 
@@ -86,8 +90,8 @@ proxy used). Those remain on the checklist below.
   URL must be https, except http on localhost. The device token is a masked password field kept
   in **session storage only** (cleared on tab close or the Lock button); only the broker URL is
   persisted. Consent is **per-send, default off**, and switches itself off after every attempt.
-- **Cloud-photo resize.** The broker receives a JPEG copy capped at a 1280px long edge
-  (quality 0.82); re-encoding strips camera metadata. The original stays on-device for preview
+- **Cloud-photo resize.** The broker receives only a JPEG copy capped at a 1280px long edge
+  (quality 0.82); the client refuses any non-JPEG cloud copy, re-encoding strips camera metadata. The original stays on-device for preview
   and memories. If the resized copy cannot be prepared, cloud sending is blocked rather than
   sending the original.
 - **Bus refusal logic.** Confirmation requires visible route + location + fresh, agreeing,
@@ -122,18 +126,15 @@ proxy used). Those remain on the checklist below.
   Keychain (iOS) / Keystore (Android) backed, non-exportable keys, ideally with biometric unlock.
 - **Device token.** Session storage is a prototype compromise; production should use platform
   secure storage and short-lived, revocable per-device credentials.
-- **Claim checks need a photo** because the current broker requires an image with every ask.
-  The UI says so instead of sending a fake placeholder image. A text-only broker route would
-  remove this.
 
 ## Production native companion requirements checklist
 
-- [ ] Platform/framework decision (iOS/Android priority) recorded.
-- [ ] Real BLE pairing with authenticated sessions and replay protection; reject unpaired senders.
+- [x] Platform decision recorded: iOS-first native companion (in progress; not yet compiled/device-verified).
+- [ ] Real BLE pairing with authenticated sessions and replay protection; reject unpaired senders. (In progress; sealed media transfer, provisioning, and digit prompt are done firmware/host-side, native integration pending.)
 - [ ] Verified private-audio routing (glasses/earbuds), including call interruption and
       mid-sentence disconnect; phone-speaker fallback must be impossible, not just avoided.
 - [ ] Keychain/Keystore-backed non-exportable memory keys; secure token storage; lock/unlock UX.
-- [ ] Background Bluetooth behaviour, media transfer with integrity checks, retry/resume, cancel.
+- [ ] Background Bluetooth behaviour and native wiring of the sealed media transfer (integrity checks done firmware/host-side) with retry/resume/cancel; Opus audio path in progress.
 - [ ] Real battery/firmware/mute/capture state from the device protocol.
 - [ ] Live route-data source for bus checks (freshness + conflict handling already modelled).
 - [x] Text-only broker route for claim checks (`POST /v1/claim-check`, no forced photo).

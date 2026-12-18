@@ -13,6 +13,7 @@ file(GLOB CORE_SRCS ${CORE}/src/*.c)
 
 add_executable(lm_host_tests test_main.c test_protocol.c
                test_json_validate.c test_boundaries.c test_media_transfer.c test_provisioning.c
+               test_audio_codec_pairing.c
                ${CORE_SRCS})
 target_include_directories(lm_host_tests PRIVATE ${CORE}/include)
 

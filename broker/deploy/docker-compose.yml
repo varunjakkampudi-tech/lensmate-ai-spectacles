@@ -25,6 +25,7 @@ services:
     volumes:
       - broker-data:/data
     read_only: true
+    pids_limit: 128
     tmpfs:
       - /tmp
     cap_drop:

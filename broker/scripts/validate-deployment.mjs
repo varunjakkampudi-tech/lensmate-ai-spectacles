@@ -82,10 +82,14 @@ export function validateDeployment(brokerRoot) {
       if (!file.endsWith(".mjs") || file.endsWith(".test.mjs")) continue;
       const source = readFileSync(join(brokerRoot, dir, file), "utf8");
       for (const match of source.matchAll(/\benv\.([A-Z][A-Z0-9_]*)/g)) knownEnv.add(match[1]);
+      for (const match of source.matchAll(/\benv\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]/g)) knownEnv.add(match[1]);
     }
   }
 
   const exampleEnv = parseEnvFile(envExample); // active + commented entries
+  for (const name of exampleEnv.duplicates ?? []) {
+    errors.push(`.env.example: ${name} is set more than once; keep one active entry`);
+  }
   for (const name of knownEnv) {
     if (name === "NODE_ENV") continue; // BROKER_ENV is the documented switch
     check(exampleEnv.has(name), `.env.example: ${name} is read by the code but not documented`);
@@ -368,10 +372,21 @@ export function validateDeployment(brokerRoot) {
 
 function parseEnvFile(content) {
   const entries = new Map();
+  const duplicates = [];
   for (const line of content.split("\n")) {
     const match = line.match(/^(#\s*)?([A-Z][A-Z0-9_]*)=(.*)$/);
-    if (match) entries.set(match[2], { value: match[3].trim(), active: !match[1] });
+    if (!match) continue;
+    const [, comment, name, value] = match;
+    const existing = entries.get(name);
+    if (!comment && existing?.active) duplicates.push(name);
+    // An active entry always wins over a commented example of the same name,
+    // wherever each appears; a commented line never masks the real value
+    // (that would skip the placeholder/secret checks below).
+    if (!existing || !comment || !existing.active) {
+      entries.set(name, { value: value.trim(), active: !comment });
+    }
   }
+  entries.duplicates = duplicates;
   return entries;
 }
 
@@ -480,7 +495,7 @@ function reachableModules(brokerRoot, entries, errors) {
       continue;
     }
     const source = readFileSync(path, "utf8");
-    for (const match of source.matchAll(/from\s+"(\.[^"]+)"/g)) {
+    for (const match of source.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)"(\.[^"]+)"/g)) {
       queue.push(normalize(join(dirname(file), match[1])));
     }
   }

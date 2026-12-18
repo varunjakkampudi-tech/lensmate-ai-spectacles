@@ -1,5 +1,12 @@
 # Roadmap
 
+Current checkpoint: **61% deployment-ready** (100% = ready for deployment).
+Theme A — Swiss instrument is applied across the PWA. Sealed media transfer,
+provisioning, and the digit prompt are done (firmware/host-tested); Opus
+audio, native pairing, and the iOS companion are in progress. No physical
+glasses yet; hardware purchase remains deferred until the delivered total is
+confirmed and payment approved.
+
 ## Phase 0 — Foundation
 
 - [x] Define the simple Version 1 tasks and privacy rules.
@@ -10,7 +17,7 @@
 - [x] Build the software prototype for deliberate capture, mute, private-audio fail-closed behaviour,
       and encrypted remember/recall/delete.
 - [x] Build phone-app PWA prototype for deliberate ask, mute, private-audio fail-closed behaviour,
-      and encrypted remember/recall/delete.
+      and encrypted remember/recall/delete. Theme A — Swiss instrument applied to every screen/state.
 - [ ] Confirm delivered hardware total and delivery destination, then approve payment.
 
 ## Phase 1 — Bench proof
@@ -19,6 +26,8 @@
 - [x] Firmware skeleton: state machine, pin config, module boundaries, host tests (ESP-IDF build/flash pending hardware).
 - [x] Protocol codec: framing, validation, replay window, chunk reassembly.
 - [x] Pairing/session crypto host implementation: Ed25519 identity/auth, pairing code, X25519/HKDF AES-256-GCM sessions; protocol v2 wired into firmware and iOS authenticator structure (radio→codec→JSON validation→mutual auth→sealed session; bench/device proof pending).
+- [x] Sealed media transfer, provisioning, and digit prompt (firmware + host tests; bench/device proof pending).
+- [ ] Opus audio path and native pairing integration (in progress).
 - [ ] Return a private spoken answer through the glasses speaker.
 - [ ] Prove disconnect cannot leak audio to the phone speaker.
 - [ ] Prove “remember this” survives restart and can be recalled and deleted.
@@ -31,7 +40,8 @@
 - [ ] Deploy broker over HTTPS with durable quota/spend accounting and OpenRouter key.
 - [x] Sign/page reading verified once against real OpenRouter; uncertainty handling in prompt and flows.
 - [x] Bus refusal logic, provider-agnostic transit adapter with synthetic fixtures, and claim check against owner-supplied cited sources; live transit data source still pending.
-- [x] iOS-first native companion: core state machine, audio fail-closed policy, BLE boundary, Keychain store, session authenticator (not compiled/device-verified yet).
+- [x] iOS-first native companion structure: core state machine, audio fail-closed policy, BLE boundary, Keychain store, session authenticator.
+- [ ] iOS companion compiled and device-verified, with native pairing and Opus audio wired end to end (in progress).
 - [x] Broker operations: quota backup/restore tooling, load/chaos tests, observability/runbook docs.
 
 ## Phase 3 — Wearable spectacles

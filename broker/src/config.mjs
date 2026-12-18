@@ -20,6 +20,9 @@ export function hashToken(token) {
 }
 
 const TOKEN_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+// Reserved ids would collide with Object prototype keys in quota state and
+// are refused by the quota backup validator; refuse them at config time too.
+const RESERVED_TOKEN_IDS = new Set(["__proto__", "constructor", "prototype"]);
 const PLACEHOLDER_PATTERN =
   /(replace|placeholder|example|changeme|change-me|your[-_]|dev-token|test-token|dummy|sample)/i;
 
@@ -49,7 +52,7 @@ export function loadConfig(env = process.env) {
     monthlySpendCapUsd: env.BROKER_MONTHLY_SPEND_CAP_USD ?? 5,
     estimatedCostUsd: env.BROKER_ESTIMATED_COST_USD ?? 0.005,
     maxBodyBytes: env.BROKER_MAX_BODY_BYTES ?? 8 * 1024 * 1024,
-    maxImageBytes: env.BROKER_MAX_IMAGE_BYTES ?? 6 * 1024 * 1024,
+    maxImageBytes: env.BROKER_MAX_IMAGE_BYTES ?? 6_000_000,
     maxQuestionChars: env.BROKER_MAX_QUESTION_CHARS ?? 1000,
     maxConnections: env.BROKER_MAX_CONNECTIONS ?? 100,
     providerMode: env.AI_PROVIDER_MODE || "mock",
@@ -83,13 +86,13 @@ export function normalizeConfig(input = {}) {
     monthlySpendCapUsd: toNumber(input.monthlySpendCapUsd ?? 5),
     estimatedCostUsd: toNumber(input.estimatedCostUsd ?? 0.005),
     maxBodyBytes: toNumber(input.maxBodyBytes ?? 8 * 1024 * 1024),
-    maxImageBytes: toNumber(input.maxImageBytes ?? 6 * 1024 * 1024),
+    maxImageBytes: toNumber(input.maxImageBytes ?? 6_000_000),
     maxQuestionChars: toNumber(input.maxQuestionChars ?? 1000),
     maxConnections: toNumber(input.maxConnections ?? 100),
     providerMode: input.providerMode || "mock",
     providerBaseUrl: String(input.providerBaseUrl || "https://openrouter.ai/api/v1").replace(/\/+$/, ""),
-    providerApiKey: typeof input.providerApiKey === "string" ? input.providerApiKey : "",
-    providerModel: input.providerModel || DEFAULT_MODEL,
+    providerApiKey: typeof input.providerApiKey === "string" ? input.providerApiKey.trim() : "",
+    providerModel: typeof input.providerModel === "string" && input.providerModel.trim() ? input.providerModel.trim() : DEFAULT_MODEL,
     allowedModels: toStringArray(input.allowedModels),
     providerTimeoutMs: toNumber(input.providerTimeoutMs ?? 30000),
     providerMaxTokens: toNumber(input.providerMaxTokens ?? 300),
@@ -99,13 +102,14 @@ export function normalizeConfig(input = {}) {
   // --- device tokens -------------------------------------------------------
   const rawTokens = collectRawTokens(input, problems);
   const seenIds = new Set();
+  const seenTokenDigests = new Set();
   const revoked = new Set(config.revokedTokenIds);
   for (const id of revoked) {
     if (!TOKEN_ID_PATTERN.test(id)) problems.push(`revoked token id "${id}" is not a valid token id`);
   }
   for (const { id, token } of rawTokens) {
-    if (!TOKEN_ID_PATTERN.test(id)) {
-      problems.push(`device token id "${id}" must match ${TOKEN_ID_PATTERN}`);
+    if (!TOKEN_ID_PATTERN.test(id) || RESERVED_TOKEN_IDS.has(id)) {
+      problems.push(`device token id "${id}" must match ${TOKEN_ID_PATTERN} and not be a reserved name`);
       continue;
     }
     if (seenIds.has(id)) {
@@ -128,7 +132,14 @@ export function normalizeConfig(input = {}) {
         problems.push(`device token "${id}" has too little variety; generate a random token`);
       }
     }
-    if (!revoked.has(id)) config.tokens.push({ id, digestHex: hashToken(token) });
+    // The same secret under two ids would defeat revoking one id.
+    const digestHex = hashToken(token);
+    if (seenTokenDigests.has(digestHex)) {
+      problems.push(`device token "${id}" duplicates another token value; each id needs its own token`);
+      continue;
+    }
+    seenTokenDigests.add(digestHex);
+    if (!revoked.has(id)) config.tokens.push({ id, digestHex });
   }
   if (rawTokens.length === 0) {
     problems.push("at least one device token is required (LENSMATE_DEVICE_TOKENS or LENSMATE_DEVICE_TOKEN)");
@@ -177,6 +188,12 @@ export function normalizeConfig(input = {}) {
   checkInt(problems, "BROKER_MINUTE_REQUEST_LIMIT", config.minuteRequestLimit, 1, 1_000);
   checkNumber(problems, "BROKER_MONTHLY_SPEND_CAP_USD", config.monthlySpendCapUsd, 0.01, 10_000);
   checkNumber(problems, "BROKER_ESTIMATED_COST_USD", config.estimatedCostUsd, 0, 1);
+  if (config.providerMode === "openai-compatible" && config.estimatedCostUsd === 0) {
+    problems.push(
+      "BROKER_ESTIMATED_COST_USD must be greater than 0 with a real provider, " +
+        "or requests that report no usage cost would settle at 0 and bypass the spend cap",
+    );
+  }
   if (
     Number.isFinite(config.estimatedCostUsd) &&
     Number.isFinite(config.monthlySpendCapUsd) &&
@@ -186,8 +203,15 @@ export function normalizeConfig(input = {}) {
   }
   checkInt(problems, "BROKER_MAX_BODY_BYTES", config.maxBodyBytes, 1024, 32 * 1024 * 1024);
   checkInt(problems, "BROKER_MAX_IMAGE_BYTES", config.maxImageBytes, 1024, 32 * 1024 * 1024);
-  if (config.maxImageBytes > config.maxBodyBytes) {
-    problems.push("BROKER_MAX_IMAGE_BYTES must not exceed BROKER_MAX_BODY_BYTES");
+  // The image travels base64-encoded inside the JSON body (+~33%, plus the
+  // question and field overhead), so an image cap that merely equals the
+  // body cap could never actually be sent.
+  const encodedImageBytes = Math.ceil(config.maxImageBytes / 3) * 4;
+  if (encodedImageBytes + 512 > config.maxBodyBytes) {
+    problems.push(
+      "BROKER_MAX_IMAGE_BYTES must not exceed BROKER_MAX_BODY_BYTES once base64-encoded " +
+        "(allow ~33% encoding overhead plus JSON/question space)",
+    );
   }
   checkInt(problems, "BROKER_MAX_QUESTION_CHARS", config.maxQuestionChars, 1, 4000);
   checkInt(problems, "BROKER_MAX_CONNECTIONS", config.maxConnections, 1, 10_000);
@@ -215,15 +239,15 @@ function collectRawTokens(input, problems) {
         problems.push('LENSMATE_DEVICE_TOKENS entries must be "id:token" pairs');
         continue;
       }
-      raw.push({ id: entry.slice(0, sep).trim(), token: entry.slice(sep + 1) });
+      raw.push({ id: entry.slice(0, sep).trim(), token: entry.slice(sep + 1).trim() });
     }
   } else if (Array.isArray(list)) {
     for (const entry of list) {
-      if (entry && typeof entry === "object") raw.push({ id: String(entry.id ?? ""), token: String(entry.token ?? "") });
+      if (entry && typeof entry === "object") raw.push({ id: String(entry.id ?? ""), token: String(entry.token ?? "").trim() });
     }
   }
   if (typeof input.deviceToken === "string" && input.deviceToken) {
-    raw.push({ id: "default", token: input.deviceToken });
+    raw.push({ id: "default", token: input.deviceToken.trim() });
   }
   return raw;
 }

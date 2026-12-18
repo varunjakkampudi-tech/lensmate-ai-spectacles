@@ -100,3 +100,28 @@ test("source lines become URL citations or excerpts", () => {
     ],
   );
 });
+
+test("bus refuses when fresh data does not name a route", () => {
+  const result = evaluateBusCheck({
+    expectedRoute: "12A", visibleRoute: "12A", location: "Main stop",
+    dataRoute: null, dataTimestamp: NOW - 1000, now: NOW,
+  });
+  assert.equal(result.decision, "refuse");
+  assert.match(result.message, /does not name a route/);
+});
+
+test("claim inputs enforce broker caps and credential-free source URLs", () => {
+  assert.match(validateClaimInputs({
+    claim: "x".repeat(1001), consent: true, sourcesText: "Notice",
+  }).claim, /under 1000/);
+  assert.match(validateClaimInputs({
+    claim: "C", consent: true,
+    sourcesText: Array(9).fill("Notice").join("\n"),
+  }).sources, /at most 8/);
+  assert.match(validateClaimInputs({
+    claim: "C", consent: true, sourcesText: "x".repeat(2001),
+  }).sources, /under 2000/);
+  assert.match(validateClaimInputs({
+    claim: "C", consent: true, sourcesText: "https://user:pass@example.org/x",
+  }).sources, /username or password/);
+});

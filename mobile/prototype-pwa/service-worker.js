@@ -9,7 +9,7 @@
 // the network and is never stored: cross-origin, non-GET, and the broker
 // paths (/health, /v1/...) even when the broker is served same-origin.
 
-const CACHE_VERSION = "v4";
+const CACHE_VERSION = "v5";
 const CACHE = `lensmate-prototype-${CACHE_VERSION}`;
 const ASSETS = [
   "./",
@@ -38,7 +38,12 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))),
+        // Only this app's old caches: other apps on the same origin keep theirs.
+      Promise.all(
+        keys
+          .filter((key) => key.startsWith("lensmate-prototype-") && key !== CACHE)
+          .map((key) => caches.delete(key)),
+      ),
       )
       .then(() => self.clients.claim()),
   );
@@ -72,6 +77,14 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Runtime caching is limited to the known shell assets. Any other
+  // same-origin GET (exports, diagnostics, future endpoints) goes to the
+  // network and is never stored.
+  const scopePath = new URL(self.registration.scope).pathname;
+  const relative = url.pathname.startsWith(scopePath)
+    ? url.pathname.slice(scopePath.length)
+    : null;
+  if (relative === null || !ASSETS.includes(relative)) return;
   event.respondWith(
     caches.match(request).then(
       (cached) =>

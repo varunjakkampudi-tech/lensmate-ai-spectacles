@@ -12,6 +12,11 @@
 export const MEMORY_KINDS = ["photo", "note", "answer"];
 export const EXPORT_FORMAT = "lensmate-memory-export";
 export const EXPORT_VERSION = 1;
+export const MAX_IMPORT_RECORDS = 1000;
+// A single imported photo/note is bounded so a hostile or corrupt export
+// cannot exhaust storage in one import; oversize entries are skipped.
+const MAX_IMPORT_PHOTO_CHARS = 16 * 1024 * 1024;
+const MAX_IMPORT_TEXT_CHARS = 100_000;
 
 const subtle = () => globalThis.crypto.subtle;
 
@@ -60,9 +65,14 @@ export function createMemoryRecord(
 
 // Accept both the current structured record and the legacy prototype shape
 // ({ photoDataUrl, note, createdAt }) so older saved memories still open.
+const validIsoOrEpoch = (value) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? new Date(0).toISOString() : date.toISOString();
+};
+
 export function normalizeMemoryRecord(raw, fallbackId) {
   if (!raw || typeof raw !== "object") throw new Error("Memory record is not an object.");
-  const createdAt = raw.createdAt || new Date(0).toISOString();
+  const createdAt = validIsoOrEpoch(raw.createdAt);
   return {
     id: raw.id || fallbackId || globalThis.crypto.randomUUID(),
     kind: MEMORY_KINDS.includes(raw.kind)
@@ -78,7 +88,7 @@ export function normalizeMemoryRecord(raw, fallbackId) {
     photoDataUrl: raw.photoDataUrl || "",
     answer: String(raw.answer ?? ""),
     createdAt,
-    updatedAt: raw.updatedAt || createdAt,
+    updatedAt: raw.updatedAt ? validIsoOrEpoch(raw.updatedAt) : createdAt,
   };
 }
 
@@ -155,14 +165,23 @@ export function parseImport(text, now = new Date()) {
   if (!parsed || parsed.format !== EXPORT_FORMAT || !Array.isArray(parsed.records)) {
     throw new Error("Import file is not a LensMate memory export.");
   }
+  if (parsed.version !== undefined && parsed.version !== EXPORT_VERSION) {
+    throw new Error(`Import file version ${parsed.version} is not supported by this prototype.`);
+  }
+  if (parsed.records.length > MAX_IMPORT_RECORDS) {
+    throw new Error(`Import file has more than ${MAX_IMPORT_RECORDS} records; refusing.`);
+  }
   const records = [];
   let skipped = 0;
   for (const raw of parsed.records) {
     try {
       if (!raw || typeof raw !== "object") throw new Error("bad record");
-      if (raw.photoDataUrl && !String(raw.photoDataUrl).startsWith("data:image/")) {
+      if (raw.photoDataUrl && !/^data:image\/(jpeg|png|webp);base64,/.test(String(raw.photoDataUrl))) {
         throw new Error("bad photo");
       }
+      if (String(raw.photoDataUrl ?? "").length > MAX_IMPORT_PHOTO_CHARS) throw new Error("photo too large");
+      if (String(raw.note ?? "").length > MAX_IMPORT_TEXT_CHARS) throw new Error("note too large");
+      if (String(raw.answer ?? "").length > MAX_IMPORT_TEXT_CHARS) throw new Error("answer too large");
       const record = normalizeMemoryRecord(raw, globalThis.crypto.randomUUID());
       record.id = globalThis.crypto.randomUUID();
       record.updatedAt = now.toISOString();

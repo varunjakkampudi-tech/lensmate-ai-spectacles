@@ -178,6 +178,64 @@ codec delay is small against transfer time, and vendor data makes CPU plausible.
 not a claim that Opus quality/CPU is proven here — the gates below can overturn it, and the frame
 boundary means overturning it changes the transport edge, not the pipeline.
 
+## Codec integration structure (implemented; Opus component not integrated)
+
+The transport-edge boundary now exists in code
+(`firmware/components/lm_core/include/lm_audio_codec.h`), host-tested with a
+fake backend. It is structure, not a codec: **no Opus code is vendored, linked,
+or running, and no quality/CPU claim above changes.**
+
+- **Vtable/adapter seam.** A future Opus backend implements
+  `lm_audio_codec_ops_t` (init/encode/decode/reset/deinit over caller-owned
+  state). The boundary validates the provisional config exactly — 16 kHz mono,
+  20 ms frames, VoIP application, DTX/FEC off, complexity 0–10, bitrate one of
+  16/24/32 kbit/s (24 default; 16 and 32 are the bench alternatives) — and
+  derives the bounds from it: 320 samples / 640 B PCM per frame, 60 B average
+  packet at 24 kbit/s, 1275 B maximum single Opus frame (RFC 6716). Encode
+  buffers must hold the maximum, not the average, so a VBR packet can never be
+  truncated by an average-sized buffer.
+- **Fail closed, no silent downgrade.** Requesting Opus without an opted-in,
+  complete backend returns `LM_ERR_NOT_SUPPORTED`
+  (`lm_audio_codec_opus_component_available()` is false on every build until a
+  component adapter lands). It never falls back to PCM silently — the peer
+  negotiated a format. The WAV/PCM fallback is preserved as the explicit
+  caller choice it already is in `lm_media_transfer.h`
+  (`LM_AUDIO_CODEC_KIND_PCM_S16LE`, s16le frame passthrough; WAV wrapping stays
+  with media transfer).
+- **Output re-validation.** A backend encode reporting 0, over-capacity, or
+  over-maximum length, or a decode not producing exactly one frame, poisons
+  the instance: outputs zeroized, both directions reset, fresh init required.
+- **Mute/disconnect.** Mute-on blocks capture encoding and resets/zeroizes
+  encoder state; decoding and playback continue (existing policy: the speaker
+  is not the mic). Disconnect resets both directions and requires re-init, so
+  codec state never crosses sessions. Boot is capture-blocked until a real
+  mute-sense read; unmute never auto-resumes.
+
+### Licence and ESP component route (decision)
+
+- **Licence:** Opus (libopus) is BSD-3-Clause, royalty-free, with no patent
+  licence fee for the codec itself. That is compatible with this repo's
+  proprietary all-rights-reserved posture for product code, provided the
+  BSD-3-Clause copyright/conditions notice ships with any distributed binary
+  that includes it. Re-verify the exact licence text of the component version
+  actually pinned before release; do not rely on this summary.
+- **Route: ESP-IDF managed component, pinned, never vendored.** When bench
+  gates justify integrating, Opus arrives the same way libsodium did
+  (`docs/ed25519-decision.md` pattern): an exact-version dependency in
+  `firmware/components/lm_core/idf_component.yml`, resolved by the component
+  manager, with the adapter behind `lm_audio_codec_ops_t` and a double gate
+  (explicit opt-in macro **and** component header reachable) so a build without
+  the component still compiles and fails closed. No git submodule, no copied
+  codec sources in this repo, no floating version.
+- **Not done yet, deliberately:** no dependency has been added, because the
+  exact registry component, its version, licence file, flash/RAM footprint,
+  and ESP32-S3 encode/decode cost must be verified at integration time
+  (measurements plan items 6–8) rather than guessed now. Adding an unverified
+  dependency today would break the build to prove nothing. The adapter work
+  itself is small once the component is chosen: create encoder/decoder at the
+  validated config, map reset to the codec's state-reset control, and keep all
+  audio out of logs.
+
 ## Mute interaction
 
 - The guarantee is electrical: the slide switch interrupts INMP441 VDD (`hardware/bom.md`). Firmware
@@ -225,11 +283,12 @@ boundary means overturning it changes the transport edge, not the pipeline.
 | `mute` | Sense pin, allows-recording decision | The electrical cut (hardware), session policy |
 | `state_machine` | Session/mute/disconnect policy and actions | Sample data |
 | Future audio task | Priming, frame pumping, ring↔codec↔transport, counters | Policy (state machine), wire format (audio_bus) |
-| Transport edge | Opus encode/decode or PCM passthrough, chunking | Capture/playback timing |
+| `lm_audio_codec` | Codec config/bounds validation, Opus vtable seam, PCM s16le passthrough, mute/disconnect zeroize | The codec itself (future component), chunking, transport |
 
-Not yet wired: no audio task exists, `app_main.c` does not pump frames, and the rings are exercised
-only by host tests. Wiring them is the next firmware step after the protocol transport exists; this
-slice deliberately does not fake that integration.
+Not yet wired: `app_main.c` does not pump frames through the codec boundary, media transfer still
+sends/receives WAV/PCM and refuses `audio/opus`, and no Opus component is integrated (above). The
+rings and codec boundary are exercised by host tests. Wiring them is the next firmware step after
+the bench gates; this slice deliberately does not fake that integration.
 
 ## Measurements plan (bench, in order)
 

@@ -34,6 +34,11 @@ export function validateBrokerUrl(raw) {
   if (parsed.username || parsed.password) {
     return { ok: false, error: "Broker URL must not contain a username or password." };
   }
+  if (parsed.search || parsed.hash) {
+    // Never silently drop part of the URL the user typed: the token would
+    // go to a different endpoint than the one shown.
+    return { ok: false, error: "Broker URL must not contain a query string or fragment." };
+  }
   if (parsed.protocol === "https:") {
     // ok anywhere
   } else if (parsed.protocol === "http:" && LOCAL_HOSTS.has(parsed.hostname)) {
@@ -65,13 +70,22 @@ export function mapBrokerHttpError(status, payloadError) {
   if (status === 502 || payloadError === "provider_error") {
     return new BrokerError("provider", "The AI provider failed behind the broker. Try again in a moment.", status);
   }
+  if (status === 413) {
+    return new BrokerError("validation", "Broker rejected the request as too large. Try a smaller photo or shorter text.", status);
+  }
+  if (status === 503) {
+    return new BrokerError("server", "Broker is temporarily unavailable (its quota store is not writable). Try again later.", status);
+  }
   if (status === 400) {
     return new BrokerError("validation", `Broker rejected the request (${payloadError || "invalid"}).`, status);
   }
   return new BrokerError("server", `Broker returned an unexpected error (HTTP ${status}).`, status);
 }
 
-async function fetchWithTimeout(fetchImpl, url, options, timeoutMs, externalSignal) {
+// Fetch + JSON body read under one timeout/abort umbrella: a broker (or
+// proxy) that sends headers then stalls the body must still time out, and
+// cancelling must work while the body is streaming, not just until headers.
+async function fetchJsonWithTimeout(fetchImpl, url, options, timeoutMs, externalSignal) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error("timeout")), timeoutMs);
   const onExternalAbort = () => controller.abort(externalSignal.reason);
@@ -80,7 +94,20 @@ async function fetchWithTimeout(fetchImpl, url, options, timeoutMs, externalSign
     else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
   }
   try {
-    return await fetchImpl(url, { ...options, signal: controller.signal });
+    const response = await fetchImpl(url, { ...options, signal: controller.signal });
+    // Race the body read against abort: a cancel/timeout landing between
+    // headers and body must settle even if json() never does.
+    const payload = await Promise.race([
+      response.json(),
+      new Promise((resolve, reject) => {
+        if (controller.signal.aborted) reject(new Error("aborted"));
+        else controller.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }),
+    ]).catch((error) => {
+      if (controller.signal.aborted) throw error; // timeout/cancel, mapped below
+      return null; // non-JSON body: handled by status/payload checks
+    });
+    return { response, payload };
   } catch (error) {
     if (controller.signal.aborted && controller.signal.reason?.message === "timeout") {
       throw new BrokerError("timeout", `Broker did not respond within ${Math.round(timeoutMs / 1000)} seconds.`);
@@ -99,8 +126,9 @@ async function fetchWithTimeout(fetchImpl, url, options, timeoutMs, externalSign
 export async function checkBrokerHealth({ url, fetchImpl = fetch, timeoutMs = HEALTH_TIMEOUT_MS } = {}) {
   const validated = validateBrokerUrl(url);
   if (!validated.ok) throw new BrokerError("validation", validated.error);
-  const response = await fetchWithTimeout(fetchImpl, `${validated.url}/health`, { method: "GET" }, timeoutMs);
-  const payload = await response.json().catch(() => null);
+  const { response, payload } = await fetchJsonWithTimeout(
+    fetchImpl, `${validated.url}/health`, { method: "GET" }, timeoutMs,
+  );
   if (!response.ok) throw mapBrokerHttpError(response.status, payload?.error);
   if (!payload || payload.ok !== true) {
     throw new BrokerError("bad-response", "Broker health check returned an unexpected response.", response.status);
@@ -132,10 +160,13 @@ export async function askBroker({
     throw new BrokerError("validation", "Cloud sending needs explicit consent for this ask.");
   }
   if (!String(question ?? "").trim()) throw new BrokerError("validation", "Ask a question first.");
-  if (!String(imageDataUrl ?? "").startsWith("data:image/")) {
-    throw new BrokerError("validation", "A photo is required for a broker ask.");
+  // Cloud-copy contract: only the resized JPEG copy (1280px cap, quality
+  // 0.82, metadata stripped by re-encode) may be sent — never the original
+  // in another format that could carry camera metadata.
+  if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(String(imageDataUrl ?? ""))) {
+    throw new BrokerError("validation", "A resized JPEG cloud copy is required for a broker ask.");
   }
-  const response = await fetchWithTimeout(
+  const { response, payload } = await fetchJsonWithTimeout(
     fetchImpl,
     `${baseUrl}/v1/ask`,
     {
@@ -153,7 +184,6 @@ export async function askBroker({
     timeoutMs,
     signal,
   );
-  const payload = await response.json().catch(() => null);
   if (!response.ok) throw mapBrokerHttpError(response.status, payload?.error);
   if (!payload || typeof payload.answer !== "string" || !payload.answer.trim()) {
     throw new BrokerError("bad-response", "Broker returned no answer text.", response.status);
@@ -187,7 +217,23 @@ export async function checkClaimBroker({
   if (!Array.isArray(sources) || sources.length === 0) {
     throw new BrokerError("validation", "Add at least one source to check against.");
   }
-  const response = await fetchWithTimeout(
+  if (sources.length > 8) {
+    throw new BrokerError("validation", "Use at most 8 sources for one claim check.");
+  }
+  for (const source of sources) {
+    const url = typeof source?.url === "string" ? source.url : "";
+    if (url) {
+      let parsed = null;
+      try { parsed = new URL(url); } catch { /* rejected below */ }
+      if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password) {
+        throw new BrokerError(
+          "validation",
+          "Source URLs must be https without a username or password.",
+        );
+      }
+    }
+  }
+  const { response, payload } = await fetchJsonWithTimeout(
     fetchImpl,
     `${baseUrl}/v1/claim-check`,
     {
@@ -201,7 +247,6 @@ export async function checkClaimBroker({
     timeoutMs,
     signal,
   );
-  const payload = await response.json().catch(() => null);
   if (!response.ok) throw mapBrokerHttpError(response.status, payload?.error);
   if (!payload || typeof payload.answer !== "string" || !payload.answer.trim()) {
     throw new BrokerError("bad-response", "Broker returned no claim-check answer.", response.status);

@@ -97,6 +97,9 @@ export function validateClaimCheck(body) {
         return { error: "invalid_source_url" };
       }
       if (parsed.protocol !== "https:") return { error: "invalid_source_url" };
+      // Credentials in a source URL would be forwarded to the provider and
+      // echoed back in citations; never accept them.
+      if (parsed.username || parsed.password) return { error: "invalid_source_url" };
     }
     sources.push(source);
   }

@@ -152,3 +152,67 @@ test("claim check sends claim+sources only, returns verdict, needs consent", asy
     (error) => error.kind === "validation",
   );
 });
+
+test("broker URL query/fragment is refused, not silently dropped", () => {
+  assert.equal(validateBrokerUrl("https://broker.example.com/?x=1").ok, false);
+  assert.equal(validateBrokerUrl("https://broker.example.com/#frag").ok, false);
+});
+
+test("ask refuses a non-JPEG cloud copy before the network", async () => {
+  const { fetchImpl, calls } = stubFetch(async () => jsonResponse(200, { answer: "x" }));
+  await assert.rejects(
+    askBroker({
+      url: "https://broker.example.com", token: "t", question: "What?",
+      imageDataUrl: "data:image/png;base64,AAAA", consentToCloud: true, fetchImpl,
+    }),
+    (error) => error instanceof BrokerError && /JPEG cloud copy/.test(error.message),
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("timeout and cancel cover a stalled response body, not just headers", async () => {
+  const stalled = (url, options) => ({
+    ok: true,
+    status: 200,
+    json: () => new Promise((resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(new Error("aborted")));
+    }),
+  });
+  const { fetchImpl } = stubFetch(stalled);
+  await assert.rejects(
+    askBroker({
+      url: "https://broker.example.com", token: "t", question: "What?",
+      imageDataUrl: IMAGE, consentToCloud: true, fetchImpl, timeoutMs: 50,
+    }),
+    (error) => error instanceof BrokerError && error.kind === "timeout",
+  );
+  const controller = new AbortController();
+  const pending = askBroker({
+    url: "https://broker.example.com", token: "t", question: "What?",
+    imageDataUrl: IMAGE, consentToCloud: true, fetchImpl, signal: controller.signal,
+  });
+  controller.abort();
+  await assert.rejects(pending,
+    (error) => error instanceof BrokerError && /cancelled/.test(error.message));
+});
+
+test("claim check refuses credential URLs and more than 8 sources client-side", async () => {
+  const { fetchImpl, calls } = stubFetch(async () => jsonResponse(200, { answer: "x" }));
+  await assert.rejects(
+    checkClaimBroker({
+      url: "https://broker.example.com", token: "t", claim: "C",
+      sources: [{ url: "https://user:pass@example.org/x" }],
+      consentToCloud: true, fetchImpl,
+    }),
+    /without a username or password/,
+  );
+  await assert.rejects(
+    checkClaimBroker({
+      url: "https://broker.example.com", token: "t", claim: "C",
+      sources: Array(9).fill({ excerpt: "x" }),
+      consentToCloud: true, fetchImpl,
+    }),
+    /at most 8 sources/,
+  );
+  assert.equal(calls.length, 0);
+});

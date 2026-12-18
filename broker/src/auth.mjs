@@ -15,9 +15,13 @@ import { hashToken } from "./config.mjs";
  */
 export function authenticate(req, config) {
   const header = req.headers?.authorization;
-  if (typeof header !== "string" || !header.startsWith("Bearer ")) return null;
-  const presented = header.slice("Bearer ".length).trim();
-  if (!presented || presented.length > 512) return null;
+  if (typeof header !== "string") return null;
+  // The auth scheme is case-insensitive (RFC 9110); the token is one
+  // whitespace-free value.
+  const match = /^Bearer[ ]+(\S+)$/i.exec(header.trim());
+  if (!match) return null;
+  const presented = match[1];
+  if (presented.length > 512) return null;
 
   const presentedDigest = Buffer.from(hashToken(presented), "hex");
   let matchedId = null;

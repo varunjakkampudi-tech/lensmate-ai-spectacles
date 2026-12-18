@@ -111,15 +111,25 @@ async function callChat(config, messages, fetchImpl) {
       }),
     });
   } catch (error) {
+    clearTimeout(timeout);
     if (error?.name === "AbortError" || controller.signal.aborted) {
       throw new ProviderError("timeout", 504, "provider_timeout");
     }
     throw new ProviderError("unreachable", 502, "provider_unreachable");
+  }
+
+  // The timeout stays armed while the body is read: a provider that sends
+  // headers then stalls must still fail as provider_timeout, not hang the
+  // request (and its quota reservation) until the server request timeout.
+  let payload;
+  try {
+    payload = await readProviderJson(response);
+  } catch (error) {
+    if (controller.signal.aborted) throw new ProviderError("timeout", 504, "provider_timeout");
+    throw error;
   } finally {
     clearTimeout(timeout);
   }
-
-  const payload = await readProviderJson(response);
 
   if (!response.ok) throw mapProviderStatus(response);
 
@@ -176,7 +186,8 @@ async function readProviderJson(response) {
   let text;
   try {
     text = await readCappedText(response, MAX_PROVIDER_RESPONSE_BYTES);
-  } catch {
+  } catch (error) {
+    if (error?.name === "AbortError") throw error; // caller maps to provider_timeout
     if (response.ok) throw new ProviderError("invalid_response", 502, "provider_invalid_response");
     return {};
   }

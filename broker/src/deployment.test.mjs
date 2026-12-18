@@ -120,3 +120,25 @@ test("a systemd data dir outside StateDirectory is rejected", (t) => {
 test("a broken docs link is rejected", (t) => {
   expectError(t, "README.md", "[`deploy/`](deploy/)", "[`deploy/`](deployment/)", /link target/);
 });
+
+test("a commented env example never masks the active secret value", (t) => {
+  const root = fixture(t);
+  const path = join(root, ".env.example");
+  const content = readFileSync(path, "utf8")
+    .replace(/^AI_PROVIDER_API_KEY=.*$/m, "AI_PROVIDER_API_KEY=realvalue123456789")
+    + "\n# AI_PROVIDER_API_KEY=replace-me\n";
+  writeFileSync(path, content);
+  const { errors } = validateDeployment(root);
+  assert.ok(
+    errors.some((error) => /AI_PROVIDER_API_KEY must hold a placeholder/.test(error)),
+    errors.join(" | "),
+  );
+});
+
+test("duplicate active env entries are rejected", (t) => {
+  const root = fixture(t);
+  const path = join(root, ".env.example");
+  writeFileSync(path, `${readFileSync(path, "utf8")}\nBROKER_PORT=9999\n`);
+  const { errors } = validateDeployment(root);
+  assert.ok(errors.some((error) => /BROKER_PORT is set more than once/.test(error)), errors.join(" | "));
+});

@@ -161,3 +161,42 @@ test("all problems are reported together, not one at a time", () => {
     assert.ok(error.problems.length >= 3, error.message);
   }
 });
+
+test("reserved token ids and duplicate token values are refused", () => {
+  for (const id of ["__proto__", "constructor", "prototype"]) {
+    assertConfigError(
+      productionEnv({ LENSMATE_DEVICE_TOKENS: `${id}:${STRONG_TOKEN}` }),
+      /reserved name/,
+    );
+  }
+  // Same secret under two ids would defeat revoking one of them.
+  assertConfigError(
+    productionEnv({ LENSMATE_DEVICE_TOKENS: `phone1:${STRONG_TOKEN},phone2:${STRONG_TOKEN}` }),
+    /duplicates another token value/,
+  );
+});
+
+test("zero estimated cost with a real provider is refused (spend-cap bypass)", () => {
+  assertConfigError(
+    productionEnv({ BROKER_ESTIMATED_COST_USD: "0" }),
+    /BROKER_ESTIMATED_COST_USD must be greater than 0/,
+  );
+});
+
+test("image cap must fit the body cap once base64-encoded", () => {
+  // 6000 decoded bytes -> 8000 base64 chars, over an 8192 body with overhead.
+  assertConfigError(
+    productionEnv({ BROKER_MAX_BODY_BYTES: "8192", BROKER_MAX_IMAGE_BYTES: "6000" }),
+    /base64-encoded/,
+  );
+  const ok = loadConfig(productionEnv());
+  assert.equal(ok.maxImageBytes, 6_000_000);
+  assert.ok(Math.ceil(ok.maxImageBytes / 3) * 4 + 512 <= ok.maxBodyBytes);
+});
+
+test("surrounding whitespace in token entries is trimmed, not baked in", () => {
+  const config = loadConfig(productionEnv({
+    LENSMATE_DEVICE_TOKENS: `phone1: ${STRONG_TOKEN} `,
+  }));
+  assert.equal(config.tokens.length, 1);
+});

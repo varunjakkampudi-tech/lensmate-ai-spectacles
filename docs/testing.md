@@ -10,12 +10,12 @@ each layer is allowed to claim.
 | --- | --- | --- | --- |
 | Foundation + repo checks | `npm run check:repo` | Required docs exist, product rules present, no secret-shaped strings, formatting hygiene | Behaviour |
 | Software prototype | `node --test prototype/` | Deliberate capture, mute refusal, private-audio fail-closed, encrypted remember/recall/delete in simulation | Camera, mic, speaker, radio, battery, fit |
-| Protocol codec + session crypto | `node --test protocol/` | Framing, bounds, CRC, validation, replay window, chunk reassembly, Ed25519 auth, pairing code, X25519/HKDF AES-GCM seal/open, tamper/replay rejection | Radio behaviour, transport binding, key storage on device |
+| Protocol codec + session crypto | `node --test protocol/` | Framing, bounds, CRC, validation, replay window, chunk reassembly, Ed25519 auth, pairing code, X25519/HKDF AES-GCM seal/open, sealed-media framing, tamper/replay rejection | Radio behaviour, native pairing transport binding, key storage on device |
 | Transit adapter | `node --test mobile/transit/` | Normalization, freshness, proximity, confirm/refuse decisions on synthetic fixtures | Live transit data accuracy |
-| iOS companion core | `swift test` in `mobile/ios/` (Mac only) | Device state machine, mute refusal, audio fail-closed policy | BLE, Keychain, audio routing on a real iPhone |
+| iOS companion core | `swift test` in `mobile/ios/` (Mac only) | Device state machine, mute refusal, audio fail-closed policy | BLE pairing, Keychain, Opus/private-audio routing on a real iPhone (in progress, not yet compiled/device-verified) |
 | Broker | `node --test broker/src/*.test.mjs` | Auth, consent, quota/spend persistence, provider error mapping, headers, log redaction with stub provider; static deployment-artifact consistency (Dockerfile/Compose/systemd/Caddy/nginx vs config/routes, via `broker/scripts/validate-deployment.mjs`) | Real provider behaviour, Docker image build/run, deployed TLS/host hardening |
-| Phone PWA logic | `node --test mobile/` | Device state machine, memory records/search/edit/export shape, bus refusal, claim formatting, broker client errors | Native BLE, OS audio routing, secure key storage |
-| Firmware host tests | `make -C firmware/host-tests` (see firmware README) | State-machine invariants, debounce, battery thresholds on the host compiler | ESP-IDF build, pin behaviour, peripherals, power, heat |
+| Phone PWA | `node --test mobile/prototype-pwa/*.test.mjs` | Device state machine, memory records/search/edit/export/import bounds, bus refusal, claim caps/formatting, broker client consent/JPEG cloud-copy/timeout errors, static accessibility + Theme A contrast, service-worker shell/broker exclusion, real-browser E2E when Chromium is present (skips with a stated reason otherwise) | Native BLE/pairing, OS audio routing, secure key storage, screen-reader speech, real-device Safari/Chrome |
+| Firmware host tests | `make -C firmware/host-tests` (see firmware README) | State-machine invariants, debounce, battery thresholds, sealed media transfer, provisioning, and digit prompt on the host compiler | ESP-IDF build, pin behaviour, peripherals, Opus audio on hardware, power, heat |
 | Physical acceptance | [`acceptance.md`](acceptance.md) | The spectacles actually work for the owner | Anything not recorded with commit, hardware revision, and conditions |
 
 `npm run check` runs the JavaScript layers above (foundation/repo/syntax/protocol checks plus the
@@ -28,7 +28,8 @@ the firmware host tests (`npm run test:firmware`). CI runs the same command on e
 - **No fake green.** Tests must assert behaviour, not implementation echoes. A test that cannot fail
   is deleted or fixed.
 - **Privacy invariants are tests, not comments.** Mute refusal, no phone-speaker fallback, consent
-  requirement, ciphertext-only storage, and log redaction each have a failing-if-broken test.
+  requirement (per-send, consumed on every attempt), the 1280px/JPEG-0.82 cloud-copy contract,
+  ciphertext-only storage, and log redaction each have a failing-if-broken test.
 - **Bounds are tested at the boundary.** Oversize frames, bodies, questions, images, and quotas are
   rejected in tests, including one-over-the-limit cases.
 - **Failure paths are first-class.** Provider timeout/429/5xx, corrupt chunks, replayed sequences,

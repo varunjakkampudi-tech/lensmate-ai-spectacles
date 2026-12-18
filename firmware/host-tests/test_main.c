@@ -32,6 +32,7 @@
 #include "speaker.h"
 #include "state_machine.h"
 #include "storage_none.h"
+#include "test_audio_codec_pairing.h"
 #include "test_boundaries.h"
 #include "test_json_validate.h"
 #include "test_media_transfer.h"
@@ -1412,6 +1413,7 @@ int main(void)
     g_failures += lm_test_boundaries();
     g_failures += lm_test_media_transfer();
     g_failures += lm_test_provisioning();
+    g_failures += lm_test_audio_codec_pairing();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     if (g_failures == 0) {

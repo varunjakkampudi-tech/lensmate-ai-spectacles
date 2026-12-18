@@ -58,6 +58,7 @@ let storageStats = null;
 let memoryCache = []; // decrypted records
 let undecryptable = []; // envelopes that failed to decrypt
 let askAbort = null;
+let photoSelection = 0; // guards async photo prep against out-of-order completion
 let pairingTimer = null;
 let playbackTimer = null;
 let deferredInstall = null;
@@ -81,6 +82,7 @@ const FOCUS_SUCCESSORS = {
   forgetButton: ["pairButton", "statusText"],
   askButton: ["cancelAskButton", "answerHeading", "statusText"],
   cancelAskButton: ["askButton", "statusText"],
+  claimButton: ["cancelAskButton", "statusText"],
   pauseButton: ["resumeButton", "answerHeading", "statusText"],
   resumeButton: ["pauseButton", "answerHeading", "statusText"],
   stopButton: ["answerHeading", "statusText"],
@@ -254,6 +256,7 @@ function renderAnswer() {
   $("stopButton").hidden = !(playback.state === "playing" || playback.state === "paused");
   $("cancelAskButton").hidden = !state.askInFlight;
   $("askButton").disabled = state.askInFlight;
+  $("claimButton").disabled = state.askInFlight;
 }
 
 function renderLog() {
@@ -300,10 +303,14 @@ function syncPlaybackTimer() {
 function dispatchDevice(event, statusMessage) {
   const next = applyDeviceEvent(state, event);
   if (next === state) return;
-  // Losing the link mid-ask aborts the broker request too: fail closed.
-  if (["DISCONNECT", "ERROR", "FORGET"].includes(event.type) && askAbort) {
-    askAbort.abort();
-  }
+  // Losing the link, the private-audio route, or muting mid-ask aborts the
+  // broker request too: fail closed, never finish a send the user just
+  // withdrew the conditions for.
+  const withdrawsAsk =
+    ["DISCONNECT", "ERROR", "FORGET"].includes(event.type) ||
+    (event.type === "SET_PRIVATE_AUDIO" && !event.connected) ||
+    (event.type === "SET_MUTED" && event.muted);
+  if (withdrawsAsk && askAbort) askAbort.abort();
   setState(statusMessage ? { ...next, status: statusMessage } : next);
 }
 
@@ -373,9 +380,24 @@ $("privateAudioToggle").addEventListener("change", (event) => {
 
 $("photoInput").addEventListener("change", async (event) => {
   const [file] = event.target.files;
+  event.target.value = "";
   if (!file) return;
+  // A second selection while the first is still being resized must win:
+  // without this, the slower first photo could overwrite the cloud copy
+  // and the user would consent to sending a photo they no longer see.
+  const selection = ++photoSelection;
+  if (file.type && !file.type.startsWith("image/")) {
+    failWith("That file is not an image. Choose a photo.");
+    return;
+  }
+  if (file.size > 25 * 1024 * 1024) {
+    failWith("That photo is larger than 25 MB. Choose a smaller photo.");
+    return;
+  }
   try {
-    photoDataUrl = await fileToDataUrl(file);
+    const selectedDataUrl = await fileToDataUrl(file);
+    if (selection !== photoSelection) return; // superseded by a newer photo
+    photoDataUrl = selectedDataUrl;
     cloudPhotoDataUrl = "";
     $("photoPreview").src = photoDataUrl;
     $("photoPreview").hidden = false;
@@ -384,6 +406,7 @@ $("photoInput").addEventListener("change", async (event) => {
     // broker gets a resized, re-encoded copy: cheaper paid vision calls and
     // camera metadata (including location) stripped by the re-encode.
     const cloud = await prepareCloudPhoto(file).catch(() => null);
+    if (selection !== photoSelection) return; // superseded while resizing
     cloudPhotoDataUrl = cloud?.dataUrl || "";
     $("photoMeta").textContent = cloud
       ? `Photo ready. Cloud copy prepared at ${cloud.width}x${cloud.height} JPEG (1280px cap); original kept on this device.`
@@ -391,9 +414,9 @@ $("photoInput").addEventListener("change", async (event) => {
     log("ask", cloud ? "Photo selected; cloud copy prepared" : "Photo selected; cloud copy failed");
     setState({ ...state, status: "Photo ready" });
   } catch {
-    failWith("That photo could not be read. Choose a different photo.");
-  } finally {
-    event.target.value = "";
+    if (selection === photoSelection) {
+      failWith("That photo could not be read. Choose a different photo.");
+    }
   }
 });
 
@@ -406,11 +429,17 @@ async function prepareCloudPhoto(file) {
     canvas.height = plan.height;
     const context = canvas.getContext("2d");
     if (!context) return null;
+    // JPEG has no transparency: flatten onto white instead of the default
+    // black, which would hide dark text in a transparent screenshot.
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, plan.width, plan.height);
     context.drawImage(bitmap, 0, 0, plan.width, plan.height);
     const blob = await new Promise((resolve) =>
       canvas.toBlob(resolve, "image/jpeg", CLOUD_IMAGE_JPEG_QUALITY),
     );
-    if (!blob) return null;
+    // toBlob may fall back to PNG where JPEG encoding is unsupported; only
+    // a real JPEG is the agreed cloud copy.
+    if (!blob || blob.type !== "image/jpeg") return null;
     return { dataUrl: await fileToDataUrl(blob), width: plan.width, height: plan.height };
   } finally {
     bitmap.close?.();
@@ -452,6 +481,17 @@ function showBrokerErrors(errors) {
 // Shared broker round-trip. Consent is consumed (unchecked) by the caller
 // after every attempt so each send needs a fresh explicit consent.
 async function brokerAsk(question) {
+  // Consent is consumed on every attempt, including validation failures,
+  // so a fixed form still needs a fresh explicit consent to send.
+  try {
+    return await brokerAskOnce(question);
+  } finally {
+    $("cloudConsent").checked = false;
+  }
+}
+
+async function brokerAskOnce(question) {
+  if (state.askInFlight) return null; // one broker request at a time
   const { url, token } = brokerSettingsFromUi();
   const { errors } = validateBrokerSettings({ url, token });
   if (showBrokerErrors(errors)) return null;
@@ -486,7 +526,6 @@ async function brokerAsk(question) {
     return null;
   } finally {
     askAbort = null;
-    $("cloudConsent").checked = false; // per-send consent consumed
     renderAnswer();
   }
 }
@@ -494,6 +533,15 @@ async function brokerAsk(question) {
 // Text-only claim check through the broker. No photo is sent; consent is
 // consumed by the caller after every attempt, exactly like brokerAsk.
 async function brokerClaimCheck(claim, sources) {
+  try {
+    return await brokerClaimCheckOnce(claim, sources);
+  } finally {
+    $("cloudConsent").checked = false; // per-send consent consumed either way
+  }
+}
+
+async function brokerClaimCheckOnce(claim, sources) {
+  if (state.askInFlight) return null; // one broker request at a time
   const { url, token } = brokerSettingsFromUi();
   const { errors } = validateBrokerSettings({ url, token });
   if (showBrokerErrors(errors)) return null;
@@ -519,13 +567,13 @@ async function brokerClaimCheck(claim, sources) {
     return null;
   } finally {
     askAbort = null;
-    $("cloudConsent").checked = false; // per-send consent consumed
     renderAnswer();
   }
 }
 
 $("askForm").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (state.askInFlight) return;
   clearFieldErrors();
   const question = $("question").value.trim();
   const blocked = askBlockReason(state.device);
@@ -599,6 +647,7 @@ $("busForm").addEventListener("submit", (event) => {
 
 $("claimForm").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (state.askInFlight) return;
   clearFieldErrors();
   const claim = $("claimText").value;
   const sourcesText = $("claimSources").value;
@@ -682,6 +731,7 @@ $("healthButton").addEventListener("click", async () => {
 });
 
 $("lockButton").addEventListener("click", () => {
+  askAbort?.abort(); // locking withdraws the token mid-send too
   $("brokerToken").value = "";
   $("cloudConsent").checked = false;
   $("claimConsent").checked = false;

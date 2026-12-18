@@ -169,3 +169,22 @@ test("no real audio, no capture light feature, no personal names in UI copy", ()
   assert.doesNotMatch(html, /placeholder="e\.g\. [A-Z][a-z]+/);
   assert.match(html, /simulated/i, "simulated boundaries are labelled in the UI");
 });
+
+test("service worker deletes only its own caches and runtime-caches shell only", () => {
+  assert.match(sw, /key\.startsWith\("lensmate-prototype-"\)/);
+  assert.match(sw, /ASSETS\.includes\(relative\)/);
+  assert.match(sw, /CACHE_VERSION = "v5"/, "shipped shell changes bump the cache version");
+});
+
+test("app guards: photo race, one broker request, fail-closed aborts, consent consumed", () => {
+  assert.match(appJs, /photoSelection/, "out-of-order photo prep cannot overwrite the cloud copy");
+  assert.match(appJs, /selection !== photoSelection/);
+  assert.match(appJs, /if \(state\.askInFlight\) return null; \/\/ one broker request at a time/);
+  assert.match(appJs, /SET_PRIVATE_AUDIO.*!event\.connected/s, "private-audio loss aborts an in-flight ask");
+  assert.match(appJs, /SET_MUTED.*event\.muted/s, "muting aborts an in-flight ask");
+  assert.match(appJs, /askAbort\?\.\abort\(\); \/\/ locking withdraws/);
+  assert.match(appJs, /blob\.type !== "image\/jpeg"/, "only a real JPEG is the cloud copy");
+  assert.match(appJs, /CLOUD_IMAGE_JPEG_QUALITY/, "1280px/JPEG 0.82 contract wired in app");
+  assert.match(html, /id="claimButton"/);
+  assert.match(html, /1280px long edge\s*\n?\s*\(quality 0\.82/);
+});
