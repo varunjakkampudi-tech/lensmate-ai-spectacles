@@ -185,7 +185,7 @@ test("no real audio, no capture light feature, no personal names in UI copy", ()
 test("service worker deletes only its own caches and runtime-caches shell only", () => {
   assert.match(sw, /key\.startsWith\("lensmate-prototype-"\)/);
   assert.match(sw, /ASSETS\.includes\(relative\)/);
-  assert.match(sw, /CACHE_VERSION = "v6"/, "shipped shell changes bump the cache version");
+  assert.match(sw, /CACHE_VERSION = "v7"/, "shipped shell changes bump the cache version");
 });
 
 test("app guards: photo race, one broker request, fail-closed aborts, consent consumed", () => {
@@ -199,4 +199,17 @@ test("app guards: photo race, one broker request, fail-closed aborts, consent co
   assert.match(appJs, /CLOUD_IMAGE_JPEG_QUALITY/, "1280px/JPEG 0.82 contract wired in app");
   assert.match(html, /id="claimButton"/);
   assert.match(html, /1280px long edge\s*\n?\s*\(quality 0\.82/);
+});
+
+test("no dead controls: capture is a button, nav state syncs, loader cannot strand", () => {
+  assert.match(html, /<button class="action-tile" id="captureButton" type="button"/, "Capture tile is keyboard-focusable");
+  assert.doesNotMatch(html, /capture="environment"/, "photo picker must allow choosing, not camera-only");
+  assert.match(appJs, /captureButton.*photoInput.*\.click\(\)/s, "Capture opens the photo picker");
+  assert.match(appJs, /syncBottomNav/, "bottom-nav aria-current follows navigation/scroll");
+  assert.match(appJs, /IntersectionObserver/, "bottom-nav aria-current follows scroll position");
+  assert.match(appJs, /finally \{[\s\S]*appLoader/, "loader removed even if memory load fails");
+  assert.match(html, /id="cancelClaimButton"/, "claim check has its own cancel control");
+  for (const id of ["updateButton", "installButton", "exportLogButton", "clearLogButton", "healthButton", "lockButton"]) {
+    assert.match(appJs, new RegExp(id), `#${id} has a handler`);
+  }
 });

@@ -82,7 +82,8 @@ const FOCUS_SUCCESSORS = {
   forgetButton: ["pairButton", "statusText"],
   askButton: ["cancelAskButton", "answerHeading", "statusText"],
   cancelAskButton: ["askButton", "statusText"],
-  claimButton: ["cancelAskButton", "statusText"],
+  claimButton: ["cancelClaimButton", "statusText"],
+  cancelClaimButton: ["claimButton", "statusText"],
   pauseButton: ["resumeButton", "answerHeading", "statusText"],
   resumeButton: ["pauseButton", "answerHeading", "statusText"],
   stopButton: ["answerHeading", "statusText"],
@@ -234,6 +235,12 @@ function renderDevice() {
   const audioToggle = $("privateAudioToggle");
   audioToggle.disabled = device.link !== "paired";
   audioToggle.checked = device.privateAudioConnected;
+  $("muteHint").textContent = device.link === "paired"
+    ? "On the real glasses this switch cuts mic power. Here it refuses questions before capture."
+    : "Pair the glasses first — this switch is disabled until then. On the real glasses it cuts mic power.";
+  $("privateAudioHint").textContent = device.link === "paired"
+    ? "Off means text only. The phone speaker is never used."
+    : "Pair the glasses first — this switch is disabled until then. Off means text only; the phone speaker is never used.";
 }
 
 function renderAnswer() {
@@ -254,6 +261,7 @@ function renderAnswer() {
   $("resumeButton").hidden = playback.state !== "paused";
   $("stopButton").hidden = !(playback.state === "playing" || playback.state === "paused");
   $("cancelAskButton").hidden = !state.askInFlight;
+  $("cancelClaimButton").hidden = !state.askInFlight;
   $("askButton").disabled = state.askInFlight;
   $("claimButton").disabled = state.askInFlight;
 }
@@ -377,6 +385,10 @@ $("privateAudioToggle").addEventListener("change", (event) => {
 
 // --------------------------------------------------------------------- photo
 
+// The Capture quick action is a real button (keyboard-focusable, unlike a
+// label) that opens the same photo picker as the Ask photo box.
+$("captureButton").addEventListener("click", () => $("photoInput").click());
+
 $("photoInput").addEventListener("change", async (event) => {
   const [file] = event.target.files;
   event.target.value = "";
@@ -412,6 +424,10 @@ $("photoInput").addEventListener("change", async (event) => {
       : "Photo ready, but the resized cloud copy could not be prepared, so cloud sending is blocked for this photo. Choose another photo to send to the broker.";
     log("ask", cloud ? "Photo selected; cloud copy prepared" : "Photo selected; cloud copy failed");
     setState({ ...state, status: "Photo ready" });
+    // Wherever the photo was picked from (Capture tile or Ask box), bring
+    // the preview and question into view instead of leaving the user at
+    // the top wondering whether anything happened.
+    $("askSection").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   } catch {
     if (selection === photoSelection) {
       failWith("That photo could not be read. Choose a different photo.");
@@ -604,13 +620,17 @@ $("cancelAskButton").addEventListener("click", () => {
   askAbort?.abort();
   log("ask", "Ask cancelled by user");
 });
+$("cancelClaimButton").addEventListener("click", () => {
+  askAbort?.abort();
+  log("ask", "Claim check cancelled by user");
+});
 
 $("pauseButton").addEventListener("click", () => setState(pausePlayback(state)));
 $("resumeButton").addEventListener("click", () => setState(resumePlayback(state)));
 $("stopButton").addEventListener("click", () => setState(stopPlayback(state)));
 
 $("saveAnswerButton").addEventListener("click", () => {
-  $("memoryTitle").value = "Saved answer";
+  if (!$("memoryTitle").value.trim()) $("memoryTitle").value = "Saved answer";
   $("memoryNote").value = state.answer;
   $("memoryTitle").focus();
   setState({ ...state, status: "Answer copied into Remember this. Add tags, then save." });
@@ -714,6 +734,7 @@ $("healthButton").addEventListener("click", async () => {
     return;
   }
   persistBrokerUrl();
+  $("healthButton").disabled = true;
   const resultEl = $("healthResult");
   showResult(resultEl, "Checking broker health…");
   try {
@@ -726,6 +747,7 @@ $("healthButton").addEventListener("click", async () => {
     resultEl.textContent = `${error instanceof BrokerError ? error.message : "Health check failed."} Recovery: check the URL, confirm the broker is running, then retry.`;
     log("broker", `Health check failed (${kind})`);
   }
+  $("healthButton").disabled = false;
   renderDiagnostics();
 });
 
@@ -873,7 +895,8 @@ function memoryItemElement(record) {
   editButton.dataset.memoryAction = "edit";
   editButton.dataset.memoryId = record.id;
   editButton.addEventListener("click", () => {
-    if (article.querySelector(".memory-edit")) return; // one edit form per memory
+    const existing = article.querySelector(".memory-edit");
+    if (existing) { existing.querySelector("input, textarea")?.focus(); return; } // one edit form per memory
     const form = editFormElement(record, article);
     article.append(form);
     form.querySelector("input, textarea")?.focus(); // focus only works once attached
@@ -948,6 +971,7 @@ function editFormElement(record, article) {
       log("memory", "Memory edited and re-encrypted");
       setState({ ...state, status: "Memory updated and re-encrypted." });
       await refreshMemories();
+      document.querySelector(`[data-memory-action="edit"][data-memory-id="${record.id}"]`)?.focus();
       restoreFocusIfLost();
     } catch {
       failWith("Memory could not be saved. Storage may be full; export or delete memories, then retry.");
@@ -996,7 +1020,8 @@ async function deleteMemory(id, confirmFirst = true) {
 
 function exportMemories(records) {
   if (!records.length) {
-    showErrors([{ message: "There are no memories to export." }]);
+    setState({ ...state, status: "There are no memories to export yet. Save one first." });
+    $("memoryCount").focus();
     return;
   }
   const confirmed = window.confirm(
@@ -1075,7 +1100,8 @@ $("importInput").addEventListener("change", async (event) => {
 $("deleteAllButton").addEventListener("click", async () => {
   const count = loadEnvelopes().length;
   if (!count) {
-    showErrors([{ message: "There are no memories to delete." }]);
+    setState({ ...state, status: "There are no memories to delete." });
+    $("memoryCount").focus();
     return;
   }
   if (!window.confirm(`Delete all ${count} memories permanently? This cannot be undone. Export first if you need them.`)) return;
@@ -1093,11 +1119,14 @@ $("exportLogButton").addEventListener("click", () => {
     buildDiagnosticsExport({ entries: logEntries, brokerHealth, storage: storageStats }),
   );
   log("system", "Redacted diagnostics exported");
+  setState({ ...state, status: "Redacted diagnostics downloaded." });
 });
 
 $("clearLogButton").addEventListener("click", () => {
+  const hadEntries = logEntries.length > 0;
   logEntries = [];
   renderLog();
+  setState({ ...state, status: hadEntries ? "Diagnostics log cleared." : "Diagnostics log is already empty." });
 });
 
 // ------------------------------------------------------ PWA: install/update
@@ -1109,7 +1138,7 @@ window.addEventListener("beforeinstallprompt", (event) => {
 });
 
 $("installButton").addEventListener("click", async () => {
-  if (!deferredInstall) return;
+  if (!deferredInstall) { $("installBanner").hidden = true; setState({ ...state, status: "Install is not available in this browser right now." }); return; }
   deferredInstall.prompt();
   const choice = await deferredInstall.userChoice.catch(() => null);
   log("system", `Install prompt ${choice?.outcome || "dismissed"}`);
@@ -1125,7 +1154,11 @@ function registerServiceWorker() {
       const offerUpdate = (worker) => {
         if (!worker) return;
         $("updateBanner").hidden = false;
-        $("updateButton").onclick = () => worker.postMessage({ type: "SKIP_WAITING" });
+        $("updateButton").onclick = () => {
+          $("updateButton").disabled = true;
+          $("updateButton").textContent = "Updating…";
+          worker.postMessage({ type: "SKIP_WAITING" });
+        };
       };
       if (registration.waiting && navigator.serviceWorker.controller) offerUpdate(registration.waiting);
       registration.addEventListener("updatefound", () => {
@@ -1170,8 +1203,27 @@ window.addEventListener("offline", () => {
 function renderRouteState() {
   const hash = location.hash.slice(1);
   $("routeError").hidden = !hash || Boolean(document.getElementById(hash));
+  syncBottomNav(hash ? `#${hash}` : "#main");
+}
+// The bottom nav must say where the user actually is: sync aria-current
+// from the hash on navigation and from scroll position while browsing.
+function syncBottomNav(href) {
+  document.querySelectorAll(".bottom-nav a").forEach((link) => {
+    if (link.getAttribute("href") === href) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
 }
 window.addEventListener("hashchange", renderRouteState);
+if ("IntersectionObserver" in window) {
+  const navTargets = { main: "#main", askSection: "#askSection", memorySection: "#memorySection", deviceSection: "#deviceSection" };
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) if (entry.isIntersecting) syncBottomNav(navTargets[entry.target.id]);
+    },
+    { rootMargin: "-40% 0px -55% 0px" },
+  );
+  for (const id of Object.keys(navTargets)) { const el = $(id); if (el) observer.observe(el); }
+}
 
 async function init() {
   try {
@@ -1192,8 +1244,16 @@ async function init() {
   registerServiceWorker();
   renderOnlineState();
   renderRouteState();
-  await refreshMemories();
-  document.getElementById("appLoader")?.remove();
+  try {
+    await refreshMemories();
+  } finally {
+    // The loader must never strand the user on a spinner, even if memory
+    // storage fails to load.
+    document.getElementById("appLoader")?.remove();
+  }
 }
 
-init().catch(reportUnexpected);
+init().catch((error) => {
+  document.getElementById("appLoader")?.remove();
+  reportUnexpected(error);
+});

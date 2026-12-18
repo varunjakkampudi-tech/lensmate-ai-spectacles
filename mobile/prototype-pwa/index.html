@@ -31,7 +31,7 @@
           </div>
         </div>
         <a class="icon-button" href="#diagnosticsSection" aria-label="Settings and diagnostics">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4.6a7.5 7.5 0 0 1 3.4 0l.7 2.3a7.6 7.6 0 0 1 2 1.2l2.3-.7a7.5 7.5 0 0 1 1.7 3l-1.7 1.6a7.6 7.6 0 0 1 0 2.4l1.7 1.6a7.5 7.5 0 0 1-1.7 3l-2.3-.7a7.6 7.6 0 0 1-2 1.2l-.7 2.3a7.5 7.5 0 0 1-3.4 0l-.7-2.3a7.6 7.6 0 0 1-2-1.2l-2.3.7a7.5 7.5 0 0 1-1.7-3l1.7-1.6a7.6 7.6 0 0 1 0-2.4L3.6 10.4a7.5 7.5 0 0 1 1.7-3l2.3.7a7.6 7.6 0 0 1 2-1.2z"/><circle cx="12" cy="12" r="3"/></svg>
         </a>
       </header>
       <p class="sim-note">
@@ -66,7 +66,6 @@
               <p class="device-name">LensMate One</p>
               <p class="device-variant">Matte Ink / Deep Teal</p>
               <p class="device-variant">Prototype · simulated link</p>
-              <strong id="statusText" aria-live="polite" tabindex="-1">Ready</strong>
             </div>
             <svg class="glasses-art" viewBox="0 0 220 84" role="img" aria-label="LensMate One spectacles illustration">
               <path d="M8 22h204l-6 8H14z" fill="var(--accent)"/>
@@ -76,6 +75,7 @@
               <rect x="134" y="34" width="60" height="32" rx="9" fill="#3c4542"/>
               <path d="M94 38q16-10 32 0" fill="none" stroke="var(--accent)" stroke-width="6"/>
             </svg>
+            <strong id="statusText" aria-live="polite" tabindex="-1">Ready</strong>
           </div>
           <div class="status-tiles">
             <div class="status-tile">
@@ -108,12 +108,12 @@
               <span class="action-sub">Look &amp; ask anything</span>
               <span class="action-arrow" aria-hidden="true">→</span>
             </a>
-            <label class="action-tile" for="photoInput">
+            <button class="action-tile" id="captureButton" type="button" aria-label="Capture or choose a photo">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v5.5M19.8 7.5 15 10.2M19.8 16.5 15 13.8M12 21v-5.5M4.2 16.5 9 13.8M4.2 7.5 9 10.2"/></svg>
               <span class="action-name">Capture</span>
               <span class="action-sub">Photo on command</span>
               <span class="action-arrow" aria-hidden="true">→</span>
-            </label>
+            </button>
             <a class="action-tile" href="#memorySection">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12V21l-6-4.2L6 21z"/></svg>
               <span class="action-name">Remember</span>
@@ -179,7 +179,7 @@
               <img id="photoPreview" loading="lazy" decoding="async" alt="Photo you selected for this question" hidden />
               <span id="photoPlaceholder">Tap to capture or choose a photo</span>
             </label>
-            <input id="photoInput" type="file" accept="image/*" capture="environment" class="visually-hidden" aria-describedby="photoMeta" />
+            <input id="photoInput" type="file" accept="image/*" class="visually-hidden" aria-describedby="photoMeta" />
             <p id="photoMeta" class="note" aria-live="polite"></p>
 
             <label class="field" for="question">
@@ -292,7 +292,7 @@
             </label>
             <p id="claimConsentError" class="field-error" hidden></p>
 
-            <button id="claimButton" class="primary-inline" type="submit">Check claim</button>
+            <div class="button-row"><button id="claimButton" class="primary-inline" type="submit">Check claim</button><button id="cancelClaimButton" type="button" hidden>Cancel claim check</button></div>
           </form>
           <div id="claimResult" class="result visually-hidden" aria-live="polite"></div>
         </section>
