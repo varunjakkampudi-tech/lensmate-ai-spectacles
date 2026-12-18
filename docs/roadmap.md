@@ -1,10 +1,18 @@
 # Roadmap
 
-Current checkpoint: **61% deployment-ready** (100% = ready for deployment).
-Theme A — Swiss instrument is applied across the PWA. Sealed media transfer,
-provisioning, and the digit prompt are done (firmware/host-tested); Opus
-audio, native pairing, and the iOS companion are in progress. No physical
-glasses yet; hardware purchase remains deferred until the delivered total is
+Current checkpoint: **70% deployment-ready** (100% = ready for deployment).
+Theme A — Swiss instrument is applied across the PWA and iOS structure.
+Internal software/firmware structure is complete without hardware: all six
+gaps in `docs/internal-audit-2026-12-18.md` are structure-closed (pairing
+confirmation sender, media caps on the wire, iOS capture/TTS/route/store/
+background-BLE structure, persisted pairing failure count, compile-guarded
+libopus adapter, broker container simulation). Verified 2026-12-18:
+`npm run check` 344/344 tests pass; firmware host tests pass (protocol-layer
+1494 checks, crypto vectors 104 checks; libsodium/libopus glue skipped where
+headers are absent). The remaining 30% is external/physical: hardware
+purchase and bench assembly, Mac/iOS compile and device proof, broker HTTPS
+deployment, live transit data, and physical acceptance. No physical glasses
+yet; hardware purchase remains deferred until the delivered total is
 confirmed and payment approved.
 
 ## Phase 0 — Foundation
@@ -27,7 +35,7 @@ confirmed and payment approved.
 - [x] Protocol codec: framing, validation, replay window, chunk reassembly.
 - [x] Pairing/session crypto host implementation: Ed25519 identity/auth, pairing code, X25519/HKDF AES-256-GCM sessions; protocol v2 wired into firmware and iOS authenticator structure (radio→codec→JSON validation→mutual auth→sealed session; bench/device proof pending).
 - [x] Sealed media transfer, provisioning, and digit prompt (firmware + host tests; bench/device proof pending).
-- [ ] Opus audio path and native pairing integration (in progress).
+- [x] Opus audio path structure (compile-guarded libopus adapter, disabled by default) and native pairing structure; bench/device proof pending hardware.
 - [ ] Return a private spoken answer through the glasses speaker.
 - [ ] Prove disconnect cannot leak audio to the phone speaker.
 - [ ] Prove “remember this” survives restart and can be recalled and deleted.
@@ -41,7 +49,7 @@ confirmed and payment approved.
 - [x] Sign/page reading verified once against real OpenRouter; uncertainty handling in prompt and flows.
 - [x] Bus refusal logic, provider-agnostic transit adapter with synthetic fixtures, and claim check against owner-supplied cited sources; live transit data source still pending.
 - [x] iOS-first native companion structure: core state machine, audio fail-closed policy, BLE boundary, Keychain store, session authenticator.
-- [ ] iOS companion compiled and device-verified, with native pairing and Opus audio wired end to end (in progress).
+- [ ] iOS companion compiled and device-verified on a Mac/device, with native pairing and Opus audio proven end to end on hardware.
 - [x] Broker operations: quota backup/restore tooling, load/chaos tests, observability/runbook docs.
 
 ## Phase 3 — Wearable spectacles
