@@ -15,9 +15,14 @@ prototype behaviour is unchanged: no current data, always a refusal.
 ## Files
 
 - `transit.mjs` — the adapter (pure functions, no I/O).
-- `transit.test.mjs` — tests. Every fixture is **synthetic** (invented
-  routes, stops, and coordinates, each record labelled `synthetic: true`);
-  nothing in the tests describes a real service.
+- `live-data.mjs` — the live-data source structure around an **injected**
+  fetcher (see below). It contains no URL, no credentials, and no reference
+  to global `fetch`; the only I/O it can cause is calling the function the
+  caller injected.
+- `transit.test.mjs`, `live-data.test.mjs` — tests. Every fixture is
+  **synthetic** (invented routes, stops, and coordinates, each record
+  labelled `synthetic: true`) and every fetcher is an in-memory fake;
+  nothing in the tests describes a real service or touches the network.
 
 ## API
 
@@ -161,6 +166,81 @@ is exactly one of:
 so and `dataProvenance` is `"synthetic"`, so fixture data can never be
 presented as live.
 
+## Live-data source (`live-data.mjs`)
+
+The structure a real provider plugs into, without any provider being
+connected yet. A provider is a descriptor with one required function; the
+fetcher owns the provider's URL, auth, and (for GTFS-realtime) protobuf
+decoding, and returns plain objects:
+
+```js
+import { defineTransitProvider, createLiveTransitSource } from "./live-data.mjs";
+
+const provider = defineTransitProvider({
+  id: "example-provider", // label only, not a credential
+  synthetic: false, // true for fixture/demo sources
+  // request: { routeId, stopId, directionId } (any may be null)
+  // context: { signal, etag, providerId }
+  fetchRealtime: async (request, { signal, etag }) => { /* caller code */ },
+  // fetchStatic: optional, reserved; static data never confirms alone
+});
+const source = createLiveTransitSource({ provider });
+const result = await source.evaluateConfirmation({ /* same input as
+  evaluateTransitConfirmation, minus realtimeRecords */ });
+// result adds: providerError, degraded, snapshot { status, fromCache,
+//   notModified, fetchedAtMs, feedTimestampMs, recordCount,
+//   reliableForConfirmation }
+```
+
+A bare `fetcher` plus `providerId`/`synthetic` labels works instead of a
+descriptor. With **neither**, the source still constructs and every
+evaluation refuses as `provider_not_configured` — that is the current
+production state.
+
+Accepted payloads: an array of records, `{ records, feedTimestamp, etag }`,
+or decoded GTFS-realtime JSON (`{ header: { timestamp, incrementality },
+entity: [...] }`), or `{ notModified: true }` in answer to a passed-through
+etag. `DIFFERENTIAL` feeds are rejected as `invalid_payload`: treating a
+partial update as a full snapshot could confirm from replaced data.
+
+### Caching and staleness
+
+- Snapshots are cached per normalized `{routeId, stopId, directionId}` key
+  (default TTL 30 s, max 32 entries, oldest evicted) purely to suppress
+  duplicate polls. The TTL never extends the 5-minute freshness limit, and
+  concurrent calls for one key share a single fetch.
+- **Fetch time is never used as a data timestamp.** A record without a
+  timestamp stays unconfirmable unless the feed header carries one, in
+  which case the record inherits it (`timestampSource: "feed_header"`).
+- An etag `304`/`notModified` revalidates the cached copy without making
+  the data younger; once the data itself is stale it refuses, 304 or not.
+- A feed older than the one already cached for that key is rejected as
+  `out_of_order` and does not replace the cache. Invalid payloads likewise
+  never overwrite a good entry. Cached records are frozen.
+
+### Errors and fail-closed behaviour
+
+Fetcher failures are classified into a fixed taxonomy —
+`not_configured`, `network`, `timeout`, `http`, `unauthorized`,
+`rate_limited`, `invalid_payload`, `out_of_order`, `aborted`, `unknown` —
+each with `retryable`, HTTP `status` when known, `retryAfterMs` when the
+provider supplied one, and a fixed sanitized message (provider error text,
+which can contain URLs or keys, is never echoed). Rate limits start a
+cooldown (the provider's retry-after, else 60 s) during which the fetcher
+is not called again. Fetches time out (default 10 s) even if the fetcher
+ignores its abort signal, and a late result is discarded.
+
+Confirmation is impossible unless the snapshot is reliable **and** the
+evaluator confirms from its records. By default a fetch error refuses and
+the snapshot carries no records, so even a caller ignoring `status` cannot
+confirm from it. The one opt-in exception, `allowStaleIfError: true`,
+serves the cached copy after an error only while its records are still
+inside the freshness limit, and marks the result `degraded`. A stale/future
+feed header, mixed synthetic/provider records, or records labelled for a
+different provider refuse as `stale`/`conflict` even if an individual record
+would pass. A source declared `synthetic` labels every record synthetic, so
+fixture data can never be presented as live.
+
 ## Limitations
 
 - Vehicle position is normalized but not used for confirmation; stop
@@ -171,9 +251,14 @@ presented as live.
   integration concern, not something this module can detect.
 - No service-day/calendar logic: static records are context only, so
   whether a trip runs today is the provider's responsibility.
+- `live-data.mjs` is structure only: no real provider, endpoint, credential
+  handling, or GTFS-realtime protobuf decoding exists yet. Wiring one up is
+  a separate, explicitly approved step; until then the source is
+  unconfigured and always refuses. Out-of-order protection is per cache
+  key, so the same feed fetched under different keys is not cross-checked.
 
 ## Tests
 
 ```sh
-node --test mobile/transit/transit.test.mjs
+node --test mobile/transit/transit.test.mjs mobile/transit/live-data.test.mjs
 ```

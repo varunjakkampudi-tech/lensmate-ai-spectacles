@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml)
 ![Status](https://img.shields.io/badge/status-software%20foundation%20complete-blue)
-![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-61%25-orange)
+![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-63%25-orange)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
 Wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something matters, say “remember this” and ask for the photo or note later.
@@ -71,7 +71,7 @@ flowchart TD
 
 ## Verified status
 
-**Deployment readiness: 61%.** Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
+**Deployment readiness: 63%.** Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
 
 | Area | Status |
 | --- | --- |
@@ -80,7 +80,7 @@ flowchart TD
 | AI broker | Implemented, hardened, ops tooling, TLS runbook, local mock dry-run + static deployment-artifact validation verified, config/auth/quota/provider fail-closed defects fixed; container build not yet verified |
 | Real OpenRouter vision answer | Verified with `openai/gpt-4o-mini` |
 | Phone companion | PWA real-browser E2E/a11y tested; iOS session authenticator + CoreBluetooth + sealed media ingestion/encrypted memory store structure + transit adapter; Swift not compiled/device-verified |
-| Firmware | ESP-IDF compile verified in CI incl. libsodium; protocol layer + request/media payload assembly (sealed ask/photo, whole-verified private answer playback), identity provisioning, digit-prompt gate, Opus codec structure (fail-closed, PCM/WAV fallback, no vendored codec) and pairing gesture/digit-asset pipeline wired fail-closed; not flashed or device-proven |
+| Firmware | ESP-IDF compile verified in CI incl. libsodium; protocol layer + request/media payload assembly (sealed ask/photo, whole-verified private answer playback), identity provisioning, digit-prompt gate, Opus codec structure (fail-closed, PCM/WAV fallback, no vendored codec) and pairing gesture/digit-asset pipeline and pairing-flow coordinator wired in app_main fail-closed (no digit assets or phone-confirmation signal yet, so pairing cannot complete); not flashed or device-proven |
 | Physical spectacles | Not built yet |
 | Broker deployment | Not deployed yet |
 | Native companion | iOS Swift package scaffold; not compiled/device-verified yet |
@@ -88,8 +88,8 @@ flowchart TD
 
 Verification at the current software milestone:
 
-- 263/263 JavaScript tests pass (protocol v2 wire, broker ops, transit, PWA E2E/a11y included).
-- Firmware host suite passes: 7,139 main checks, 380 protocol, 35,214 JSON-validation (35,000 fuzz), 206 boundary, 248 media-transfer, 209 provisioning/digit-prompt, 191 audio-codec/pairing-gesture/digit-assets, 104 crypto-vector and 1,024 protocol-layer checks, 0 failures.
+- 295/295 JavaScript tests pass (protocol v2 wire, broker ops, transit incl. live-data boundary, PWA E2E/a11y, and simulated end-to-end sealed ask flow included).
+- Firmware host suite passes: 7,139 main checks, 380 protocol, 35,214 JSON-validation (35,000 fuzz), 206 boundary, 248 media-transfer, 209 provisioning/digit-prompt, 191 audio-codec/pairing-gesture/digit-assets, 76 pairing-flow wiring, 104 crypto-vector and 1,024 protocol-layer checks, 0 failures.
 - Repository secret/format, syntax and protocol-drift checks pass.
 - GitHub CI software, firmware host and ESP-IDF compile jobs pass (required checks on `main`).
 

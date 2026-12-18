@@ -25,6 +25,19 @@ Pin plan source: [`../hardware/bom.md`](../hardware/bom.md).
   behaviour. Camera/PDM-mic/LED GPIO numbers are now verified against
   Seeed's official wiki (below), but that is paper verification of the
   pin table, not proof on a physical board.
+- **App-main wiring for codec/pairing boundaries (fail-closed).**
+  `app_main.c` wires the Opus boundary (`lm_audio_codec`) for
+  lifecycle/gating in explicit PCM mode matching the WAV media path
+  (no Opus component integrated, no silent downgrade), and pairing
+  through `lm_pairing_flow` (physical gesture -> policy + protocol
+  windows + pairing advertising -> private digit player ->
+  dual-confirmation gate -> peer pinning on session-ready). Pairing
+  still cannot complete: no recorded digit assets exist, so the
+  player never arms and a completed gesture is refused before any
+  window opens; no protocol signal carries phone-side confirmation
+  yet, so the glasses button alone cannot open the auth gate.
+  Sequencing is host-tested with fake ops (`test_pairing_flow.c`);
+  `app_main.c` itself is ESP-IDF glue, not host-run.
 - **Protocol v2 codec + session crypto boundary implemented, transport
   not.** `lm_codec` (framing, CRC, bounds, version-in-context/downgrade
   rejection, replay window, streaming decoder, resume bitmaps) and

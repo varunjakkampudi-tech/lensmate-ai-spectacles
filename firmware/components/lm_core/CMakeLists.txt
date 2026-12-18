@@ -23,6 +23,7 @@ idf_component_register(
         "src/lm_provisioning.c"
         "src/lm_protocol.c"
         "src/lm_pairing.c"
+        "src/lm_pairing_flow.c"
         "src/lm_pairing_gesture.c"
         "src/lm_ed25519_sodium.c"
         "src/lm_identity_store.c"

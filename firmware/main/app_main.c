@@ -13,11 +13,21 @@
  * (lm_media_transfer.c) is wired: ask = control_event + WAV question
  * audio + JPEG photo as sealed media_metadata/media_chunk transfers,
  * standalone photo likewise, and inbound answer audio is verified
- * whole (SHA-256) before private glasses playback. Opus is not
- * integrated yet (WAV/PCM fallback, docs/audio-pipeline.md), video
- * still fails closed, and first-pairing confirmation routes through
- * the digit-prompt gate but still refuses until the physical window
- * gesture and recorded digit assets exist (pairing-ux.md). Identity
+ * whole (SHA-256) before private glasses playback. The Opus
+ * boundary (lm_audio_codec.h) is wired for lifecycle/gating only:
+ * no Opus component is integrated, so the codec is explicitly
+ * initialised as the PCM fallback that matches the WAV media path
+ * (never a silent downgrade of a negotiated Opus format -- none is
+ * negotiated), mute/disconnect reset it, and ask/answer refuse if
+ * it is not ready in PCM mode. Video still fails closed. Pairing
+ * is wired through lm_pairing_flow (physical gesture -> policy +
+ * protocol windows + pairing advertising -> private digit player
+ * -> dual-confirmation gate), but still cannot complete: no
+ * recorded digit assets exist, so the player never arms and a
+ * completed gesture is refused before any window opens; and no
+ * protocol signal carries the phone-side confirmation yet, so the
+ * glasses button alone can never open the auth gate
+ * (docs/pairing-ux.md D1-D5 still pending). Identity
  * provisioning (lm_provisioning.h) probes at boot and generates
  * on-device only when storage is lawful. Identity storage boundary:
  * lm_identity_store.h + docs/identity-key-storage.md; on the current
@@ -50,11 +60,14 @@
 #include "button.h"
 #include "camera.h"
 #include "lm_app.h"
+#include "lm_audio_codec.h"
 #include "lm_audio_task.h"
 #include "lm_capture_pipeline.h"
+#include "lm_digit_assets.h"
 #include "lm_digit_prompt.h"
 #include "lm_identity_store.h"
 #include "lm_media_transfer.h"
+#include "lm_pairing_flow.h"
 #include "lm_provisioning.h"
 #include "lm_protocol.h"
 #include "lm_session_crypto.h"
@@ -74,7 +87,19 @@ static bool s_has_local_identity = false;
 static bool s_has_paired_peer = false;
 static bool s_video_started = false;
 static lm_provisioning_t s_provisioning;
-static lm_digit_prompt_t s_digit_prompt;
+/* Pairing wiring (lm_pairing_flow.h): coordinator + its own button
+ * classifier + digit player. The classifier duplicates lm_app's:
+ * lm_app owns its button events, so a pairing press also reaches
+ * the capture state machine, where disconnected presses only ever
+ * produce refusals (no capture without a session). TODO: single
+ * button-event ownership in lm_app before bench. */
+static lm_pairing_flow_t s_pairing_flow;
+static lm_button_t s_pairing_button;
+static lm_digit_assets_player_t s_digit_player;
+static bool s_digit_player_ready = false;
+static bool s_digit_playback_active = false;
+/* Transport codec boundary (lm_audio_codec.h), explicit PCM mode. */
+static lm_audio_codec_t s_codec;
 static lm_protocol_t s_protocol;
 static bool s_protocol_ready = false;
 static uint8_t s_local_public[32];
@@ -86,6 +111,11 @@ static volatile bool s_radio_link_down = false;
 static volatile bool s_radio_transport_error = false;
 /* Latched by the protocol event callback (radio context); consumed
  * by the poll loop so lm_app dispatch never runs reentrantly there. */
+static volatile bool s_pending_pairing_confirmation = false;
+static char s_pending_pairing_code[9]; /* code-equivalent: never log */
+static volatile bool s_pending_session_ready = false;
+static volatile bool s_pending_new_pairing = false;
+static uint8_t s_new_pairing_peer_public[32];
 static volatile bool s_pending_send_done = false;
 static volatile bool s_pending_answer_start = false;
 static volatile bool s_pending_cancel = false;
@@ -116,6 +146,53 @@ static uint32_t s_ask_session_id = 0;
 static uint32_t now_ms(void)
 {
     return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+/* ------------------------------------------------------ codec wiring */
+
+/* True only in the explicit PCM mode the WAV media path speaks. If a
+ * future Opus component is opted in, media negotiation must change
+ * in the same slice; until then an Opus-ready codec would be a
+ * format lie, so ask/answer gate on PCM exactly. */
+static bool codec_ready_for_wav(void)
+{
+    return s_codec.ready && s_codec.kind == LM_AUDIO_CODEC_KIND_PCM_S16LE;
+}
+
+static void init_codec(bool log_selection)
+{
+    if (!log_selection) {
+        /* Disconnect reset: selection already logged at boot. */
+    } else if (lm_audio_codec_opus_component_available()) {
+        /* A component appeared without the media-path change above:
+         * still select PCM explicitly rather than pretend Opus. */
+        ESP_LOGW(TAG, "Opus component present but media path is WAV; "
+                      "selecting explicit PCM fallback");
+    } else {
+        ESP_LOGI(TAG, "Opus component unavailable; explicit PCM/WAV "
+                      "fallback selected (no Opus negotiated)");
+    }
+    lm_audio_codec_params_t params;
+    memset(&params, 0, sizeof(params));
+    params.kind = LM_AUDIO_CODEC_KIND_PCM_S16LE;
+    params.config = lm_audio_codec_default_config();
+    params.ops = NULL; /* built-in PCM; Opus would need opt-in + ops */
+    params.opus_component_opted_in = false;
+    lm_err_t err = lm_audio_codec_init(&s_codec, &params);
+    /* Boot = muted until the poll loop's first real sense read. */
+    lm_audio_codec_set_muted(&s_codec, true);
+    if (err != LM_OK) {
+        ESP_LOGE(TAG, "codec init failed (%d); ask/answer will refuse",
+                 (int)err);
+    }
+}
+
+/* Disconnect: codec state never crosses sessions (lm_audio_codec.h).
+ * Re-init the explicit PCM fallback fresh for the next session. */
+static void reset_codec_after_disconnect(void)
+{
+    lm_audio_codec_on_disconnect(&s_codec);
+    init_codec(false);
 }
 
 /* ------------------------------------------------------- radio latch */
@@ -277,11 +354,244 @@ static void init_media(void)
              (int)s_answer_ready);
 }
 
+/* ----------------------------------------------------- pairing wiring */
+
+/* No recorded digit assets exist yet (docs/pairing-ux.md): the
+ * manifest is empty, validation refuses, the player never arms, and
+ * lm_pairing_flow refuses a completed gesture before any window
+ * opens. The asset slice replaces this one manifest with the
+ * build-embedded recordings + digests; nothing else changes. */
+static const lm_digit_assets_manifest_t k_digit_manifest = {
+    .version = LM_DIGIT_ASSETS_MANIFEST_VERSION,
+    .count = 0,
+    .entries = NULL,
+};
+
+/* Route is the private glasses speaker only while a digit prompt is
+ * actually playing through it. There is no phone-speaker value to
+ * fall back to; any other state refuses in the player. */
+static lm_audio_route_t digit_route(void *ctx)
+{
+    (void)ctx;
+    return s_digit_playback_active ? LM_AUDIO_ROUTE_GLASSES_PRIVATE
+                                   : LM_AUDIO_ROUTE_NONE;
+}
+
+/* Drain one buffered prompt frame to the glasses speaker. Speaker
+ * write pacing/blocking on the shared I2S bus is TODO(bench); this
+ * runs in the poll loop, never in the radio callback. */
+static lm_err_t digit_drain_one(void)
+{
+    int16_t frame[LM_AUDIO_FRAME_SAMPLES];
+    if (!lm_audio_task_playback_pop(&s_audio, frame)) {
+        lm_secure_zero(frame, sizeof(frame));
+        return LM_ERR_HW;
+    }
+    size_t written = 0;
+    lm_err_t err = lm_speaker_write(frame, LM_AUDIO_FRAME_SAMPLES, &written);
+    lm_secure_zero(frame, sizeof(frame));
+    return (err == LM_OK && written == LM_AUDIO_FRAME_SAMPLES) ? LM_OK
+                                                               : LM_ERR_HW;
+}
+
+static lm_err_t digit_enqueue_frame(
+    void *ctx, const int16_t frame[LM_AUDIO_FRAME_SAMPLES])
+{
+    (void)ctx;
+    /* The playback ring (500 ms) is smaller than a digit asset can
+     * be: apply backpressure by draining to the speaker instead of
+     * overwriting or truncating the spoken code. */
+    for (int i = 0; i < 64; i++) {
+        lm_err_t err = lm_audio_task_playback_enqueue(&s_audio, frame);
+        if (err == LM_OK) {
+            return LM_OK;
+        }
+        if (s_audio.state != LM_AUDIO_TASK_PLAYING &&
+            s_audio.state != LM_AUDIO_TASK_DRAINING_PLAYBACK) {
+            return err;
+        }
+        err = digit_drain_one();
+        if (err != LM_OK) {
+            return err;
+        }
+    }
+    return LM_ERR_HW;
+}
+
+static lm_err_t digit_pause(void *ctx, uint16_t pause_ms)
+{
+    (void)ctx;
+    /* Honour pacing only after the digit actually played out. */
+    while (lm_audio_ring_available_frames(&s_audio.playback_ring) > 0) {
+        lm_err_t err = digit_drain_one();
+        if (err != LM_OK) {
+            return err;
+        }
+    }
+    if (pause_ms > 0) {
+        vTaskDelay(pdMS_TO_TICKS(pause_ms));
+    }
+    return LM_OK;
+}
+
+/* lm_pairing_flow play_digits op: LOCAL_PROMPT playback under the
+ * pairing grant, private route only. Synchronous in the poll loop;
+ * mute does not gate it (speaker, not mic), disconnect aborts via
+ * lm_pairing_flow_abort once the poll loop resumes. */
+static lm_err_t pairing_play_digits(void *ctx, lm_digit_prompt_t *prompt,
+                                    uint32_t now)
+{
+    (void)ctx;
+    if (!s_digit_player_ready ||
+        lm_digit_prompt_state(prompt) != LM_PAIRING_AWAITING_CONFIRM) {
+        return LM_ERR_NOT_SUPPORTED; /* no live attempt, no speech */
+    }
+    if (s_audio.state != LM_AUDIO_TASK_IDLE) {
+        return LM_ERR_INVALID; /* half-duplex busy: fail closed */
+    }
+    lm_err_t err = lm_audio_task_start_playback(
+        &s_audio, LM_AUDIO_PLAYBACK_LOCAL_PROMPT,
+        LM_AUDIO_ROUTE_GLASSES_PRIVATE, true);
+    if (err != LM_OK) {
+        return err;
+    }
+    err = lm_speaker_start();
+    if (err != LM_OK) {
+        lm_audio_task_stop_all(&s_audio);
+        return err;
+    }
+    s_digit_playback_active = true;
+    uint32_t actions = 0;
+    err = lm_digit_prompt_play(prompt, LM_AUDIO_ROUTE_GLASSES_PRIVATE,
+                               lm_digit_assets_player_sink, &s_digit_player,
+                               now, &actions);
+    if (err == LM_OK) {
+        /* Play out the final digit before returning: delivered_once
+         * is already set by the prompt layer, so a drain failure
+         * here must still abort the attempt (flow does, on error)
+         * before any button confirmation is sampled. */
+        if (lm_audio_task_finish_playback(&s_audio) == LM_OK) {
+            for (int i = 0; i < 128 &&
+                            s_audio.state != LM_AUDIO_TASK_IDLE;
+                 i++) {
+                if (digit_drain_one() != LM_OK) {
+                    err = LM_ERR_HW;
+                    break;
+                }
+            }
+        }
+    }
+    s_digit_playback_active = false;
+    lm_speaker_stop();
+    if (err != LM_OK) {
+        lm_audio_task_stop_all(&s_audio); /* zeroizes prompt frames */
+    }
+    return err;
+}
+
+static lm_err_t pairing_open_protocol_window(void *ctx, uint32_t now,
+                                             uint32_t duration_ms)
+{
+    (void)ctx;
+    if (!s_protocol_ready) {
+        return LM_ERR_DISCONNECTED;
+    }
+    return lm_protocol_open_pairing_window(&s_protocol, now, duration_ms);
+}
+
+static void pairing_close_protocol_window(void *ctx)
+{
+    (void)ctx;
+    if (s_protocol_ready) {
+        lm_protocol_close_pairing_window(&s_protocol);
+    }
+}
+
+static lm_err_t pairing_set_advertising(void *ctx, bool pairing_window)
+{
+    (void)ctx;
+    return lm_radio_set_advertising(pairing_window
+                                        ? LM_RADIO_ADV_PAIRING_WINDOW
+                                        : LM_RADIO_ADV_BONDED_IDLE);
+}
+
+static lm_err_t pairing_confirm_protocol(void *ctx, bool accept,
+                                         uint32_t now)
+{
+    (void)ctx;
+    if (!s_protocol_ready) {
+        return LM_ERR_DISCONNECTED;
+    }
+    return lm_protocol_confirm_pairing(&s_protocol, accept, now);
+}
+
+static void pairing_stop_speech(void *ctx)
+{
+    (void)ctx;
+    if (s_digit_playback_active ||
+        ((s_audio.state == LM_AUDIO_TASK_PLAYING ||
+          s_audio.state == LM_AUDIO_TASK_DRAINING_PLAYBACK) &&
+         s_audio.playback_kind == LM_AUDIO_PLAYBACK_LOCAL_PROMPT)) {
+        s_digit_playback_active = false;
+        lm_audio_task_stop_all(&s_audio);
+        lm_speaker_stop(); /* glasses amp only; no fallback speaker */
+    }
+}
+
+static void pairing_delete_bond(void *ctx)
+{
+    (void)ctx;
+    /* Deletes all BLE bonds (radio.h): the bond just created must
+     * not survive a failed confirmation. TODO(bench): per-bond
+     * deletion so a re-pair abort cannot drop an existing bond. */
+    if (lm_radio_forget_bonds() != LM_OK) {
+        ESP_LOGW(TAG, "pairing bond deletion failed");
+    }
+}
+
+static void pairing_disconnect(void *ctx)
+{
+    (void)ctx;
+    lm_radio_disconnect();
+}
+
+static void init_pairing_wiring(void)
+{
+    lm_button_init(&s_pairing_button);
+    lm_pairing_flow_ops_t ops;
+    memset(&ops, 0, sizeof(ops));
+    ops.ctx = NULL;
+    ops.open_protocol_window = pairing_open_protocol_window;
+    ops.close_protocol_window = pairing_close_protocol_window;
+    ops.set_advertising_pairing = pairing_set_advertising;
+    ops.confirm_protocol = pairing_confirm_protocol;
+    ops.play_digits = pairing_play_digits;
+    ops.stop_speech = pairing_stop_speech;
+    ops.delete_bond = pairing_delete_bond;
+    ops.disconnect = pairing_disconnect;
+    /* D1 recommended default, still pending owner approval
+     * (docs/pairing-ux.md); coding it does not approve it. */
+    lm_pairing_flow_init(&s_pairing_flow, &ops,
+                         LM_PAIRING_GESTURE_KIND_EXTRA_LONG);
+    lm_err_t err = lm_digit_assets_player_init(
+        &s_digit_player, &k_digit_manifest, media_sha256, NULL, digit_route,
+        digit_enqueue_frame, digit_pause, NULL);
+    s_digit_player_ready = err == LM_OK;
+    if (!s_digit_player_ready) {
+        ESP_LOGW(TAG, "digit player not armed (%d): no recorded assets; "
+                      "pairing gesture will refuse", (int)err);
+    }
+}
+
 /* --------------------------------------------------------- app ops */
 
 static lm_err_t op_mic_start(void *ctx, bool muted)
 {
     (void)ctx;
+    if (!codec_ready_for_wav()) {
+        return LM_ERR_NOT_SUPPORTED; /* codec boundary unready */
+    }
+    lm_audio_codec_set_muted(&s_codec, muted);
     /* Audio-task capture boundary first (muted/disconnected/busy
      * refusals, priming discard), then the mic itself, which also
      * refuses independently when muted; the physical switch cutting
@@ -320,6 +630,9 @@ static lm_err_t op_mic_stop(void *ctx)
 static lm_err_t op_speaker_start(void *ctx)
 {
     (void)ctx;
+    if (!codec_ready_for_wav()) {
+        return LM_ERR_NOT_SUPPORTED; /* answer decode boundary unready */
+    }
     return lm_speaker_start();
 }
 
@@ -417,8 +730,9 @@ static lm_err_t op_video_stop(void *ctx)
 static lm_err_t op_send_request(void *ctx)
 {
     (void)ctx;
-    if (!s_sender_ready || s_question_scratch == NULL ||
-        !s_capture_config_valid || s_jpeg_len == 0) {
+    if (!codec_ready_for_wav() || !s_sender_ready ||
+        s_question_scratch == NULL || !s_capture_config_valid ||
+        s_jpeg_len == 0) {
         discard_all_media();
         return LM_ERR_NOT_SUPPORTED; /* media path unready: fail closed */
     }
@@ -560,7 +874,6 @@ static void init_identity_store(void)
         return;
     }
     s_identity_store_ready = true;
-    lm_digit_prompt_init(&s_digit_prompt);
     lm_provisioning_init(&s_provisioning);
     lm_err_t err = lm_provisioning_probe(&s_provisioning, &s_identity_store);
     if (err == LM_OK &&
@@ -641,48 +954,34 @@ static bool payload_contains(const uint8_t *payload, size_t len,
     return false;
 }
 
-/* No recorded digit assets yet: the sink refuses, which aborts the
- * attempt fail-closed (lm_digit_prompt.h). TODO(bench): enqueue
- * recorded digits into lm_audio_task LOCAL_PROMPT playback. */
-static lm_err_t digit_prompt_sink(void *ctx,
-                                  const lm_digit_prompt_token_t *token)
-{
-    (void)ctx;
-    (void)token;
-    return LM_ERR_NOT_SUPPORTED;
-}
-
+/* Protocol events arrive in radio context: latch only. Pairing
+ * confirmation (digit playback, bond deletion, identity pinning)
+ * runs in the poll loop via consume_pending_events, which owns
+ * lm_pairing_flow and the speaker. Never log the pairing code. */
 static void on_protocol_event(void *ctx, const lm_protocol_event_t *event)
 {
     (void)ctx;
     switch (event->type) {
-    case LM_PROTOCOL_EVENT_PAIRING_CONFIRMATION_REQUIRED: {
-        /* Route through the digit-prompt gate (lm_digit_prompt.h):
-         * confirmation is possible only after the code is spoken on
-         * the private glasses route and both sides confirm. The
-         * physical window gesture and recorded digit assets are not
-         * wired yet (owner decisions, docs/pairing-ux.md), so the
-         * attempt refuses and pairing fails closed. Never log the
-         * code. */
-        uint32_t actions = 0;
-        lm_err_t perr = lm_digit_prompt_begin_attempt(
-            &s_digit_prompt, event->pairing_code, now_ms(), &actions);
-        if (perr == LM_OK) {
-            perr = lm_digit_prompt_play(
-                &s_digit_prompt, LM_AUDIO_ROUTE_GLASSES_PRIVATE,
-                digit_prompt_sink, NULL, now_ms(), &actions);
-        }
-        if (perr != LM_OK || !lm_digit_prompt_auth_gate_open(&s_digit_prompt)) {
-            ESP_LOGW(TAG, "pairing refused: digit prompt unavailable (%d)",
-                     (int)perr);
-            lm_digit_prompt_abort(&s_digit_prompt, now_ms());
-            lm_protocol_confirm_pairing(&s_protocol, false, now_ms());
-        }
+    case LM_PROTOCOL_EVENT_PAIRING_WINDOW_OPENED:
+        ESP_LOGI(TAG, "pairing window opened");
         break;
-    }
+    case LM_PROTOCOL_EVENT_PAIRING_WINDOW_CLOSED:
+        ESP_LOGI(TAG, "pairing window closed");
+        break;
+    case LM_PROTOCOL_EVENT_PAIRING_CONFIRMATION_REQUIRED:
+        memcpy(s_pending_pairing_code, event->pairing_code,
+               sizeof(s_pending_pairing_code));
+        s_pending_pairing_confirmation = true;
+        break;
     case LM_PROTOCOL_EVENT_SESSION_READY:
         ESP_LOGI(TAG, "protocol session ready (new_pairing=%d)",
                  (int)event->new_pairing);
+        if (event->new_pairing) {
+            memcpy(s_new_pairing_peer_public, event->peer_public,
+                   sizeof(s_new_pairing_peer_public));
+            s_pending_new_pairing = true;
+        }
+        s_pending_session_ready = true;
         break;
     case LM_PROTOCOL_EVENT_SESSION_ENDED:
         s_radio_link_down = true;
@@ -853,9 +1152,56 @@ static void pump_playback(void)
 }
 
 /* Consume protocol-callback latches in the poll loop (single owner
- * of lm_app dispatch). Order: cancel, send-done, answer-start. */
+ * of lm_app dispatch and lm_pairing_flow). Order: pairing
+ * confirmation, session-ready/pinning, cancel, send-done,
+ * answer-start. */
 static void consume_pending_events(void)
 {
+    if (s_pending_pairing_confirmation) {
+        s_pending_pairing_confirmation = false;
+        /* Speaks the code on the private glasses route or refuses
+         * and rejects (lm_pairing_flow). With no digit assets this
+         * always refuses; the code copy is zeroized either way. */
+        lm_err_t perr = lm_pairing_flow_on_confirmation_required(
+            &s_pairing_flow, s_pending_pairing_code, s_digit_player_ready,
+            now_ms());
+        lm_secure_zero(s_pending_pairing_code,
+                       sizeof(s_pending_pairing_code));
+        if (perr != LM_OK) {
+            ESP_LOGW(TAG, "pairing confirmation refused (%d)", (int)perr);
+        } else {
+            ESP_LOGI(TAG, "pairing code spoken; awaiting confirmation");
+        }
+    }
+    if (s_pending_session_ready) {
+        s_pending_session_ready = false;
+        lm_pairing_flow_on_session_ready(&s_pairing_flow);
+        if (s_pending_new_pairing) {
+            s_pending_new_pairing = false;
+            /* Persist the peer only now (mutual auth + sealed
+             * session_ready) and only with the consumed dual
+             * confirmation (lm_provisioning.h). Without it the
+             * session runs but nothing is pinned. */
+            bool dual = lm_pairing_flow_take_dual_confirmation(
+                &s_pairing_flow);
+            lm_err_t perr = LM_ERR_AUTH_FAILED;
+            if (dual && s_identity_store_ready) {
+                perr = lm_provisioning_pin_peer(
+                    &s_provisioning, &s_identity_store,
+                    s_new_pairing_peer_public, true, s_has_paired_peer);
+            }
+            if (perr == LM_OK) {
+                s_has_paired_peer = true;
+                memcpy(s_peer_public, s_new_pairing_peer_public,
+                       sizeof(s_peer_public));
+                ESP_LOGI(TAG, "paired peer identity pinned");
+            } else {
+                ESP_LOGW(TAG, "paired peer not pinned (%d)", (int)perr);
+            }
+            lm_secure_zero(s_new_pairing_peer_public,
+                           sizeof(s_new_pairing_peer_public));
+        }
+    }
     if (s_pending_cancel) {
         s_pending_cancel = false;
         discard_all_media();
@@ -898,6 +1244,8 @@ void app_main(void)
         init_protocol();
     }
     init_media();
+    init_codec(true);
+    init_pairing_wiring();
 
     if (lm_board_init() != LM_OK) {
         ESP_LOGE(TAG, "board init failed; staying fail-closed in IDLE");
@@ -963,6 +1311,17 @@ void app_main(void)
              * Never fall back to any other speaker. */
             discard_all_media();
             lm_audio_task_set_link(&s_audio, false, false);
+            /* Pairing abort (bond deletion when an attempt was
+             * pending) and fresh codec state for the next session. */
+            lm_pairing_flow_abort(&s_pairing_flow, inputs.now_ms);
+            reset_codec_after_disconnect();
+            s_pending_pairing_confirmation = false;
+            lm_secure_zero(s_pending_pairing_code,
+                           sizeof(s_pending_pairing_code));
+            s_pending_session_ready = false;
+            s_pending_new_pairing = false;
+            lm_secure_zero(s_new_pairing_peer_public,
+                           sizeof(s_new_pairing_peer_public));
             s_pending_send_done = false;
             s_pending_answer_start = false;
             s_pending_cancel = false;
@@ -979,8 +1338,40 @@ void app_main(void)
 #endif
 
         lm_audio_task_set_muted(&s_audio, inputs.muted);
+        /* Mute blocks codec capture encoding only; answer/digit
+         * playback continue (speaker is not the mic). */
+        lm_audio_codec_set_muted(&s_codec, inputs.muted);
         lm_audio_task_set_link(&s_audio, inputs.session_ready,
                                inputs.session_ready);
+
+        /* Physical pairing gesture / confirmation button. Mute does
+         * not gate pairing (speaker, not mic). Connected here means
+         * any BLE link, stricter than the capture session level:
+         * extra-long while linked means video, never pairing. */
+        lm_button_event_t pairing_event = lm_button_sample(
+            &s_pairing_button, inputs.button_raw_pressed, inputs.now_ms);
+        lm_pairing_flow_context_t pairing_context;
+        memset(&pairing_context, 0, sizeof(pairing_context));
+        pairing_context.connected =
+            lm_radio_link_encrypted() || inputs.session_ready;
+        pairing_context.bonded_session_active = inputs.session_ready;
+        pairing_context.protocol_ready = s_protocol_ready;
+        pairing_context.digit_player_ready = s_digit_player_ready;
+        pairing_context.capture_idle = s_app.sm.state == LM_STATE_IDLE;
+        lm_err_t pairing_err = lm_pairing_flow_on_button(
+            &s_pairing_flow, pairing_event, &pairing_context,
+            inputs.now_ms);
+        if (pairing_err == LM_ERR_NOT_SUPPORTED) {
+            ESP_LOGW(TAG, "pairing gesture refused: protocol/digit "
+                          "player/idle prerequisite missing");
+        } else if (pairing_err == LM_ERR_AUTH_FAILED) {
+            ESP_LOGW(TAG, "pairing rejected/aborted");
+        } else if (pairing_err != LM_OK &&
+                   pairing_event != LM_BUTTON_NONE) {
+            ESP_LOGW(TAG, "pairing button handling failed (%d)",
+                     (int)pairing_err);
+        }
+        lm_pairing_flow_poll(&s_pairing_flow, inputs.now_ms);
 
         lm_err_t err = lm_app_poll(&s_app, &inputs, &k_ops);
         if (err != LM_OK) {

@@ -36,6 +36,7 @@
 #include "test_boundaries.h"
 #include "test_json_validate.h"
 #include "test_media_transfer.h"
+#include "test_pairing_flow.h"
 #include "test_provisioning.h"
 #include "test_protocol.h"
 
@@ -1414,6 +1415,7 @@ int main(void)
     g_failures += lm_test_media_transfer();
     g_failures += lm_test_provisioning();
     g_failures += lm_test_audio_codec_pairing();
+    g_failures += lm_test_pairing_flow();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     if (g_failures == 0) {
