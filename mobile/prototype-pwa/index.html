@@ -15,19 +15,29 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <div id="appLoader" class="app-loader" role="status" aria-label="Loading LensMate">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v5.5M19.8 7.5 15 10.2M19.8 16.5 15 13.8M12 21v-5.5M4.2 16.5 9 13.8M4.2 7.5 9 10.2"/></svg>
+      <span>LensMate</span>
+    </div>
+    <noscript><style>.app-loader{display:none}</style><p style="padding:20px">LensMate needs JavaScript for encrypted memories and broker asks.</p></noscript>
     <a class="skip-link" href="#main">Skip to main content</a>
     <div class="app">
       <header>
-        <div>
-          <p class="eyebrow">Phone companion prototype</p>
-          <h1>LensMate</h1>
-          <p class="sim-note">
-            Simulated glasses link: no real Bluetooth, mute switch, or private-audio route in this
-            web prototype.
-          </p>
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v5.5M19.8 7.5 15 10.2M19.8 16.5 15 13.8M12 21v-5.5M4.2 16.5 9 13.8M4.2 7.5 9 10.2"/></svg>
+          <div>
+            <h1>LensMate <span class="brand-ai">AI</span></h1>
+            <p class="brand-sub">Swiss instruments</p>
+          </div>
         </div>
-        <div id="batteryBadge" class="battery" role="img" aria-label="Simulated glasses battery unavailable">--%</div>
+        <a class="icon-button" href="#diagnosticsSection" aria-label="Settings and diagnostics">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>
+        </a>
       </header>
+      <p class="sim-note">
+        Simulated glasses link: no real Bluetooth, mute switch, or private-audio route in this
+        web prototype.
+      </p>
 
       <div id="updateBanner" class="banner" role="status" hidden>
         <p>A new version of this prototype is ready.</p>
@@ -39,12 +49,79 @@
       </div>
 
       <main id="main" tabindex="-1">
-        <section class="card status-card" aria-labelledby="statusHeading">
-          <div>
-            <h2 id="statusHeading" class="label">Status</h2>
-            <strong id="statusText" aria-live="polite" tabindex="-1">Ready</strong>
+        <div id="routeError" class="error-summary" role="alert" hidden>
+          <h2>That section does not exist</h2>
+          <p>The link pointed to a section that is not in this app. <a href="#main">Go to My glasses</a>.</p>
+        </div>
+        <div id="offlineBanner" class="banner" role="status" hidden>
+          <p>You are offline. Encrypted memories still work; broker asks will fail until you reconnect.</p>
+        </div>
+        <section class="status-block" aria-labelledby="statusHeading">
+          <div class="status-eyebrow-row">
+            <h2 id="statusHeading" class="label">Mobile 1 — My glasses</h2>
+            <span id="connectionPill" class="pill warn">Not paired (simulated link)</span>
           </div>
-          <span id="connectionPill" class="pill warn">Not paired (simulated link)</span>
+          <div class="device-card">
+            <div class="device-card-text">
+              <p class="device-name">LensMate One</p>
+              <p class="device-variant">Matte Ink / Deep Teal</p>
+              <p class="device-variant">Prototype · simulated link</p>
+              <strong id="statusText" aria-live="polite" tabindex="-1">Ready</strong>
+            </div>
+            <svg class="glasses-art" viewBox="0 0 220 84" role="img" aria-label="LensMate One spectacles illustration">
+              <path d="M8 22h204l-6 8H14z" fill="var(--accent)"/>
+              <rect x="18" y="26" width="76" height="48" rx="14" fill="none" stroke="var(--accent)" stroke-width="7"/>
+              <rect x="126" y="26" width="76" height="48" rx="14" fill="none" stroke="var(--accent)" stroke-width="7"/>
+              <rect x="26" y="34" width="60" height="32" rx="9" fill="#3c4542"/>
+              <rect x="134" y="34" width="60" height="32" rx="9" fill="#3c4542"/>
+              <path d="M94 38q16-10 32 0" fill="none" stroke="var(--accent)" stroke-width="6"/>
+            </svg>
+          </div>
+          <div class="status-tiles">
+            <div class="status-tile">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="8" width="17" height="9" rx="2"/><path d="M21.5 11v3M6 11v3M9.5 11v3"/></svg>
+              <div id="batteryBadge" class="tile-value" role="img" aria-label="Simulated glasses battery unavailable">--%</div>
+              <p class="tile-label">Battery</p>
+              <p class="tile-sub">Simulated</p>
+            </div>
+            <div class="status-tile">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8l10 8-5 4V4l5 4L7 16"/></svg>
+              <p class="tile-value" id="deviceStateLabel">Not paired</p>
+              <p class="tile-label">Link</p>
+              <p class="tile-sub">Simulated</p>
+            </div>
+            <div class="status-tile">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l5 4V6l-5 4H4zM15.5 9.5a4 4 0 0 1 0 5M18 7a7.5 7.5 0 0 1 0 10"/></svg>
+              <p class="tile-value" id="deviceAudio">Text only</p>
+              <p class="tile-label">Private audio</p>
+              <p class="tile-sub">Never phone speaker</p>
+            </div>
+          </div>
+          <div class="actions-head">
+            <h3 class="label">Quick actions</h3>
+            <span class="actions-count" aria-hidden="true">01 / 03</span>
+          </div>
+          <div class="quick-actions">
+            <a class="action-tile action-primary" href="#askSection">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg>
+              <span class="action-name">Ask</span>
+              <span class="action-sub">Look &amp; ask anything</span>
+              <span class="action-arrow" aria-hidden="true">→</span>
+            </a>
+            <label class="action-tile" for="photoInput">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v5.5M19.8 7.5 15 10.2M19.8 16.5 15 13.8M12 21v-5.5M4.2 16.5 9 13.8M4.2 7.5 9 10.2"/></svg>
+              <span class="action-name">Capture</span>
+              <span class="action-sub">Photo on command</span>
+              <span class="action-arrow" aria-hidden="true">→</span>
+            </label>
+            <a class="action-tile" href="#memorySection">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12V21l-6-4.2L6 21z"/></svg>
+              <span class="action-name">Remember</span>
+              <span class="action-sub">Save this moment</span>
+              <span class="action-arrow" aria-hidden="true">→</span>
+            </a>
+          </div>
+          <p class="privacy-strip"><span aria-hidden="true">•</span> On-device first <span aria-hidden="true">•</span> Private by design</p>
         </section>
 
         <div id="errorSummary" class="error-summary" role="alert" tabindex="-1" hidden>
@@ -52,19 +129,17 @@
           <ul id="errorList"></ul>
         </div>
 
-        <section class="card" aria-labelledby="deviceHeading">
+        <section class="card" id="deviceSection" aria-labelledby="deviceHeading">
           <h2 id="deviceHeading">Glasses (simulated link)</h2>
           <p class="note">
             Pairing, battery, firmware, mute, and private audio below are simulated states for
             testing the flow. They do not connect to real glasses.
           </p>
           <dl class="meta-grid">
-            <div><dt>Link state</dt><dd id="deviceStateLabel">Not paired</dd></div>
             <div><dt>Battery</dt><dd id="deviceBattery">—</dd></div>
             <div><dt>Firmware</dt><dd id="deviceFirmware">—</dd></div>
             <div><dt>Capture</dt><dd id="deviceCapture">Idle</dd></div>
             <div><dt>Microphone</dt><dd id="deviceMute">Unmuted (simulated)</dd></div>
-            <div><dt>Private audio</dt><dd id="deviceAudio">Not connected (simulated)</dd></div>
           </dl>
           <div class="button-row">
             <button id="pairButton" type="button" class="primary-inline">Pair glasses (simulated)</button>
@@ -97,11 +172,11 @@
           <p class="note">No capture light. Deliberate capture only. No always-on recording.</p>
         </section>
 
-        <section class="card" aria-labelledby="askHeading">
+        <section class="card" id="askSection" aria-labelledby="askHeading">
           <h2 id="askHeading">Ask about what you see</h2>
           <form id="askForm" novalidate>
             <label class="photo-box" for="photoInput">
-              <img id="photoPreview" alt="Photo you selected for this question" hidden />
+              <img id="photoPreview" loading="lazy" decoding="async" alt="Photo you selected for this question" hidden />
               <span id="photoPlaceholder">Tap to capture or choose a photo</span>
             </label>
             <input id="photoInput" type="file" accept="image/*" capture="environment" class="visually-hidden" aria-describedby="photoMeta" />
@@ -258,7 +333,7 @@
           <p id="healthResult" class="result visually-hidden" aria-live="polite"></p>
         </section>
 
-        <section class="card" aria-labelledby="memoryHeading">
+        <section class="card" id="memorySection" aria-labelledby="memoryHeading">
           <h2 id="memoryHeading">Remember this</h2>
           <p class="note">
             Memories are encrypted with AES-GCM before storage; only ciphertext is kept. Prototype
@@ -318,7 +393,7 @@
           <p id="storageInfo" class="note"></p>
         </section>
 
-        <section class="card" aria-labelledby="diagnosticsHeading">
+        <section class="card" id="diagnosticsSection" aria-labelledby="diagnosticsHeading">
           <h2 id="diagnosticsHeading">Diagnostics</h2>
           <dl class="meta-grid">
             <div><dt>App version</dt><dd id="diagVersion">—</dd></div>
@@ -347,6 +422,12 @@
           verified private-audio routing, and Keychain/Keystore key storage.
         </p>
       </footer>
+      <nav class="bottom-nav" aria-label="LensMate sections">
+        <a href="#main" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5.5v-6h-5v6H4z"/></svg>Home</a>
+        <a href="#askSection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>Ask</a>
+        <a href="#memorySection"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M4 17l5-4 4 3 3-2 4 3"/></svg>Memories</a>
+        <a href="#deviceSection"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="14" r="4"/><circle cx="17" cy="14" r="4"/><path d="M11 14h2M3 14l1.5-5h15L21 14"/></svg>Glasses</a>
+      </nav>
     </div>
     <script type="module" src="app.js"></script>
   </body>

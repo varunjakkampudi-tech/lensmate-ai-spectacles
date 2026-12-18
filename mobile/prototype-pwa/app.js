@@ -213,15 +213,14 @@ function renderStatus() {
 
 function renderDevice() {
   const device = state.device;
-  $("deviceStateLabel").textContent = deviceStatusLabel(device);
+  $("deviceStateLabel").textContent =
+    device.link === "paired" ? "Connected" : device.link === "pairing" ? "Pairing…" : device.link === "disconnected" ? "Disconnected" : device.link === "error" ? "Pairing failed" : "Not paired";
   $("deviceBattery").textContent =
     device.batteryPercent == null ? "—" : `${device.batteryPercent}% (simulated)`;
   $("deviceFirmware").textContent = device.firmwareVersion || "—";
   $("deviceCapture").textContent = device.captureState === "capturing" ? "Capturing (simulated)" : "Idle";
   $("deviceMute").textContent = device.microphoneMuted ? "Muted (simulated)" : "Unmuted (simulated)";
-  $("deviceAudio").textContent = device.privateAudioConnected
-    ? "Connected (simulated)"
-    : "Not connected (simulated)";
+  $("deviceAudio").textContent = device.privateAudioConnected ? "Connected" : "Text only";
 
   $("pairButton").hidden = !(device.link === "unpaired" || device.link === "error");
   $("cancelPairButton").hidden = device.link !== "pairing";
@@ -831,6 +830,8 @@ function memoryItemElement(record) {
   article.className = "memory-item";
   if (record.photoDataUrl) {
     const img = document.createElement("img");
+    img.loading = "lazy";
+    img.decoding = "async";
     img.src = record.photoDataUrl;
     img.alt = record.title ? `Saved memory photo: ${record.title}` : "Saved memory photo";
     article.append(img);
@@ -1158,10 +1159,19 @@ window.addEventListener("unhandledrejection", (event) => {
   event.preventDefault();
   reportUnexpected();
 });
-window.addEventListener("online", () => log("system", "Browser is online"));
-window.addEventListener("offline", () =>
-  log("system", "Browser is offline; broker asks will fail, memories still work"),
-);
+function renderOnlineState() {
+  $("offlineBanner").hidden = navigator.onLine;
+}
+window.addEventListener("online", () => { renderOnlineState(); log("system", "Browser is online"); });
+window.addEventListener("offline", () => {
+  renderOnlineState();
+  log("system", "Browser is offline; broker asks will fail, memories still work");
+});
+function renderRouteState() {
+  const hash = location.hash.slice(1);
+  $("routeError").hidden = !hash || Boolean(document.getElementById(hash));
+}
+window.addEventListener("hashchange", renderRouteState);
 
 async function init() {
   try {
@@ -1180,7 +1190,10 @@ async function init() {
   setState(state);
   renderDiagnostics();
   registerServiceWorker();
+  renderOnlineState();
+  renderRouteState();
   await refreshMemories();
+  document.getElementById("appLoader")?.remove();
 }
 
 init().catch(reportUnexpected);

@@ -194,7 +194,7 @@ test(
         uploadThroughput: 0,
       });
       await browser.navigate(`${server.origin}/`);
-      assert.equal(await evaluate("document.querySelector('h1').textContent"), "LensMate");
+      assert.equal(await evaluate("document.querySelector('h1').textContent"), "LensMate AI");
       await browser.send("Network.emulateNetworkConditions", {
         offline: false,
         latency: 0,
