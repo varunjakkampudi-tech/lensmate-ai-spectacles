@@ -40,7 +40,7 @@ export function applyDeviceEvent(state, event) {
 
   const lostPrivateRoute =
     (event.type === "DISCONNECT" || event.type === "ERROR" || event.type === "FORGET") ||
-    (event.type === "SET_PRIVATE_AUDIO" && !device.privateAudioConnected);
+    (event.type === "SET_PRIVATE_AUDIO" && event.connected === false);
 
   if (lostPrivateRoute) {
     const wasPlaying = next.playback.state === "playing" || next.playback.state === "paused";
@@ -54,6 +54,8 @@ export function applyDeviceEvent(state, event) {
         : "Private audio unavailable; text only. Phone speaker not used.",
     };
     next = withEvent(next, "Private audio lost; speech stopped, no phone-speaker fallback");
+  } else if (event.type === "SET_PRIVATE_AUDIO" && event.connected === true) {
+    next = { ...next, status: "Private audio connected (simulated)." };
   }
   return next;
 }

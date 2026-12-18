@@ -62,6 +62,14 @@ test("device disconnect during an in-flight ask cancels presentation to text", (
   assert.equal(late.playback.state, "idle");
 });
 
+test("turning private audio ON is not treated as losing it", () => {
+  let state = pairedState();
+  state = applyDeviceEvent(state, { type: "SET_PRIVATE_AUDIO", connected: false });
+  state = applyDeviceEvent(state, { type: "SET_PRIVATE_AUDIO", connected: true });
+  assert.equal(state.device.privateAudioConnected, true);
+  assert.doesNotMatch(state.status, /Private audio unavailable/);
+});
+
 test("forget during playback stops speech and unpairs", () => {
   const asked = askLensMate(pairedState(), { hasPhoto: true, question: "Explain this page" });
   const forgotten = applyDeviceEvent(asked, { type: "FORGET" });

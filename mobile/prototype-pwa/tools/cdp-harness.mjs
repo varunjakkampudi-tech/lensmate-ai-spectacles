@@ -249,10 +249,18 @@ export async function launchBrowser(chromeBin) {
   }
 
   async function click(selector) {
-    const point = await evaluate(`(() => {
+    // Two-phase: instant-scroll first, let any in-flight smooth scroll
+    // (e.g. from a focus() call) settle, then measure. Measuring in the
+    // same frame as the scroll races the animation and clicks land on
+    // whatever slid under the stale coordinates.
+    await evaluate(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el) throw new Error("no element " + ${JSON.stringify(selector)});
-      el.scrollIntoView({ block: "center" });
+      el.scrollIntoView({ block: "center", behavior: "instant" });
+    })()`);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    const point = await evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
       const rect = el.getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     })()`);
