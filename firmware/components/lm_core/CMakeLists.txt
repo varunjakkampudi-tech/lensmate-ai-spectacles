@@ -19,6 +19,7 @@ idf_component_register(
         "src/lm_json_validate.c"
         "src/lm_digit_assets.c"
         "src/lm_digit_prompt.c"
+        "src/lm_media_negotiation.c"
         "src/lm_media_transfer.c"
         "src/lm_provisioning.c"
         "src/lm_protocol.c"

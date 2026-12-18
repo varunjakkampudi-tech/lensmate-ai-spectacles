@@ -52,6 +52,7 @@
       "media_chunk": 13,
       "media_metadata": 12,
       "nack": 15,
+      "pairing_confirmation": 20,
       "pairing_request": 3,
       "pairing_response": 4,
       "sealed_frame": 19,
@@ -65,7 +66,8 @@
       "hello_request",
       "hello_response",
       "pairing_request",
-      "pairing_response"
+      "pairing_response",
+      "pairing_confirmation"
     ],
     "authTypes": [
       "auth_challenge",
@@ -76,6 +78,7 @@
       "hello_response",
       "pairing_request",
       "pairing_response",
+      "pairing_confirmation",
       "error",
       "disconnect"
     ],

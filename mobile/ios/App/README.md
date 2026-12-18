@@ -1,41 +1,29 @@
-# LensMate iOS app target (to create in Xcode)
+# LensMate iOS app target
 
-Create an iOS 17+ SwiftUI app target named `LensMate` that depends on the
-Swift package in `../`. This directory intentionally contains no generated
-Xcode project: project files are created and signed on the owner's Mac.
+SwiftUI app (iOS 17+) over the package in `../`. Full structure,
+build steps, entitlements/privacy notes, fail-closed behaviour, and
+the not-wired-yet list: [`../../../docs/ios-app-target.md`](../../../docs/ios-app-target.md).
 
-## Screens (Version 1 simple tasks only)
+```bash
+cd mobile/ios
+swift build && swift test   # Mac: type-check app + core tests
+xcodegen generate           # Mac: generate LensMate.xcodeproj from project.yml
+open LensMate.xcodeproj     # set signing team, run on a physical iPhone
+```
 
-1. **Glasses** — pairing, link/battery/mute status, forget device.
-2. **Ask** — deliberate ask state, answer text, private-audio status.
-3. **Memories** — encrypted save/recall/search/edit/export/delete.
-4. **Settings** — broker URL + device token (Keychain), cloud-consent
-   default off, diagnostics export with redaction.
-
-No display, calls, messages, social, shopping, or ambient features.
-
-## Entitlements and privacy
-
-- `NSBluetoothAlwaysUsageDescription`: explain glasses pairing in plain words.
-- Background mode: `bluetooth-central` (state restoration) — only if device
-  testing proves it is needed; do not request unused modes.
-- Privacy manifest: declare no tracking, no data collection beyond
-  owner-consented broker requests; required-reason APIs listed honestly.
-- File protection: `NSFileProtectionComplete` for memory records.
-- Keychain access group: app-only; `WhenUnlockedThisDeviceOnly` items.
-
-## UI rules
-
+- Screens: Home, Ask, Memories, Device, Settings — Version 1 simple
+  tasks only. No display, calls, messages, social, shopping, or
+  ambient features.
 - Theme A — Swiss instrument (owner-selected 2026-12-18; see
   `docs/design-theme.md`): warm off-white paper, near-black ink, one
-  deep-teal accent, hairline dividers, small-caps labels, SF typography.
-  Flat colours only — no gradients, glassmorphism, purple, or glow.
-  Use `LensMateTheme` tokens from LensMateCore; map them to SwiftUI
-  `Color` in one place, never hard-code hex in views.
-
+  deep-teal accent, hairline dividers, small-caps labels, SF
+  typography. Flat colours only — no gradients, glassmorphism, purple,
+  or glow. `Theme.swift` is the only place tokens become `Color`;
+  never hard-code hex in views.
 - No personal names anywhere in UI, placeholders, or examples.
-- Simulated states must be labelled simulated until hardware is paired.
-- Muted, disconnected, and text-only states are first-class, visible states —
-  never hidden behind a spinner.
-- Accessibility: VoiceOver labels on every control, Dynamic Type, 44pt
-  targets, no colour-only status.
+- Muted, disconnected, unpaired, and text-only are first-class visible
+  states. Nothing is simulated or filled in. Answers never play on the
+  phone speaker; until a private route is device-proven they are text.
+- Accessibility: VoiceOver labels on every control, status as words
+  (never colour-only), Dynamic Type, 48pt targets.
+- Not compiled or device-verified yet (no Swift toolchain in CI here).

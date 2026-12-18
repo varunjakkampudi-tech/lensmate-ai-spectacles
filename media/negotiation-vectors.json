@@ -1,0 +1,718 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "audio": {
+          "caps": {
+            "bitrateBps": 24000,
+            "channels": 1,
+            "sampleRateHz": 16000
+          },
+          "capsReduced": false,
+          "codec": "opus",
+          "preferenceRank": 0,
+          "preferredUnavailable": [],
+          "skippedBelowFloor": []
+        },
+        "ok": true,
+        "photo": {
+          "caps": {
+            "maxBytes": 1048576,
+            "maxHeight": 1200,
+            "maxWidth": 1600
+          },
+          "capsReduced": true,
+          "codec": "jpeg",
+          "preferenceRank": 0,
+          "preferredUnavailable": [],
+          "skippedBelowFloor": []
+        },
+        "version": 1,
+        "video": {
+          "caps": {
+            "maxBitrateBps": 2000000,
+            "maxBytes": 16777216,
+            "maxDurationMs": 30000,
+            "maxFps": 24,
+            "maxHeight": 720,
+            "maxWidth": 1280
+          },
+          "capsReduced": true,
+          "codec": "mp4",
+          "preferenceRank": 0,
+          "preferredUnavailable": [],
+          "skippedBelowFloor": []
+        }
+      },
+      "id": "full-preferred",
+      "local": {
+        "audio": [
+          {
+            "bitrateBps": 24000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          },
+          {
+            "bitsPerSample": 16,
+            "channels": 1,
+            "codec": "pcm-wav",
+            "sampleRateHz": 16000
+          }
+        ],
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          },
+          {
+            "codec": "png",
+            "maxBytes": 4194304,
+            "maxHeight": 960,
+            "maxWidth": 1280
+          }
+        ],
+        "version": 1,
+        "video": [
+          {
+            "codec": "mp4",
+            "maxBitrateBps": 4000000,
+            "maxBytes": 33554432,
+            "maxDurationMs": 60000,
+            "maxFps": 30,
+            "maxHeight": 720,
+            "maxWidth": 1280
+          }
+        ]
+      },
+      "remote": {
+        "audio": [
+          {
+            "bitrateBps": 24000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          }
+        ],
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 1048576,
+            "maxHeight": 1200,
+            "maxWidth": 1600
+          }
+        ],
+        "version": 1,
+        "video": [
+          {
+            "codec": "mp4",
+            "maxBitrateBps": 2000000,
+            "maxBytes": 16777216,
+            "maxDurationMs": 30000,
+            "maxFps": 24,
+            "maxHeight": 720,
+            "maxWidth": 1280
+          }
+        ]
+      }
+    },
+    {
+      "expected": {
+        "audio": null,
+        "ok": true,
+        "photo": {
+          "caps": {
+            "maxBytes": 4194304,
+            "maxHeight": 960,
+            "maxWidth": 1280
+          },
+          "capsReduced": false,
+          "codec": "png",
+          "preferenceRank": 1,
+          "preferredUnavailable": [
+            "jpeg"
+          ],
+          "skippedBelowFloor": []
+        },
+        "version": 1,
+        "video": null
+      },
+      "id": "fallback-is-reported",
+      "local": {
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          },
+          {
+            "codec": "png",
+            "maxBytes": 4194304,
+            "maxHeight": 960,
+            "maxWidth": 1280
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "photo"
+        ]
+      },
+      "remote": {
+        "photo": [
+          {
+            "codec": "png",
+            "maxBytes": 4194304,
+            "maxHeight": 960,
+            "maxWidth": 1280
+          }
+        ],
+        "version": 1
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "required_codec_unavailable",
+          "kind": "photo"
+        },
+        "ok": false
+      },
+      "id": "required-codec-never-substituted",
+      "local": {
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          },
+          {
+            "codec": "png",
+            "maxBytes": 4194304,
+            "maxHeight": 960,
+            "maxWidth": 1280
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "photo"
+        ],
+        "require": {
+          "photo": "png"
+        }
+      },
+      "remote": {
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          }
+        ],
+        "version": 1
+      }
+    },
+    {
+      "expected": {
+        "audio": {
+          "caps": {
+            "bitsPerSample": 16,
+            "channels": 1,
+            "sampleRateHz": 16000
+          },
+          "capsReduced": false,
+          "codec": "pcm-wav",
+          "preferenceRank": 1,
+          "preferredUnavailable": [],
+          "skippedBelowFloor": []
+        },
+        "ok": true,
+        "photo": null,
+        "version": 1,
+        "video": null
+      },
+      "id": "required-codec-satisfied",
+      "local": {
+        "audio": [
+          {
+            "bitrateBps": 24000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          },
+          {
+            "bitsPerSample": 16,
+            "channels": 1,
+            "codec": "pcm-wav",
+            "sampleRateHz": 16000
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "audio"
+        ],
+        "require": {
+          "audio": "pcm-wav"
+        }
+      },
+      "remote": {
+        "audio": [
+          {
+            "bitsPerSample": 16,
+            "channels": 1,
+            "codec": "pcm-wav",
+            "sampleRateHz": 16000
+          }
+        ],
+        "version": 1
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "no_common_codec",
+          "kind": "audio"
+        },
+        "ok": false
+      },
+      "id": "no-common-audio-codec",
+      "local": {
+        "audio": [
+          {
+            "bitrateBps": 24000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "audio"
+        ]
+      },
+      "remote": {
+        "audio": [
+          {
+            "bitsPerSample": 16,
+            "channels": 1,
+            "codec": "pcm-wav",
+            "sampleRateHz": 16000
+          }
+        ],
+        "version": 1
+      }
+    },
+    {
+      "expected": {
+        "audio": null,
+        "ok": true,
+        "photo": {
+          "caps": {
+            "maxBytes": 4194304,
+            "maxHeight": 960,
+            "maxWidth": 1280
+          },
+          "capsReduced": false,
+          "codec": "png",
+          "preferenceRank": 1,
+          "preferredUnavailable": [],
+          "skippedBelowFloor": [
+            "jpeg"
+          ]
+        },
+        "version": 1,
+        "video": null
+      },
+      "id": "below-floor-candidate-skipped-and-reported",
+      "local": {
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          },
+          {
+            "codec": "png",
+            "maxBytes": 4194304,
+            "maxHeight": 960,
+            "maxWidth": 1280
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "photo"
+        ]
+      },
+      "remote": {
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 65536,
+            "maxHeight": 240,
+            "maxWidth": 320
+          },
+          {
+            "codec": "png",
+            "maxBytes": 4194304,
+            "maxHeight": 960,
+            "maxWidth": 1280
+          }
+        ],
+        "version": 1
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "caps_below_floor",
+          "kind": "video"
+        },
+        "ok": false
+      },
+      "id": "below-floor-only-candidate-fails-closed",
+      "local": {
+        "version": 1,
+        "video": [
+          {
+            "codec": "mp4",
+            "maxBitrateBps": 4000000,
+            "maxBytes": 33554432,
+            "maxDurationMs": 60000,
+            "maxFps": 30,
+            "maxHeight": 720,
+            "maxWidth": 1280
+          }
+        ]
+      },
+      "options": {
+        "kinds": [
+          "video"
+        ]
+      },
+      "remote": {
+        "version": 1,
+        "video": [
+          {
+            "codec": "mp4",
+            "maxBitrateBps": 200000,
+            "maxBytes": 1048576,
+            "maxDurationMs": 5000,
+            "maxFps": 10,
+            "maxHeight": 240,
+            "maxWidth": 320
+          }
+        ]
+      }
+    },
+    {
+      "expected": {
+        "audio": {
+          "caps": {
+            "bitrateBps": 16000,
+            "channels": 1,
+            "sampleRateHz": 16000
+          },
+          "capsReduced": true,
+          "codec": "opus",
+          "preferenceRank": 0,
+          "preferredUnavailable": [],
+          "skippedBelowFloor": []
+        },
+        "ok": true,
+        "photo": null,
+        "version": 1,
+        "video": null
+      },
+      "id": "opus-bitrate-intersection-reported",
+      "local": {
+        "audio": [
+          {
+            "bitrateBps": 32000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "audio"
+        ]
+      },
+      "remote": {
+        "audio": [
+          {
+            "bitrateBps": 16000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          }
+        ],
+        "version": 1
+      }
+    },
+    {
+      "expected": {
+        "audio": {
+          "caps": {
+            "bitsPerSample": 16,
+            "channels": 1,
+            "sampleRateHz": 16000
+          },
+          "capsReduced": false,
+          "codec": "pcm-wav",
+          "preferenceRank": 0,
+          "preferredUnavailable": [],
+          "skippedBelowFloor": []
+        },
+        "ok": true,
+        "photo": null,
+        "version": 1,
+        "video": null
+      },
+      "id": "pcm-wav-explicit-preference",
+      "local": {
+        "audio": [
+          {
+            "bitsPerSample": 16,
+            "channels": 1,
+            "codec": "pcm-wav",
+            "sampleRateHz": 16000
+          },
+          {
+            "bitrateBps": 24000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "audio"
+        ]
+      },
+      "remote": {
+        "audio": [
+          {
+            "bitrateBps": 24000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          },
+          {
+            "bitsPerSample": 16,
+            "channels": 1,
+            "codec": "pcm-wav",
+            "sampleRateHz": 16000
+          }
+        ],
+        "version": 1
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "unsupported_version"
+        },
+        "ok": false
+      },
+      "id": "unsupported-version-fails-closed",
+      "local": {
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "photo"
+        ]
+      },
+      "remote": {
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          }
+        ],
+        "version": 2
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "invalid_caps"
+        },
+        "ok": false
+      },
+      "id": "unknown-codec-is-invalid-not-ignored",
+      "local": {
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "photo"
+        ]
+      },
+      "remote": {
+        "photo": [
+          {
+            "codec": "webp",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          }
+        ],
+        "version": 1
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "invalid_caps"
+        },
+        "ok": false
+      },
+      "id": "out-of-bounds-caps-are-invalid",
+      "local": {
+        "version": 1,
+        "video": [
+          {
+            "codec": "mp4",
+            "maxBitrateBps": 4000000,
+            "maxBytes": 33554432,
+            "maxDurationMs": 60000,
+            "maxFps": 240,
+            "maxHeight": 720,
+            "maxWidth": 1280
+          }
+        ]
+      },
+      "options": {
+        "kinds": [
+          "video"
+        ]
+      },
+      "remote": {
+        "version": 1,
+        "video": [
+          {
+            "codec": "mp4",
+            "maxBitrateBps": 4000000,
+            "maxBytes": 33554432,
+            "maxDurationMs": 60000,
+            "maxFps": 30,
+            "maxHeight": 720,
+            "maxWidth": 1280
+          }
+        ]
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "invalid_caps"
+        },
+        "ok": false
+      },
+      "id": "duplicate-offer-is-invalid",
+      "local": {
+        "audio": [
+          {
+            "bitrateBps": 24000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          },
+          {
+            "bitrateBps": 16000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "audio"
+        ]
+      },
+      "remote": {
+        "audio": [
+          {
+            "bitrateBps": 24000,
+            "channels": 1,
+            "codec": "opus",
+            "sampleRateHz": 16000
+          }
+        ],
+        "version": 1
+      }
+    },
+    {
+      "expected": {
+        "error": {
+          "code": "no_common_codec",
+          "kind": "photo"
+        },
+        "ok": false
+      },
+      "id": "missing-kind-fails-closed",
+      "local": {
+        "photo": [
+          {
+            "codec": "jpeg",
+            "maxBytes": 2097152,
+            "maxHeight": 1440,
+            "maxWidth": 1920
+          }
+        ],
+        "version": 1
+      },
+      "options": {
+        "kinds": [
+          "photo"
+        ]
+      },
+      "remote": {
+        "version": 1
+      }
+    }
+  ],
+  "comment": "Shared media-negotiation vectors: media/negotiation.test.mjs runs every case against media/negotiation.mjs; firmware/host-tests/test_media_negotiation.c transcribes the same ids against lm_media_negotiation. Expected selections list codec, preferenceRank, preferredUnavailable, skippedBelowFloor, capsReduced and intersected caps.",
+  "version": 1
+}

@@ -1058,6 +1058,32 @@ static bool check_hex(validator_ctx_t *ctx, const char *name,
     return true;
 }
 
+/* Two required string fields must decode to different values
+ * (pairing_confirmation reflection check: glasses vs phone
+ * fingerprints/ephemerals). Comparison is on decoded strings, so an
+ * escaped spelling of the same value still counts as equal. The
+ * second field is reported, mirroring codec.mjs. */
+static bool check_string_fields_differ(validator_ctx_t *ctx,
+                                       const char *first,
+                                       const char *second)
+{
+    const uint8_t *first_raw = NULL;
+    const uint8_t *second_raw = NULL;
+    size_t first_len = 0;
+    size_t second_len = 0;
+    bool present = false;
+    if (!field_string(ctx, first, false, &first_raw, &first_len,
+                      &present) ||
+        !field_string(ctx, second, false, &second_raw, &second_len,
+                      &present)) {
+        return false;
+    }
+    if (strings_equal(first_raw, first_len, second_raw, second_len)) {
+        return fail_field(ctx, second);
+    }
+    return true;
+}
+
 /* Iterate the elements of an array field. The payload was already
  * proven well-formed, so re-scanning elements cannot fail; the
  * callback returns false to stop with the field failed. */
@@ -1349,6 +1375,37 @@ static bool validate_pairing_response(validator_ctx_t *ctx)
         (void)field_value(ctx, forbidden[i]);
     }
     return true;
+}
+
+static const field_spec_t PAIRING_CONFIRMATION_FIELDS[] = {
+    REQ("confirmed"), REQ("sessionId"), REQ("glassesFingerprintHex"),
+    REQ("phoneFingerprintHex"), REQ("glassesEphemeralPublicKeyHex"),
+    REQ("phoneEphemeralPublicKeyHex"), REQ("expiresInMs"),
+    REQ("attemptDigestHex")};
+
+static bool validate_pairing_confirmation(validator_ctx_t *ctx)
+{
+    /* Owner decision bound to one attempt; the 8-digit code has no
+     * field here. Shape only: lm_protocol must match every bound
+     * value against the live attempt, recompute the attempt digest,
+     * enforce expiry, and abort on duplicate/replay/rejection. */
+    return check_bool(ctx, "confirmed", NULL) &&
+           check_int(ctx, "sessionId", 1, UINT32_MAX_I64, false, NULL) &&
+           check_hex(ctx, "glassesFingerprintHex", 64, 64, false) &&
+           check_hex(ctx, "phoneFingerprintHex", 64, 64, false) &&
+           check_hex(ctx, "glassesEphemeralPublicKeyHex", 64, 64,
+                     false) &&
+           check_hex(ctx, "phoneEphemeralPublicKeyHex", 64, 64, false) &&
+           check_int(ctx, "expiresInMs",
+                     LM_PROTOCOL_PAIRING_CONFIRMATION_MIN_EXPIRES_IN_MS,
+                     LM_PROTOCOL_PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS,
+                     false, NULL) &&
+           check_hex(ctx, "attemptDigestHex", 64, 64, false) &&
+           check_string_fields_differ(ctx, "glassesFingerprintHex",
+                                      "phoneFingerprintHex") &&
+           check_string_fields_differ(ctx,
+                                      "glassesEphemeralPublicKeyHex",
+                                      "phoneEphemeralPublicKeyHex");
 }
 
 static const field_spec_t AUTH_CHALLENGE_FIELDS[] = {
@@ -1751,6 +1808,10 @@ static const type_spec_t TYPE_SPECS[] = {
                                ENUM_COUNT(DISCONNECT_FIELDS),
                                validate_disconnect},
     [LM_MSG_SEALED_FRAME - 1] = {NULL, 0, NULL},
+    [LM_MSG_PAIRING_CONFIRMATION - 1] = {
+        PAIRING_CONFIRMATION_FIELDS,
+        ENUM_COUNT(PAIRING_CONFIRMATION_FIELDS),
+        validate_pairing_confirmation},
 };
 
 /* ------------------------------------------------------------ dispatch */

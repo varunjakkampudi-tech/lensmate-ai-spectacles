@@ -39,14 +39,16 @@
  *     close window, delete bond, disconnect -- and rejects the
  *     protocol confirmation when one is pending. Nothing is
  *     warn-and-continue.
- *   - No phone-confirmation signal exists in the protocol yet, so
- *     app_main never calls lm_pairing_flow_phone_confirm() today:
- *     the glasses button alone cannot open the gate. That is a
- *     deliberate fail-closed gap, not a missing call to fabricate.
+ *   - The phone side arrives as the pairing_confirmation bootstrap
+ *     frame, bound to the attempt by lm_protocol; app_main latches
+ *     it and calls lm_pairing_flow_phone_confirm() from the poll
+ *     loop only after the code was spoken and before the decision
+ *     deadline. The glasses button alone still cannot open the
+ *     gate, and neither can the phone signal alone.
  *
- * Gesture/accept mappings are the still-pending owner decisions
- * D1/D2 (docs/pairing-ux.md); wiring the recommended defaults does
- * not approve them. Nothing here has run on hardware, and with no
+ * Gesture/accept mappings are DECIDED (docs/pairing-ux.md D1/D2,
+ * 2026-12-18): extra-long opens, SHORT accepts, LONG rejects.
+ * Nothing here has run on hardware, and with no
  * recorded digit assets the player is never ready, so in the
  * current build the gesture is classified and refused and pairing
  * cannot complete end to end.
@@ -96,8 +98,8 @@ typedef struct {
     bool dual_confirmation_consumed; /* for peer pinning; see take_* */
 } lm_pairing_flow_t;
 
-/* gesture_kind is the D1 mapping (default extra-long, still pending
- * owner approval). Ops are copied; missing ops make every entry
+/* gesture_kind is the DECIDED D1 mapping (extra-long while
+ * disconnected). Ops are copied; missing ops make every entry
  * point refuse. */
 void lm_pairing_flow_init(lm_pairing_flow_t *flow,
                           const lm_pairing_flow_ops_t *ops,
@@ -129,10 +131,21 @@ lm_err_t lm_pairing_flow_on_confirmation_required(
     lm_pairing_flow_t *flow, const char *code, bool digit_player_ready,
     uint32_t now_ms);
 
-/* Phone-side confirmation, for when the protocol gains that signal.
- * Not called by app_main today (see header): the gate stays shut. */
+/* Phone-side confirmation from the pairing_confirmation frame
+ * (attempt binding/digest/expiry already verified by lm_protocol).
+ * codes_match=false is an explicit owner rejection and aborts with
+ * bond deletion; true records the phone side and consumes the gate
+ * only if the glasses button accept is already in. */
 lm_err_t lm_pairing_flow_phone_confirm(lm_pairing_flow_t *flow,
                                        bool codes_match, uint32_t now_ms);
+
+/* DECIDED D3: phone-app repeat button re-speaks the same code in the
+ * same single attempt/window (never extends it), private route only,
+ * capped at LM_DIGIT_PROMPT_MAX_PLAYS total plays. Cap/wrong-state
+ * refusal (LM_ERR_INVALID) leaves the attempt unharmed; a speaker
+ * failure aborts with bond deletion like the initial play. */
+lm_err_t lm_pairing_flow_repeat_code(lm_pairing_flow_t *flow,
+                                     uint32_t now_ms);
 
 /* Time-driven transitions: gesture latch/sequence expiry and the
  * digit-prompt window/lockout poll, executing any action flags. */

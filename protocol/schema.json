@@ -177,6 +177,50 @@
       }
     },
     {
+      "title": "pairing_confirmation",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "flags",
+        "sessionId",
+        "sequence",
+        "payload"
+      ],
+      "properties": {
+        "version": {
+          "const": 1,
+          "description": "Bootstrap framing is always version 1."
+        },
+        "type": {
+          "const": "pairing_confirmation"
+        },
+        "flags": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "description": "Bit 0 ackRequested, bit 1 retransmit. Unknown bits rejected; ack/nack must not set ackRequested (codec-enforced)."
+        },
+        "sessionId": {
+          "const": 0,
+          "description": "Bootstrap header sessionId is always 0; the attempt sessionId is bound inside the payload."
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "payload": {
+          "$ref": "#/$defs/pairing_confirmation"
+        }
+      }
+    },
+    {
       "title": "auth_challenge",
       "type": "object",
       "additionalProperties": false,
@@ -1121,6 +1165,74 @@
           }
         }
       ]
+    },
+    "pairing_confirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Phone-to-glasses owner decision for exactly one first-pairing attempt, sent only after the phone displays the 8-digit code and the owner explicitly confirms it matches the privately spoken glasses code (confirmed=true) or rejects it (confirmed=false). The code itself is never sent. Receiver rules (codec/firmware-enforced): valid only while that attempt awaits confirmation, inside the pairing window and auth deadline; sessionId, both identity fingerprints, and both ephemeral public keys must exactly match the live attempt; attemptDigestHex must equal SHA-256 of the domain-separated input in its field description; a duplicate, replay, wrong-attempt, or expired confirmation is rejected and aborts the attempt, and confirmed=false always aborts. This signal is not authentication by itself: pairing still requires the physical glasses accept after code comparison, and mutual signed-ephemeral auth afterwards.",
+      "required": [
+        "confirmed",
+        "sessionId",
+        "glassesFingerprintHex",
+        "phoneFingerprintHex",
+        "glassesEphemeralPublicKeyHex",
+        "phoneEphemeralPublicKeyHex",
+        "expiresInMs",
+        "attemptDigestHex"
+      ],
+      "properties": {
+        "confirmed": {
+          "type": "boolean",
+          "description": "True only for an explicit owner confirmation that the displayed and spoken codes match; false is an explicit rejection and aborts pairing."
+        },
+        "sessionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295,
+          "description": "Attempt sessionId assigned in pairing_response. The bootstrap header sessionId remains 0."
+        },
+        "glassesFingerprintHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "SHA-256 fingerprint of the glasses identity public key for this attempt. Must differ from phoneFingerprintHex (codec-enforced)."
+        },
+        "phoneFingerprintHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "SHA-256 fingerprint of the phone identity public key that would be pinned by this attempt."
+        },
+        "glassesEphemeralPublicKeyHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Glasses X25519 ephemeral public key from its auth_response for this attempt. Must differ from phoneEphemeralPublicKeyHex (codec-enforced)."
+        },
+        "phoneEphemeralPublicKeyHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Phone X25519 ephemeral public key from its auth_challenge for this attempt."
+        },
+        "expiresInMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 60000,
+          "description": "Decision validity in milliseconds from sending. The receiver additionally enforces its own pairing-window and auth deadlines, whichever ends first; a confirmation acted on after expiry must abort, never confirm."
+        },
+        "attemptDigestHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
+          "description": "Lowercase hex SHA-256 of: ASCII lensmate-pairing-confirmation-v1 || confirmed (one byte, 0 or 1) || sessionId (u32 BE) || expiresInMs (u32 BE) || glassesFingerprint (32 bytes) || phoneFingerprint (32 bytes) || glassesEphemeralPublicKey (32 bytes) || phoneEphemeralPublicKey (32 bytes). Binds the decision to this attempt; it is not a MAC or signature and carries no code or secret."
+        }
+      }
     },
     "auth_challenge": {
       "type": "object",

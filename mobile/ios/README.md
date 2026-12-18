@@ -39,13 +39,20 @@ and nothing here has compiled or run on a device.
 
 ```bash
 cd mobile/ios
+swift build   # type-checks the core libraries and the App/ SwiftUI sources
 swift test
+xcodegen generate && open LensMate.xcodeproj   # installable iOS app
 ```
 
-The SwiftUI app target is created in Xcode and depends on this package; see
-[`App/README.md`](App/README.md) for the app structure, entitlements
-(Bluetooth background mode), privacy manifest entries, and the rule that UI
-copy contains no personal names.
+The SwiftUI app target lives in [`App/`](App/README.md) (Home, Ask,
+Memories, Device, Settings; Theme A; fail-closed states) as a
+`LensMateApp` executable target in this package plus an XcodeGen spec
+(`project.yml`) for the signed iOS app. Structure, entitlements,
+privacy manifest, build/signing steps, and the not-wired-yet list
+(capture into Ask, speech/route detection, persistent peripheral ID,
+app icon) are in [`../../docs/ios-app-target.md`](../../docs/ios-app-target.md).
+UI copy contains no personal names. The app has not been compiled or
+run anywhere yet — first verification is the Mac build above.
 
 ## Production requirements carried from the PWA
 

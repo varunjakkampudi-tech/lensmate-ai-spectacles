@@ -35,6 +35,7 @@
 #include "test_audio_codec_pairing.h"
 #include "test_boundaries.h"
 #include "test_json_validate.h"
+#include "test_media_negotiation.h"
 #include "test_media_transfer.h"
 #include "test_pairing_flow.h"
 #include "test_provisioning.h"
@@ -522,7 +523,8 @@ static void test_protocol_and_stubs_fail_closed(void)
     CHECK(!lm_protocol_is_known_type(0x0000));
     CHECK(!lm_protocol_is_known_type(0xFFFF));
     CHECK(lm_protocol_is_known_type(LM_MSG_SEALED_FRAME)); /* type 19, v2 */
-    CHECK(!lm_protocol_is_known_type(20)); /* first unassigned code */
+    CHECK(lm_protocol_is_known_type(LM_MSG_PAIRING_CONFIRMATION));
+    CHECK(!lm_protocol_is_known_type(21)); /* first unassigned code */
 
     CHECK(!lm_storage_media_persistence_enabled());
     CHECK(lm_storage_save_media((const uint8_t *)"x", 1) ==
@@ -1416,6 +1418,7 @@ int main(void)
     g_failures += lm_test_provisioning();
     g_failures += lm_test_audio_codec_pairing();
     g_failures += lm_test_pairing_flow();
+    g_failures += lm_test_media_negotiation();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     if (g_failures == 0) {

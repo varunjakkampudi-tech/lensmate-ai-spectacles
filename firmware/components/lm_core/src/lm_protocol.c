@@ -720,6 +720,7 @@ static void teardown(lm_protocol_t *proto,
                    sizeof(proto->peer_fingerprint));
     proto->pairing_flow = false;
     proto->pairing_confirmed = false;
+    proto->pairing_phone_confirmation_received = false;
     proto->challenge_issued = false;
     proto->negotiated_max_frame_bytes = 0;
     proto->negotiated_max_chunk_bytes = 0;
@@ -1172,6 +1173,15 @@ lm_err_t lm_protocol_confirm_pairing(lm_protocol_t *proto, bool accept,
         return fail(proto, LM_PROTOCOL_END_PAIRING_WINDOW,
                     LM_ERR_AUTH_FAILED);
     }
+    if (!proto->pairing_phone_confirmation_received) {
+        /* The physical glasses accept alone never completes pairing:
+         * without the phone-side owner decision for this exact
+         * attempt the dual gate cannot have been satisfied. */
+        send_error_hint(proto, "pairing_rejected",
+                        "pairing not confirmed");
+        return fail(proto, LM_PROTOCOL_END_PAIRING_REJECTED,
+                    LM_ERR_AUTH_FAILED);
+    }
     proto->pairing_confirmed = true;
     close_pairing_window(proto, true); /* consumed: single attempt */
     proto->state = LM_PROTOCOL_STATE_AUTH;
@@ -1333,6 +1343,196 @@ static lm_err_t handle_pairing_response(lm_protocol_t *proto,
      * then do we challenge back. The peer identity is not pinned
      * anywhere durable until SESSION_READY. */
     return begin_handshake(proto);
+}
+
+static bool constant_time_equal(const uint8_t *a, const uint8_t *b,
+                                size_t len)
+{
+    uint8_t diff = 0;
+    for (size_t i = 0; i < len; i++) {
+        diff |= (uint8_t)(a[i] ^ b[i]);
+    }
+    return diff == 0;
+}
+
+/*
+ * Phone-side owner decision (pairing_confirmation, bootstrap v1,
+ * header sessionId 0). Fail closed on every check, in order:
+ * duplicate (one per attempt; a verbatim replay already died in the
+ * plaintext replay window, a re-sequenced copy dies here), live
+ * attempt state, pairing-window and whole-auth deadlines, exact
+ * binding to this attempt's session / both fingerprints / both
+ * ephemerals, and the domain-separated attempt digest recomputed
+ * from the claimed values (which must already equal the live ones).
+ * Any failure tears the attempt down -- there is no "ignore and let
+ * the owner retry inside the same window" path a prober could ride.
+ * confirmed=false is an explicit owner rejection: the event is
+ * delivered so the caller can abort/delete the bond, then the
+ * attempt is torn down here regardless of what the caller does.
+ * confirmed=true only records the phone side; our auth challenge
+ * stays withheld until the caller's dual gate (physical glasses
+ * accept + this decision) calls lm_protocol_confirm_pairing(true).
+ * The 8-digit code is never on the wire and never checked here.
+ */
+static lm_err_t handle_pairing_confirmation(lm_protocol_t *proto,
+                                            const lm_frame_t *frame,
+                                            uint32_t now_ms)
+{
+    if (proto->pairing_phone_confirmation_received) {
+        return fail(proto, LM_PROTOCOL_END_PROTOCOL_VIOLATION,
+                    LM_ERR_INVALID);
+    }
+    if (!proto->pairing_flow || proto->pairing_confirmed ||
+        !proto->handshake_active ||
+        !proto->handshake.peer_ephemeral_pinned ||
+        !proto->handshake.responded) {
+        return fail(proto, LM_PROTOCOL_END_PROTOCOL_VIOLATION,
+                    LM_ERR_INVALID);
+    }
+    /* Decided 2026-12-18: first pairing gets the full 60 s window
+     * for owner code comparison; the 10 s auth timeout applies to
+     * already-paired reconnect auth only. */
+    uint32_t auth_deadline_ms = proto->pairing_window_deadline_ms;
+    if (!proto->pairing_window_open ||
+        time_reached(now_ms, proto->pairing_window_deadline_ms) ||
+        time_reached(now_ms, auth_deadline_ms)) {
+        send_error_hint(proto, "pairing_rejected",
+                        "pairing window expired");
+        return fail(proto, LM_PROTOCOL_END_PAIRING_WINDOW,
+                    LM_ERR_AUTH_FAILED);
+    }
+
+    bool confirmed = false;
+    uint32_t session_id = 0;
+    uint32_t expires_in_ms = 0;
+    uint8_t glasses_fingerprint[LM_PROTOCOL_FINGERPRINT_BYTES];
+    uint8_t phone_fingerprint[LM_PROTOCOL_FINGERPRINT_BYTES];
+    uint8_t glasses_ephemeral[LM_PROTOCOL_EPHEMERAL_PUBLIC_KEY_BYTES];
+    uint8_t phone_ephemeral[LM_PROTOCOL_EPHEMERAL_PUBLIC_KEY_BYTES];
+    uint8_t attempt_digest[LM_PROTOCOL_PAIRING_CONFIRMATION_ATTEMPT_DIGEST_BYTES];
+    if (!json_field_bool(frame->payload, frame->payload_len, "confirmed",
+                         &confirmed) ||
+        !json_field_u32(frame->payload, frame->payload_len, "sessionId",
+                        &session_id) ||
+        !json_field_hex(frame->payload, frame->payload_len,
+                        "glassesFingerprintHex", glasses_fingerprint,
+                        sizeof(glasses_fingerprint)) ||
+        !json_field_hex(frame->payload, frame->payload_len,
+                        "phoneFingerprintHex", phone_fingerprint,
+                        sizeof(phone_fingerprint)) ||
+        !json_field_hex(frame->payload, frame->payload_len,
+                        "glassesEphemeralPublicKeyHex", glasses_ephemeral,
+                        sizeof(glasses_ephemeral)) ||
+        !json_field_hex(frame->payload, frame->payload_len,
+                        "phoneEphemeralPublicKeyHex", phone_ephemeral,
+                        sizeof(phone_ephemeral)) ||
+        !json_field_u32(frame->payload, frame->payload_len, "expiresInMs",
+                        &expires_in_ms) ||
+        !json_field_hex(frame->payload, frame->payload_len,
+                        "attemptDigestHex", attempt_digest,
+                        sizeof(attempt_digest))) {
+        return fail(proto, LM_PROTOCOL_END_PROTOCOL_VIOLATION,
+                    LM_ERR_INVALID);
+    }
+    /* Exact attempt binding. The handshake holds the glasses (local)
+     * and phone (peer) values pinned for this attempt; anything else
+     * is a wrong-attempt / substituted-identity decision. */
+    if (session_id != proto->session_id ||
+        expires_in_ms <
+            LM_PROTOCOL_PAIRING_CONFIRMATION_MIN_EXPIRES_IN_MS ||
+        expires_in_ms >
+            LM_PROTOCOL_PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS ||
+        !constant_time_equal(glasses_fingerprint,
+                             proto->handshake.local_fingerprint,
+                             sizeof(glasses_fingerprint)) ||
+        !constant_time_equal(phone_fingerprint,
+                             proto->handshake.peer_fingerprint,
+                             sizeof(phone_fingerprint)) ||
+        !constant_time_equal(glasses_ephemeral,
+                             proto->handshake.local_ephemeral_public,
+                             sizeof(glasses_ephemeral)) ||
+        !constant_time_equal(phone_ephemeral,
+                             proto->handshake.peer_ephemeral_public,
+                             sizeof(phone_ephemeral))) {
+        return fail(proto, LM_PROTOCOL_END_AUTH_FAILED,
+                    LM_ERR_AUTH_FAILED);
+    }
+
+    /* Attempt digest: SHA-256(domain || confirmed u8 || sessionId
+     * u32 BE || expiresInMs u32 BE || glassesFingerprint ||
+     * phoneFingerprint || glassesEphemeral || phoneEphemeral).
+     * Mirrors buildPairingConfirmationDigestInput in codec.mjs. */
+    uint8_t digest_input[sizeof(LM_PROTOCOL_PAIRING_CONFIRMATION_DOMAIN) -
+                         1 + 1 + 4 + 4 +
+                         2 * LM_PROTOCOL_FINGERPRINT_BYTES +
+                         2 * LM_PROTOCOL_EPHEMERAL_PUBLIC_KEY_BYTES];
+    uint8_t *p = digest_input;
+    size_t domain_len = sizeof(LM_PROTOCOL_PAIRING_CONFIRMATION_DOMAIN) - 1;
+    memcpy(p, LM_PROTOCOL_PAIRING_CONFIRMATION_DOMAIN, domain_len);
+    p += domain_len;
+    *p++ = confirmed ? 1u : 0u;
+    *p++ = (uint8_t)(session_id >> 24);
+    *p++ = (uint8_t)(session_id >> 16);
+    *p++ = (uint8_t)(session_id >> 8);
+    *p++ = (uint8_t)session_id;
+    *p++ = (uint8_t)(expires_in_ms >> 24);
+    *p++ = (uint8_t)(expires_in_ms >> 16);
+    *p++ = (uint8_t)(expires_in_ms >> 8);
+    *p++ = (uint8_t)expires_in_ms;
+    memcpy(p, glasses_fingerprint, sizeof(glasses_fingerprint));
+    p += sizeof(glasses_fingerprint);
+    memcpy(p, phone_fingerprint, sizeof(phone_fingerprint));
+    p += sizeof(phone_fingerprint);
+    memcpy(p, glasses_ephemeral, sizeof(glasses_ephemeral));
+    p += sizeof(glasses_ephemeral);
+    memcpy(p, phone_ephemeral, sizeof(phone_ephemeral));
+    p += sizeof(phone_ephemeral);
+    uint8_t computed_digest[LM_PROTOCOL_PAIRING_CONFIRMATION_ATTEMPT_DIGEST_BYTES];
+    lm_err_t sha_err = proto->config.crypto_ops->sha256(
+        proto->config.crypto_ops->ctx, digest_input,
+        (size_t)(p - digest_input), computed_digest);
+    lm_secure_zero(digest_input, sizeof(digest_input));
+    if (sha_err != LM_OK) {
+        return fail(proto, LM_PROTOCOL_END_AUTH_FAILED, sha_err);
+    }
+    bool digest_ok = constant_time_equal(
+        computed_digest, attempt_digest, sizeof(attempt_digest));
+    lm_secure_zero(computed_digest, sizeof(computed_digest));
+    lm_secure_zero(attempt_digest, sizeof(attempt_digest));
+    if (!digest_ok) {
+        return fail(proto, LM_PROTOCOL_END_AUTH_FAILED,
+                    LM_ERR_AUTH_FAILED);
+    }
+
+    proto->pairing_phone_confirmation_received = true;
+    /* Effective deadline: the earliest of the decision's own expiry,
+     * the pairing window, and the whole-auth deadline. All three are
+     * in the future here and intervals are < 2^31 ms, so signed
+     * differences order them safely across wraparound. */
+    uint32_t deadline_ms = now_ms + expires_in_ms;
+    if ((int32_t)(proto->pairing_window_deadline_ms - deadline_ms) < 0) {
+        deadline_ms = proto->pairing_window_deadline_ms;
+    }
+    if ((int32_t)(auth_deadline_ms - deadline_ms) < 0) {
+        deadline_ms = auth_deadline_ms;
+    }
+    lm_protocol_event_t event;
+    base_event(proto, LM_PROTOCOL_EVENT_PAIRING_PHONE_CONFIRMATION,
+               &event);
+    event.pairing_phone_confirmed = confirmed;
+    event.pairing_confirmation_deadline_ms = deadline_ms;
+    emit_event(proto, &event);
+    if (!confirmed) {
+        /* Explicit owner rejection aborts even if the caller ignores
+         * the event. The caller still owns bond deletion (its flow
+         * abort on SESSION_ENDED); nothing here pins the peer. */
+        if (proto->state == LM_PROTOCOL_STATE_AWAITING_CONFIRMATION) {
+            return fail(proto, LM_PROTOCOL_END_PAIRING_REJECTED,
+                        LM_ERR_AUTH_FAILED);
+        }
+        return LM_ERR_AUTH_FAILED; /* caller already tore it down */
+    }
+    return LM_OK;
 }
 
 static lm_err_t handle_auth_challenge(lm_protocol_t *proto,
@@ -1698,7 +1898,7 @@ lm_err_t lm_protocol_on_frame(lm_protocol_t *proto,
                   decoded.type == LM_MSG_AUTH_RESPONSE;
         break;
     case LM_PROTOCOL_STATE_AWAITING_CONFIRMATION:
-        allowed = false; /* only error/disconnect below */
+        allowed = decoded.type == LM_MSG_PAIRING_CONFIRMATION;
         break;
     default:
         allowed = false;
@@ -1740,6 +1940,8 @@ lm_err_t lm_protocol_on_frame(lm_protocol_t *proto,
         return handle_hello_response(proto, &decoded, now_ms);
     case LM_MSG_PAIRING_RESPONSE:
         return handle_pairing_response(proto, &decoded, now_ms);
+    case LM_MSG_PAIRING_CONFIRMATION:
+        return handle_pairing_confirmation(proto, &decoded, now_ms);
     case LM_MSG_AUTH_CHALLENGE:
         return handle_auth_challenge(proto, &decoded, now_ms);
     case LM_MSG_AUTH_RESPONSE:
@@ -1764,6 +1966,7 @@ lm_err_t lm_protocol_on_link_encrypted(lm_protocol_t *proto,
     proto->peer_known = false;
     proto->pairing_flow = false;
     proto->pairing_confirmed = false;
+    proto->pairing_phone_confirmation_received = false;
     proto->challenge_issued = false;
     proto->handshake_active = false;
     proto->session_established = false;
@@ -1837,8 +2040,13 @@ void lm_protocol_poll(lm_protocol_t *proto, uint32_t now_ms)
     case LM_PROTOCOL_STATE_AUTH:
     case LM_PROTOCOL_STATE_AWAITING_CONFIRMATION:
     case LM_PROTOCOL_STATE_AWAITING_SESSION_READY:
-        if (time_reached(now_ms, proto->attempt_started_ms +
-                                     proto->config.auth_timeout_ms)) {
+        uint32_t attempt_deadline_ms =
+            (proto->pairing_flow && !proto->pairing_confirmed &&
+             proto->pairing_window_open)
+                ? proto->pairing_window_deadline_ms
+                : proto->attempt_started_ms +
+                      proto->config.auth_timeout_ms;
+        if (time_reached(now_ms, attempt_deadline_ms)) {
             teardown(proto, LM_PROTOCOL_END_TIMEOUT, true);
             return;
         }

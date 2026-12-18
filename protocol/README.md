@@ -150,6 +150,7 @@ Type codes are never reused or renumbered. A retired type keeps its code forever
 | 2 | `hello_response` | phone → glasses | v1, session 0 | Selected version (always 2), app version, capabilities, pairing requirement, negotiated size limits. |
 | 3 | `pairing_request` | glasses → phone | v1, session 0 | Device **public** key + SHA-256 fingerprint, key algorithm, pairing method, requested capabilities. |
 | 4 | `pairing_response` | phone → glasses | v1, session 0 | Accepted (phone public key + fingerprint + assigned sessionId) or rejected with reason. |
+| 20 | `pairing_confirmation` | phone → glasses | v1, session 0 | Owner's explicit confirm/reject for one pairing attempt, bound by SHA-256 attempt digest to session, both fingerprints and both ephemerals. The 8-digit code is never sent. Glasses button alone can never complete pairing. |
 | 5 | `auth_challenge` | either | v2, assigned session | Single-use public nonce (32 bytes), challenge id, expiry, Ed25519 identity algorithm, challenger's X25519 ephemeral public key. |
 | 6 | `auth_response` | either | v2, assigned session | Responder's X25519 ephemeral public key + Ed25519 signature over the v2 transcript binding both ephemerals. |
 | 7 | `session_ready` | phone → glasses | sealed inner | Auth succeeded; heartbeat interval and negotiated limits. First phone→glasses sealed frame; no capture/media before this. |

@@ -276,6 +276,7 @@ public enum ProtocolCodec {
         case "hello_response": _ = try HelloResponse.decode(object: object)
         case "pairing_request": _ = try PairingRequest.decode(object: object)
         case "pairing_response": _ = try PairingResponse.decode(object: object)
+        case "pairing_confirmation": _ = try PairingConfirmation.decode(object: object)
         case "auth_challenge": _ = try AuthChallengePayload.decode(object: object)
         case "auth_response": _ = try AuthResponsePayload.decode(object: object)
         case "session_ready": _ = try SessionReadyPayload.decode(object: object)
@@ -987,6 +988,127 @@ public struct PairingResponse: Sendable, Equatable {
                 "keyAlgorithm", values: ProtocolConstants.enums["keyAlgorithm"] ?? []),
             reason: try fields.optionalEnumeration(
                 "reason", values: ProtocolConstants.enums["pairingRejectReason"] ?? []))
+        try value.validate()
+        return value
+    }
+}
+
+/// Phone-to-glasses owner decision for one pairing attempt
+/// (bootstrap v1, header sessionId 0). Build only after the owner
+/// explicitly confirms or rejects the code comparison; the 8-digit
+/// code itself is never sent. `attemptDigestHex` is SHA-256 over
+/// `ProtocolConstants.pairingConfirmationDomain` || confirmed (0/1)
+/// || sessionId (u32 BE) || expiresInMs (u32 BE) || glasses
+/// fingerprint || phone fingerprint || glasses ephemeral || phone
+/// ephemeral (see protocol/schema.json). Shape validation here does
+/// not prove the digest or the attempt binding; the glasses verify
+/// both and abort on duplicate/replay/wrong-attempt/expired input.
+public struct PairingConfirmation: Sendable, Equatable {
+    public var confirmed: Bool
+    /// Attempt sessionId from pairing_response (header stays 0).
+    public var sessionID: UInt32
+    public var glassesFingerprintHex: String
+    public var phoneFingerprintHex: String
+    public var glassesEphemeralPublicKeyHex: String
+    public var phoneEphemeralPublicKeyHex: String
+    public var expiresInMs: Int
+    public var attemptDigestHex: String
+
+    public init(
+        confirmed: Bool, sessionID: UInt32,
+        glassesFingerprintHex: String, phoneFingerprintHex: String,
+        glassesEphemeralPublicKeyHex: String,
+        phoneEphemeralPublicKeyHex: String,
+        expiresInMs: Int, attemptDigestHex: String
+    ) {
+        self.confirmed = confirmed
+        self.sessionID = sessionID
+        self.glassesFingerprintHex = glassesFingerprintHex
+        self.phoneFingerprintHex = phoneFingerprintHex
+        self.glassesEphemeralPublicKeyHex = glassesEphemeralPublicKeyHex
+        self.phoneEphemeralPublicKeyHex = phoneEphemeralPublicKeyHex
+        self.expiresInMs = expiresInMs
+        self.attemptDigestHex = attemptDigestHex
+    }
+
+    public func validate() throws {
+        try PayloadValidation.check(
+            sessionID != 0, field: "pairing_confirmation.sessionId")
+        try PayloadValidation.check(
+            Hex.isLowerHex(glassesFingerprintHex, chars: 64),
+            field: "pairing_confirmation.glassesFingerprintHex")
+        try PayloadValidation.check(
+            Hex.isLowerHex(phoneFingerprintHex, chars: 64),
+            field: "pairing_confirmation.phoneFingerprintHex")
+        try PayloadValidation.check(
+            Hex.isLowerHex(glassesEphemeralPublicKeyHex, chars: 64),
+            field: "pairing_confirmation.glassesEphemeralPublicKeyHex")
+        try PayloadValidation.check(
+            Hex.isLowerHex(phoneEphemeralPublicKeyHex, chars: 64),
+            field: "pairing_confirmation.phoneEphemeralPublicKeyHex")
+        try PayloadValidation.check(
+            expiresInMs >= ProtocolConstants.pairingConfirmationMinExpiresInMs
+                && expiresInMs
+                    <= ProtocolConstants.pairingConfirmationMaxExpiresInMs,
+            field: "pairing_confirmation.expiresInMs")
+        try PayloadValidation.check(
+            Hex.isLowerHex(attemptDigestHex, chars: 64),
+            field: "pairing_confirmation.attemptDigestHex")
+        try PayloadValidation.check(
+            glassesFingerprintHex != phoneFingerprintHex,
+            field: "pairing_confirmation.phoneFingerprintHex")
+        try PayloadValidation.check(
+            glassesEphemeralPublicKeyHex != phoneEphemeralPublicKeyHex,
+            field: "pairing_confirmation.phoneEphemeralPublicKeyHex")
+    }
+
+    public func jsonData() throws -> Data {
+        try validate()
+        return OrderedJSON.object([
+            ("confirmed", .bool(confirmed)),
+            ("sessionId", .int(Int64(sessionID))),
+            ("glassesFingerprintHex", .string(glassesFingerprintHex)),
+            ("phoneFingerprintHex", .string(phoneFingerprintHex)),
+            ("glassesEphemeralPublicKeyHex",
+             .string(glassesEphemeralPublicKeyHex)),
+            ("phoneEphemeralPublicKeyHex",
+             .string(phoneEphemeralPublicKeyHex)),
+            ("expiresInMs", .int(Int64(expiresInMs))),
+            ("attemptDigestHex", .string(attemptDigestHex)),
+        ])
+    }
+
+    public static func decode(jsonData: Data) throws -> PairingConfirmation {
+        try decode(object: parseJSONObject(jsonData))
+    }
+
+    static func decode(object: [String: Any]) throws -> PairingConfirmation {
+        let fields = try PayloadFields(
+            typeName: "pairing_confirmation", object: object,
+            required: ["confirmed", "sessionId", "glassesFingerprintHex",
+                       "phoneFingerprintHex",
+                       "glassesEphemeralPublicKeyHex",
+                       "phoneEphemeralPublicKeyHex", "expiresInMs",
+                       "attemptDigestHex"])
+        let value = PairingConfirmation(
+            confirmed: try fields.bool("confirmed"),
+            sessionID: UInt32(try fields.int(
+                "sessionId", min: 1, max: Int64(UInt32.max))),
+            glassesFingerprintHex: try fields.hex(
+                "glassesFingerprintHex", chars: 64),
+            phoneFingerprintHex: try fields.hex(
+                "phoneFingerprintHex", chars: 64),
+            glassesEphemeralPublicKeyHex: try fields.hex(
+                "glassesEphemeralPublicKeyHex", chars: 64),
+            phoneEphemeralPublicKeyHex: try fields.hex(
+                "phoneEphemeralPublicKeyHex", chars: 64),
+            expiresInMs: Int(try fields.int(
+                "expiresInMs",
+                min: Int64(
+                    ProtocolConstants.pairingConfirmationMinExpiresInMs),
+                max: Int64(
+                    ProtocolConstants.pairingConfirmationMaxExpiresInMs))),
+            attemptDigestHex: try fields.hex("attemptDigestHex", chars: 64))
         try value.validate()
         return value
     }

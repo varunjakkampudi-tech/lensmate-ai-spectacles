@@ -1,0 +1,55 @@
+# XcodeGen spec for the LensMate iOS app target.
+# Generate on a Mac:  cd mobile/ios && xcodegen generate && open LensMate.xcodeproj
+# The generated .xcodeproj is not committed; this file is the source of truth.
+# See docs/ios-app-target.md for signing, verification, and open items.
+name: LensMate
+options:
+  bundleIdPrefix: tech.lensmate
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+packages:
+  LensMate:
+    path: .
+targets:
+  LensMate:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: App
+        excludes:
+          - README.md
+          - Info.plist
+          - LensMate.entitlements
+    dependencies:
+      - package: LensMate
+        product: LensMateCore
+      - package: LensMate
+        product: LensMateBLE
+      - package: LensMate
+        product: LensMateBroker
+      - package: LensMate
+        product: LensMateSecurity
+      - package: LensMate
+        product: LensMateAudio
+    info:
+      path: App/Info.plist
+    entitlements:
+      path: App/LensMate.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tech.lensmate.companion
+        PRODUCT_NAME: LensMate
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/LensMate.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_PREVIEWS: "YES"
+        # Signing team is set by the owner in Xcode (never committed).
+        CODE_SIGN_STYLE: Automatic

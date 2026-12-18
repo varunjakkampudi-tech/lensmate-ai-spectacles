@@ -37,6 +37,11 @@ static long g_fuzz_iterations = 0;
 #define H16 "0123456789abcdef"
 #define H64 H16 H16 H16 H16
 #define H128 H64 H64
+#define H64_11 "1111111111111111" "1111111111111111" "1111111111111111" "1111111111111111"
+#define H64_22 "2222222222222222" "2222222222222222" "2222222222222222" "2222222222222222"
+#define H64_33 "3333333333333333" "3333333333333333" "3333333333333333" "3333333333333333"
+#define H64_44 "4444444444444444" "4444444444444444" "4444444444444444" "4444444444444444"
+#define H64_55 "5555555555555555" "5555555555555555" "5555555555555555" "5555555555555555"
 #define BS "\\"
 
 typedef struct {
@@ -119,6 +124,20 @@ static const valid_case_t VALID_CASES[] = {
      "\",\"keyAlgorithm\":\"ed25519\"}"},
     {LM_MSG_PAIRING_RESPONSE,
      "{\"accepted\":false,\"sessionId\":0,\"reason\":\"user_rejected\"}"},
+    {LM_MSG_PAIRING_CONFIRMATION,
+     "{\"confirmed\":true,\"sessionId\":424242,"
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_22 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
+     "\"expiresInMs\":30000,\"attemptDigestHex\":\"" H64_55 "\"}"},
+    {LM_MSG_PAIRING_CONFIRMATION,
+     "{\"confirmed\":false,\"sessionId\":1,"
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_22 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
+     "\"expiresInMs\":1000,\"attemptDigestHex\":\"" H64_55 "\"}"},
     {LM_MSG_AUTH_CHALLENGE,
      "{\"challengeId\":1,\"nonceHex\":\"" H64
      "\",\"expiresInMs\":1000,\"keyAlgorithm\":\"ed25519\","
@@ -429,6 +448,64 @@ static const invalid_case_t INVALID_CASES[] = {
     {LM_MSG_PAIRING_RESPONSE,
      "{\"accepted\":\"yes\",\"sessionId\":0,\"reason\":\"timeout\"}", V,
      "accepted"},
+    /* pairing_confirmation: bound attempt, expiry, no code, no
+     * reflected fingerprints/ephemerals. */
+    {LM_MSG_PAIRING_CONFIRMATION,
+     "{\"confirmed\":true,\"sessionId\":0,"
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_22 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
+     "\"expiresInMs\":30000,\"attemptDigestHex\":\"" H64_55 "\"}",
+     V, "sessionId"},
+    {LM_MSG_PAIRING_CONFIRMATION,
+     "{\"confirmed\":\"yes\",\"sessionId\":5,"
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_22 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
+     "\"expiresInMs\":30000,\"attemptDigestHex\":\"" H64_55 "\"}",
+     V, "confirmed"},
+    {LM_MSG_PAIRING_CONFIRMATION,
+     "{\"confirmed\":true,\"sessionId\":5,\"code\":\"12345678\","
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_22 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
+     "\"expiresInMs\":30000,\"attemptDigestHex\":\"" H64_55 "\"}",
+     V, NULL}, /* unknown field: the code itself is never sent */
+    {LM_MSG_PAIRING_CONFIRMATION,
+     "{\"confirmed\":true,\"sessionId\":5,"
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_11 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
+     "\"expiresInMs\":30000,\"attemptDigestHex\":\"" H64_55 "\"}",
+     V, "phoneFingerprintHex"},
+    {LM_MSG_PAIRING_CONFIRMATION,
+     "{\"confirmed\":true,\"sessionId\":5,"
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_22 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"expiresInMs\":30000,\"attemptDigestHex\":\"" H64_55 "\"}",
+     V, "phoneEphemeralPublicKeyHex"},
+    {LM_MSG_PAIRING_CONFIRMATION,
+     "{\"confirmed\":true,\"sessionId\":5,"
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_22 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
+     "\"expiresInMs\":60001,\"attemptDigestHex\":\"" H64_55 "\"}",
+     V, "expiresInMs"},
+    {LM_MSG_PAIRING_CONFIRMATION,
+     "{\"confirmed\":true,\"sessionId\":5,"
+     "\"glassesFingerprintHex\":\"" H64_11 "\","
+     "\"phoneFingerprintHex\":\"" H64_22 "\","
+     "\"glassesEphemeralPublicKeyHex\":\"" H64_33 "\","
+     "\"phoneEphemeralPublicKeyHex\":\"" H64_44 "\","
+     "\"expiresInMs\":30000,\"attemptDigestHex\":\"abcd\"}",
+     V, "attemptDigestHex"},
     /* auth: constant algorithms and exact hex lengths. */
     {LM_MSG_AUTH_CHALLENGE,
      "{\"challengeId\":0,\"nonceHex\":\"" H64
@@ -919,6 +996,9 @@ static const char *const KNOWN_FIELDS[] = {
     "nextExpectedChunk", "receivedBitmapHex", "nackedSequence",
     "missingChunks", "retryAfterMs", "target", "code", "message",
     "retryable", "relatedSequence", "willReconnect",
+    "confirmed", "glassesFingerprintHex", "phoneFingerprintHex",
+    "glassesEphemeralPublicKeyHex", "phoneEphemeralPublicKeyHex",
+    "attemptDigestHex",
 };
 
 static uint32_t g_rng_state = 0x4C4D5632u; /* fixed seed: reproducible */

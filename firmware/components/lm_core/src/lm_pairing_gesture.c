@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-/* See lm_pairing_gesture.h and docs/pairing-ux.md (D1 pending).
+/* See lm_pairing_gesture.h and docs/pairing-ux.md (D1 DECIDED: extra-long).
  * Pure classifier: button events + context in, gesture token out. */
 
 static bool kind_valid(lm_pairing_gesture_kind_t kind)

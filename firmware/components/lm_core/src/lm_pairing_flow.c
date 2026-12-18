@@ -255,6 +255,32 @@ lm_err_t lm_pairing_flow_phone_confirm(lm_pairing_flow_t *flow,
     return maybe_consume_gate(flow, now_ms);
 }
 
+lm_err_t lm_pairing_flow_repeat_code(lm_pairing_flow_t *flow,
+                                     uint32_t now_ms)
+{
+    if (!ops_usable(flow)) {
+        return LM_ERR_INVALID;
+    }
+    if (!flow->window_open || !flow->confirmation_pending ||
+        lm_digit_prompt_state(&flow->prompt) !=
+            LM_PAIRING_AWAITING_CONFIRM) {
+        return LM_ERR_INVALID;
+    }
+    lm_err_t err = flow->ops.play_digits(flow->ops.ctx, &flow->prompt,
+                                         now_ms);
+    if (err == LM_ERR_INVALID) {
+        /* Play cap reached (or route refused before any token):
+         * nothing leaked, attempt continues to its deadline. */
+        return err;
+    }
+    if (err != LM_OK) {
+        uint32_t actions = lm_digit_prompt_abort(&flow->prompt, now_ms);
+        reject_and_execute(flow, actions, now_ms);
+        return err;
+    }
+    return LM_OK;
+}
+
 void lm_pairing_flow_poll(lm_pairing_flow_t *flow, uint32_t now_ms)
 {
     if (!ops_usable(flow)) {

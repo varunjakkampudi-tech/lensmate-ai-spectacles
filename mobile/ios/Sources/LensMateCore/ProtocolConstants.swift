@@ -68,6 +68,7 @@ public enum ProtocolConstants {
         "error": 17,
         "disconnect": 18,
         "sealed_frame": 19,
+        "pairing_confirmation": 20,
     ]
 
     public static let typeNames: [UInt8: String] = Dictionary(
@@ -80,7 +81,16 @@ public enum ProtocolConstants {
     /// Bootstrap types, always version 1 framing with sessionId 0.
     public static let bootstrapTypes: [String] = [
         "hello_request", "hello_response", "pairing_request", "pairing_response",
+        "pairing_confirmation",
     ]
+
+    /// Pairing-confirmation attempt binding: `attemptDigestHex` is
+    /// SHA-256 over the domain-separated input in
+    /// `protocol/schema.json`; the 8-digit code itself is never sent.
+    public static let pairingConfirmationDomain = "lensmate-pairing-confirmation-v1"
+    public static let pairingConfirmationAttemptDigestBytes = 32
+    public static let pairingConfirmationMinExpiresInMs = 1000
+    public static let pairingConfirmationMaxExpiresInMs = 60000
 
     /// Plaintext version 2 types carrying signed ephemeral keys.
     public static let authTypes: [String] = ["auth_challenge", "auth_response"]
@@ -99,6 +109,7 @@ public enum ProtocolConstants {
         "hello_response",
         "pairing_request",
         "pairing_response",
+        "pairing_confirmation",
         "error",
         "disconnect",
     ]

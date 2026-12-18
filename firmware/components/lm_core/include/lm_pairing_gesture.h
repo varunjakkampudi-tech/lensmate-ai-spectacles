@@ -20,7 +20,7 @@
  * No radio/phone event type exists in its input, so nothing remote
  * can open the window through here.
  *
- * The gesture mapping itself is owner decision D1 in
+ * The gesture mapping is DECIDED D1 in
  * docs/pairing-ux.md and is still PENDING. All three candidate
  * mappings are implemented behind config so the decision, when made,
  * is a config change rather than new logic; the default is the
@@ -50,7 +50,7 @@
  */
 
 typedef enum {
-    /* D1(a), recommended, default: extra-long press (>= 1.5 s,
+    /* D1 DECIDED: extra-long press (>= 1.5 s,
      * button.h) while disconnected. Fires while held. */
     LM_PAIRING_GESTURE_KIND_EXTRA_LONG = 0,
     /* D1(b): long press (600 ms..1.5 s) while disconnected. */
@@ -60,7 +60,7 @@ typedef enum {
     LM_PAIRING_GESTURE_KIND_TRIPLE_SHORT
 } lm_pairing_gesture_kind_t;
 
-/* Triple-short bounds. TODO(owner/bench): tune with real users if D1
+/* Triple-short bounds. TODO(owner/bench): tune with real users if the D1 alternative were ever revisited
  * selects this mapping; proposals, not measurements. */
 #define LM_PAIRING_GESTURE_TRIPLE_COUNT 3u
 #define LM_PAIRING_GESTURE_TRIPLE_GAP_MS 1500u
@@ -90,7 +90,7 @@ typedef struct {
     uint32_t latched_until_ms;  /* latch expiry (window duration) */
 } lm_pairing_gesture_machine_t;
 
-/* Default config is the D1(a) recommendation, still pending owner
+/* Default config is the DECIDED D1 mapping (extra-long);
  * approval. An out-of-range kind fails closed to a machine that
  * never emits (state stays IDLE, feed returns NONE). */
 void lm_pairing_gesture_init(lm_pairing_gesture_machine_t *gesture,

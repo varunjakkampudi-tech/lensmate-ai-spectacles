@@ -13,7 +13,18 @@ credentials*.json
 secrets*.json
 captures/
 recordings/
-media/
+# Captured media never belongs in source control. media/ at the repo
+# root is the codec-negotiation module (code + vectors only); every
+# other file under any media/ directory stays ignored.
+**/media/*
+!media/negotiation.mjs
+!media/negotiation.test.mjs
+!media/negotiation-vectors.json
+
+# Synthetic digit test tones (scripts/generate-digit-test-assets.mjs):
+# generated locally for tests, never bundled or committed.
+tests/fixtures/digit-test-assets/
+*.pcm
 
 # Broker runtime state (quota/spend accounting) never belongs in source control.
 broker/data/

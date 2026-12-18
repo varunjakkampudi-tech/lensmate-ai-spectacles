@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Complete file protection for memory records and app data: files
+	     are unreadable while the phone is locked. The encrypted memory
+	     store also sets complete protection per file; this makes it the
+	     default for everything the app writes. -->
+	<key>com.apple.developer.default-data-protection</key>
+	<string>NSFileProtectionComplete</string>
+	<!-- Deliberately absent:
+	     - keychain-access-groups: app-only default group is correct;
+	       KeychainStore items use WhenUnlockedThisDeviceOnly.
+	     - aps-environment / push: no notifications in Version 1.
+	     - app groups / iCloud: no shared container, no cloud sync of
+	       memories.
+	     Add an entitlement only with a feature that needs it, and
+	     update docs/ios-app-target.md in the same change. -->
+</dict>
+</plist>

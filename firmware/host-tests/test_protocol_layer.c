@@ -286,6 +286,9 @@ typedef struct {
     int window_closed;
     int confirmation_required;
     char pairing_code[9];
+    int phone_confirmations;
+    bool last_phone_confirmed;
+    uint32_t last_phone_deadline_ms;
     uint8_t confirm_peer_public[32];
     int session_ready;
     bool ready_new_pairing;
@@ -313,6 +316,7 @@ typedef struct {
     bool session_active;
     uint32_t session_id;
     uint32_t next_plaintext_sequence;
+    size_t last_plaintext_wire_len;
     uint8_t scratch[LM_PROTOCOL_MAX_SEALED_PLAINTEXT_BYTES];
     uint8_t wire[LM_PROTOCOL_MAX_FRAME_BYTES];
     uint8_t inner[LM_PROTOCOL_MAX_FRAME_BYTES];
@@ -375,6 +379,12 @@ static void record_event(void *ctx, const lm_protocol_event_t *event)
         break;
     case LM_PROTOCOL_EVENT_PAIRING_WINDOW_CLOSED:
         log->window_closed++;
+        break;
+    case LM_PROTOCOL_EVENT_PAIRING_PHONE_CONFIRMATION:
+        log->phone_confirmations++;
+        log->last_phone_confirmed = event->pairing_phone_confirmed;
+        log->last_phone_deadline_ms =
+            event->pairing_confirmation_deadline_ms;
         break;
     case LM_PROTOCOL_EVENT_PAIRING_CONFIRMATION_REQUIRED:
         log->confirmation_required++;
@@ -504,6 +514,7 @@ static lm_err_t phone_send_plaintext(fixture_t *f, lm_msg_type_t type,
         (const uint8_t *)payload, strlen(payload), f->phone.wire,
         sizeof(f->phone.wire), &wire_len);
     CHECK(err == LM_CODEC_OK);
+    f->phone.last_plaintext_wire_len = wire_len;
     f->phone.next_plaintext_sequence++;
     return lm_protocol_on_frame(&f->proto, LM_BLE_CHANNEL_CONTROL,
                                 f->phone.wire, wire_len, f->now_ms);
@@ -698,6 +709,127 @@ static void phone_verify_glasses_response(fixture_t *f)
                       32));
     CHECK(lm_handshake_verify_response(&f->phone.handshake, &response) ==
           LM_SESSION_OK);
+}
+
+/* Phone-side owner decision (pairing_confirmation). Builds the exact
+ * domain-separated attempt digest from the phone handshake's view:
+ * peer = glasses, local = phone. Tamper flags isolate one failure:
+ * wrong_session / wrong_fingerprint recompute the digest for the
+ * claimed (wrong) values so only the binding check can catch them;
+ * bad_digest flips the digest itself. */
+typedef struct {
+    bool confirmed;
+    uint32_t session_id; /* 0 = use the attempt session */
+    uint32_t expires_in_ms;
+    bool wrong_fingerprint;
+    bool wrong_ephemeral;
+    bool bad_digest;
+    bool include_code_field;
+} phone_confirmation_opts_t;
+
+static lm_err_t phone_send_pairing_confirmation(
+    fixture_t *f, const phone_confirmation_opts_t *opts)
+{
+    uint32_t session_id = opts->session_id != 0 ? opts->session_id
+                                                : f->phone.session_id;
+    uint8_t glasses_fp[32];
+    uint8_t phone_fp[32];
+    uint8_t glasses_eph[32];
+    uint8_t phone_eph[32];
+    memcpy(glasses_fp, f->phone.handshake.peer_fingerprint, 32);
+    memcpy(phone_fp, f->phone.handshake.local_fingerprint, 32);
+    memcpy(glasses_eph, f->phone.handshake.peer_ephemeral_public, 32);
+    memcpy(phone_eph, f->phone.handshake.local_ephemeral_public, 32);
+    if (opts->wrong_fingerprint) {
+        phone_fp[0] ^= 0x01;
+    }
+    if (opts->wrong_ephemeral) {
+        phone_eph[0] ^= 0x01;
+    }
+    uint8_t input[169];
+    uint8_t *p = input;
+    size_t domain_len = strlen(LM_PROTOCOL_PAIRING_CONFIRMATION_DOMAIN);
+    memcpy(p, LM_PROTOCOL_PAIRING_CONFIRMATION_DOMAIN, domain_len);
+    p += domain_len;
+    *p++ = opts->confirmed ? 1u : 0u;
+    *p++ = (uint8_t)(session_id >> 24);
+    *p++ = (uint8_t)(session_id >> 16);
+    *p++ = (uint8_t)(session_id >> 8);
+    *p++ = (uint8_t)session_id;
+    *p++ = (uint8_t)(opts->expires_in_ms >> 24);
+    *p++ = (uint8_t)(opts->expires_in_ms >> 16);
+    *p++ = (uint8_t)(opts->expires_in_ms >> 8);
+    *p++ = (uint8_t)opts->expires_in_ms;
+    memcpy(p, glasses_fp, 32);
+    p += 32;
+    memcpy(p, phone_fp, 32);
+    p += 32;
+    memcpy(p, glasses_eph, 32);
+    p += 32;
+    memcpy(p, phone_eph, 32);
+    p += 32;
+    CHECK((size_t)(p - input) == sizeof(input));
+    uint8_t digest[32];
+    CHECK(k_openssl_ops.sha256(NULL, input, sizeof(input), digest) ==
+          LM_OK);
+    if (opts->bad_digest) {
+        digest[0] ^= 0x01;
+    }
+    char glasses_fp_hex[65];
+    char phone_fp_hex[65];
+    char glasses_eph_hex[65];
+    char phone_eph_hex[65];
+    char digest_hex[65];
+    to_hex(glasses_fp, 32, glasses_fp_hex);
+    to_hex(phone_fp, 32, phone_fp_hex);
+    to_hex(glasses_eph, 32, glasses_eph_hex);
+    to_hex(phone_eph, 32, phone_eph_hex);
+    to_hex(digest, 32, digest_hex);
+    char payload[1024];
+    (void)snprintf(
+        payload, sizeof(payload),
+        "{\"confirmed\":%s,\"sessionId\":%lu,"
+        "\"glassesFingerprintHex\":\"%s\","
+        "\"phoneFingerprintHex\":\"%s\","
+        "\"glassesEphemeralPublicKeyHex\":\"%s\","
+        "\"phoneEphemeralPublicKeyHex\":\"%s\","
+        "\"expiresInMs\":%lu,\"attemptDigestHex\":\"%s\"%s}",
+        opts->confirmed ? "true" : "false", (unsigned long)session_id,
+        glasses_fp_hex, phone_fp_hex, glasses_eph_hex, phone_eph_hex,
+        (unsigned long)opts->expires_in_ms, digest_hex,
+        opts->include_code_field ? ",\"code\":\"12345678\"" : "");
+    return phone_send_plaintext(f, LM_MSG_PAIRING_CONFIRMATION, 1, 0,
+                                payload);
+}
+
+static phone_confirmation_opts_t confirmation_opts(bool confirmed)
+{
+    phone_confirmation_opts_t opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.confirmed = confirmed;
+    opts.expires_in_ms = 30000;
+    return opts;
+}
+
+/* Drive an unpaired attempt to AWAITING_CONFIRMATION (code derived,
+ * glasses challenge withheld, transport queue drained). */
+static void drive_pairing_to_awaiting_confirmation(fixture_t *f,
+                                                   uint32_t session_id)
+{
+    CHECK(lm_protocol_open_pairing_window(&f->proto, f->now_ms, 60000) ==
+          LM_OK);
+    CHECK(lm_protocol_on_link_encrypted(&f->proto, f->now_ms) == LM_OK);
+    CHECK(pop_glasses_type(f) == LM_MSG_HELLO_REQUEST);
+    CHECK(phone_hello_response(f, true, 16384, 8192) == LM_OK);
+    CHECK(pop_glasses_type(f) == LM_MSG_PAIRING_REQUEST);
+    phone_begin_handshake(f, session_id);
+    CHECK(phone_pairing_response(f, true, session_id) == LM_OK);
+    CHECK(phone_send_challenge(f) == LM_OK);
+    phone_verify_glasses_response(f);
+    CHECK(f->transport.count == 0);
+    CHECK(lm_protocol_state(&f->proto) ==
+          LM_PROTOCOL_STATE_AWAITING_CONFIRMATION);
+    CHECK(f->events.confirmation_required == 1);
 }
 
 static void phone_complete(fixture_t *f)
@@ -950,6 +1082,19 @@ static void test_pairing_flow_with_confirmation(void)
     CHECK(strcmp(phone_code, f.events.pairing_code) == 0);
     check_sends_fail_closed(&f);
 
+    /* Phone-side owner decision first: recorded, deadline capped by
+     * the auth timeout, but our challenge stays withheld until the
+     * glasses-side gate also completes (confirm_pairing below). */
+    phone_confirmation_opts_t opts = confirmation_opts(true);
+    CHECK(phone_send_pairing_confirmation(&f, &opts) == LM_OK);
+    CHECK(f.events.phone_confirmations == 1);
+    CHECK(f.events.last_phone_confirmed);
+    CHECK(f.events.last_phone_deadline_ms > f.now_ms);
+    CHECK(f.transport.count == 0);
+    CHECK(lm_protocol_state(&f.proto) ==
+          LM_PROTOCOL_STATE_AWAITING_CONFIRMATION);
+    check_sends_fail_closed(&f);
+
     CHECK(lm_protocol_confirm_pairing(&f.proto, true, f.now_ms) == LM_OK);
     CHECK(f.events.window_closed == 1);
     CHECK(!lm_protocol_pairing_window_open(&f.proto));
@@ -971,6 +1116,150 @@ static void test_pairing_flow_with_confirmation(void)
           f.events.last_end_reason == LM_PROTOCOL_END_LINK_DOWN);
     CHECK(lm_protocol_set_peer_identity(
               &f.proto, true, LM_VECTOR_PHONE_IDENTITY_PUBLIC) == LM_OK);
+}
+
+/* pairing_confirmation fail-closed matrix: rejection, missing phone
+ * signal, wrong attempt binding, digest mismatch, duplicate, verbatim
+ * replay, expiry, wrong state, and a smuggled code field. Every case
+ * must abort with no glasses challenge and no session. */
+static void test_pairing_phone_confirmation_fail_closed(void)
+{
+    static fixture_t f;
+    phone_confirmation_opts_t opts;
+
+    /* Explicit phone rejection aborts; event delivered, then ended. */
+    fixture_init(&f, false);
+    drive_pairing_to_awaiting_confirmation(&f, 0x11111111u);
+    opts = confirmation_opts(false);
+    CHECK(phone_send_pairing_confirmation(&f, &opts) ==
+          LM_ERR_AUTH_FAILED);
+    CHECK(f.events.phone_confirmations == 1);
+    CHECK(!f.events.last_phone_confirmed);
+    CHECK(f.events.ended == 1 &&
+          f.events.last_end_reason == LM_PROTOCOL_END_PAIRING_REJECTED);
+    CHECK(f.events.session_ready == 0);
+    CHECK(f.transport.count == 0); /* no challenge issued */
+    check_sends_fail_closed(&f);
+
+    /* Glasses-side accept alone (no phone signal) is refused. */
+    fixture_init(&f, false);
+    drive_pairing_to_awaiting_confirmation(&f, 0x22222222u);
+    CHECK(lm_protocol_confirm_pairing(&f.proto, true, f.now_ms) ==
+          LM_ERR_AUTH_FAILED);
+    CHECK(f.events.ended == 1 &&
+          f.events.last_end_reason == LM_PROTOCOL_END_PAIRING_REJECTED);
+    /* Error hint only; our challenge was never issued. */
+    CHECK(pop_glasses_type(&f) == LM_MSG_ERROR);
+    CHECK(f.transport.count == 0);
+    check_sends_fail_closed(&f);
+
+    /* Wrong attempt session, digest recomputed for the claimed value:
+     * only the live-attempt binding can catch it. */
+    fixture_init(&f, false);
+    drive_pairing_to_awaiting_confirmation(&f, 0x33333333u);
+    opts = confirmation_opts(true);
+    opts.session_id = 0x33333334u;
+    CHECK(phone_send_pairing_confirmation(&f, &opts) ==
+          LM_ERR_AUTH_FAILED);
+    CHECK(f.events.phone_confirmations == 0);
+    CHECK(f.events.last_end_reason == LM_PROTOCOL_END_AUTH_FAILED);
+    CHECK(f.transport.count == 0);
+
+    /* Wrong phone fingerprint / ephemeral, digest recomputed. */
+    fixture_init(&f, false);
+    drive_pairing_to_awaiting_confirmation(&f, 0x44444444u);
+    opts = confirmation_opts(true);
+    opts.wrong_fingerprint = true;
+    CHECK(phone_send_pairing_confirmation(&f, &opts) ==
+          LM_ERR_AUTH_FAILED);
+    CHECK(f.events.last_end_reason == LM_PROTOCOL_END_AUTH_FAILED);
+
+    fixture_init(&f, false);
+    drive_pairing_to_awaiting_confirmation(&f, 0x55555555u);
+    opts = confirmation_opts(true);
+    opts.wrong_ephemeral = true;
+    CHECK(phone_send_pairing_confirmation(&f, &opts) ==
+          LM_ERR_AUTH_FAILED);
+    CHECK(f.events.last_end_reason == LM_PROTOCOL_END_AUTH_FAILED);
+
+    /* Correct binding, tampered digest. */
+    fixture_init(&f, false);
+    drive_pairing_to_awaiting_confirmation(&f, 0x66666666u);
+    opts = confirmation_opts(true);
+    opts.bad_digest = true;
+    CHECK(phone_send_pairing_confirmation(&f, &opts) ==
+          LM_ERR_AUTH_FAILED);
+    CHECK(f.events.phone_confirmations == 0);
+    CHECK(f.events.last_end_reason == LM_PROTOCOL_END_AUTH_FAILED);
+    CHECK(f.transport.count == 0);
+
+    /* Smuggled 8-digit code field: strict JSON validation refuses. */
+    fixture_init(&f, false);
+    drive_pairing_to_awaiting_confirmation(&f, 0x77777777u);
+    opts = confirmation_opts(true);
+    opts.include_code_field = true;
+    CHECK(phone_send_pairing_confirmation(&f, &opts) != LM_OK);
+    CHECK(f.events.phone_confirmations == 0);
+    CHECK(f.events.session_ready == 0);
+    CHECK(f.transport.count == 0);
+
+    /* Duplicate: second decision (fresh sequence) tears down. */
+    fixture_init(&f, false);
+    drive_pairing_to_awaiting_confirmation(&f, 0x11112222u);
+    opts = confirmation_opts(true);
+    CHECK(phone_send_pairing_confirmation(&f, &opts) == LM_OK);
+    CHECK(phone_send_pairing_confirmation(&f, &opts) == LM_ERR_INVALID);
+    CHECK(f.events.phone_confirmations == 1);
+    CHECK(f.events.last_end_reason ==
+          LM_PROTOCOL_END_PROTOCOL_VIOLATION);
+    CHECK(f.transport.count == 0);
+    check_sends_fail_closed(&f);
+
+    /* Verbatim replay: same wire bytes / sequence again. */
+    fixture_init(&f, false);
+    drive_pairing_to_awaiting_confirmation(&f, 0x33334444u);
+    opts = confirmation_opts(true);
+    CHECK(phone_send_pairing_confirmation(&f, &opts) == LM_OK);
+    /* phone.wire still holds the exact confirmation frame (same
+     * plaintext sequence): verbatim replay must tear down. */
+    CHECK(lm_protocol_on_frame(&f.proto, LM_BLE_CHANNEL_CONTROL,
+                               f.phone.wire,
+                               f.phone.last_plaintext_wire_len,
+                               f.now_ms) != LM_OK);
+    CHECK(f.events.phone_confirmations == 1);
+    CHECK(f.events.session_ready == 0);
+    CHECK(f.transport.count == 0);
+    check_sends_fail_closed(&f);
+
+    /* Expired: decision arrives after the auth deadline. */
+    fixture_init(&f, false);
+    drive_pairing_to_awaiting_confirmation(&f, 0x55556666u);
+    f.now_ms += 60000u; /* past window and auth deadline */
+    opts = confirmation_opts(true);
+    CHECK(phone_send_pairing_confirmation(&f, &opts) ==
+          LM_ERR_AUTH_FAILED);
+    CHECK(f.events.phone_confirmations == 0);
+    CHECK(f.events.session_ready == 0);
+    CHECK(pop_glasses_type(&f) == LM_MSG_ERROR);
+    CHECK(f.transport.count == 0);
+
+    /* Wrong state: confirmation before awaiting-confirmation. */
+    fixture_init(&f, false);
+    CHECK(lm_protocol_open_pairing_window(&f.proto, f.now_ms, 60000) ==
+          LM_OK);
+    CHECK(lm_protocol_on_link_encrypted(&f.proto, f.now_ms) == LM_OK);
+    CHECK(pop_glasses_type(&f) == LM_MSG_HELLO_REQUEST);
+    CHECK(phone_hello_response(&f, true, 16384, 8192) == LM_OK);
+    CHECK(pop_glasses_type(&f) == LM_MSG_PAIRING_REQUEST);
+    phone_begin_handshake(&f, 0x77778888u);
+    CHECK(phone_pairing_response(&f, true, 0x77778888u) == LM_OK);
+    /* Still AUTH (no challenge yet): a confirmation here is a
+     * protocol violation even with a well-formed payload shape. */
+    opts = confirmation_opts(true);
+    CHECK(phone_send_pairing_confirmation(&f, &opts) != LM_OK);
+    CHECK(f.events.phone_confirmations == 0);
+    CHECK(f.events.session_ready == 0);
+    check_sends_fail_closed(&f);
 }
 
 static void test_pairing_refused_without_window(void)
@@ -1480,6 +1769,7 @@ int main(void)
 {
     test_paired_session_and_traffic();
     test_pairing_flow_with_confirmation();
+    test_pairing_phone_confirmation_fail_closed();
     test_pairing_refused_without_window();
     test_pairing_owner_rejects();
     test_pairing_response_rejected_and_bad_fingerprint();

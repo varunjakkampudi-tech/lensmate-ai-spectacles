@@ -15,12 +15,18 @@ import {
   MAX_SEALED_PLAINTEXT_BYTES,
   MESSAGE_TYPES,
   MIN_SEALED_PLAINTEXT_BYTES,
+  PAIRING_CONFIRMATION_ATTEMPT_DIGEST_BYTES,
+  PAIRING_CONFIRMATION_DIGEST_INPUT_BYTES,
+  PAIRING_CONFIRMATION_DOMAIN,
+  PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS,
+  PAIRING_CONFIRMATION_MIN_EXPIRES_IN_MS,
   PROTOCOL_VERSION,
   ProtocolError,
   SEALED_FRAME_OVERHEAD_BYTES,
   SEALED_INNER_TYPES,
   SEALED_TAG_BYTES,
   SUPPORTED_PROTOCOL_VERSIONS,
+  buildPairingConfirmationDigestInput,
   crc32,
   decodeFrame,
   decodeResumeBitmap,
@@ -76,6 +82,19 @@ const FIXTURES = {
       phonePublicKeyHex: HEX64,
       phoneFingerprintHex: HEX64,
       keyAlgorithm: "ed25519",
+    },
+  },
+  pairing_confirmation: {
+    sessionId: 0,
+    payload: {
+      confirmed: true,
+      sessionId: SESSION,
+      glassesFingerprintHex: "11".repeat(32),
+      phoneFingerprintHex: "22".repeat(32),
+      glassesEphemeralPublicKeyHex: "33".repeat(32),
+      phoneEphemeralPublicKeyHex: "44".repeat(32),
+      expiresInMs: 30000,
+      attemptDigestHex: "55".repeat(32),
     },
   },
   auth_challenge: {
@@ -527,6 +546,22 @@ test("cross-field rules are enforced", () => {
     ["pairing_response", { accepted: false, sessionId: 5, reason: "timeout" }],
     ["pairing_response", { accepted: false, sessionId: 0 }],
     ["pairing_response", { accepted: false, sessionId: 0, reason: "timeout", phonePublicKeyHex: HEX64 }],
+    // Pairing confirmation: bound attempt, no code field, no reflection.
+    ["pairing_confirmation", { ...FIXTURES.pairing_confirmation.payload, sessionId: 0 }],
+    ["pairing_confirmation", { ...FIXTURES.pairing_confirmation.payload, confirmed: "yes" }],
+    ["pairing_confirmation", { ...FIXTURES.pairing_confirmation.payload, code: "12345678" }],
+    ["pairing_confirmation", { ...FIXTURES.pairing_confirmation.payload, expiresInMs: 999 }],
+    ["pairing_confirmation", { ...FIXTURES.pairing_confirmation.payload, expiresInMs: 60001 }],
+    ["pairing_confirmation", { ...FIXTURES.pairing_confirmation.payload, attemptDigestHex: "55".repeat(16) }],
+    ["pairing_confirmation", {
+      ...FIXTURES.pairing_confirmation.payload,
+      phoneFingerprintHex: FIXTURES.pairing_confirmation.payload.glassesFingerprintHex,
+    }],
+    ["pairing_confirmation", {
+      ...FIXTURES.pairing_confirmation.payload,
+      phoneEphemeralPublicKeyHex:
+        FIXTURES.pairing_confirmation.payload.glassesEphemeralPublicKeyHex,
+    }],
     // Media metadata arithmetic and kind rules.
     ["media_metadata", { ...FIXTURES.media_metadata.payload, chunkCount: 2 }],
     ["media_metadata", { ...FIXTURES.media_metadata.payload, mimeType: "video/mp4" }],
@@ -662,6 +697,24 @@ test("constants.json and codec constants cannot drift", () => {
     MAX_FRAME_BYTES,
   );
   assert.deepEqual(constants.messageTypes, { ...MESSAGE_TYPES });
+  assert.equal(constants.messageTypes.pairing_confirmation, 20);
+  assert.deepEqual(constants.preSessionTypes, [
+    "hello_request", "hello_response", "pairing_request", "pairing_response",
+    "pairing_confirmation", "error", "disconnect",
+  ]);
+  assert.equal(constants.pairingConfirmation.domain, PAIRING_CONFIRMATION_DOMAIN);
+  assert.equal(
+    constants.pairingConfirmation.attemptDigestBytes,
+    PAIRING_CONFIRMATION_ATTEMPT_DIGEST_BYTES,
+  );
+  assert.equal(
+    constants.pairingConfirmation.minExpiresInMs,
+    PAIRING_CONFIRMATION_MIN_EXPIRES_IN_MS,
+  );
+  assert.equal(
+    constants.pairingConfirmation.maxExpiresInMs,
+    PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS,
+  );
   assert.deepEqual(constants.flags, { ...FLAGS });
   assert.equal(constants.limits.maxFrameBytes, MAX_FRAME_BYTES);
   assert.equal(constants.limits.maxControlPayloadBytes, MAX_CONTROL_PAYLOAD_BYTES);
@@ -679,7 +732,10 @@ test("schema.json covers every type with strict objects and session rules", () =
   for (const [name, def] of Object.entries(schema.$defs)) {
     assert.equal(def.additionalProperties, false, name);
   }
-  const preSession = new Set(["hello_request", "hello_response", "pairing_request", "pairing_response"]);
+  const preSession = new Set([
+    "hello_request", "hello_response", "pairing_request", "pairing_response",
+    "pairing_confirmation",
+  ]);
   for (const variant of schema.oneOf) {
     assert.equal(variant.additionalProperties, false, variant.title);
     if (preSession.has(variant.title)) {
@@ -788,5 +844,80 @@ test("sealed_frame shape and outer flags are enforced", () => {
         }),
       ),
     "ERR_TRUNCATED",
+  );
+});
+
+test("pairing_confirmation is bootstrap-bound and never carries the code", () => {
+  const payload = FIXTURES.pairing_confirmation.payload;
+  const frame = encodeFrame({
+    type: "pairing_confirmation", sessionId: 0, sequence: 4, payload,
+  });
+  assert.equal(frame[2], BOOTSTRAP_PROTOCOL_VERSION);
+  assert.equal(frame[3], 20);
+  assert.equal(decodeFrame(frame).payload.sessionId, SESSION);
+  // Version 2 framing and a non-zero header sessionId are both refused:
+  // the attempt session lives in the payload, not the bootstrap header.
+  expectProtocolError(
+    () => encodeFrame({
+      type: "pairing_confirmation", version: 2, sessionId: 0, sequence: 4, payload,
+    }),
+    "ERR_UNSUPPORTED_VERSION",
+  );
+  expectProtocolError(
+    () => encodeFrame({
+      type: "pairing_confirmation", sessionId: SESSION, sequence: 4, payload,
+    }),
+    "ERR_INVALID_SESSION",
+  );
+  assert.ok(!("code" in payload));
+  assert.ok(!JSON.stringify(payload).includes("12345678"));
+});
+
+test("pairing confirmation digest input binds decision and attempt exactly", () => {
+  const { attemptDigestHex, ...params } = FIXTURES.pairing_confirmation.payload;
+  assert.equal(attemptDigestHex.length, PAIRING_CONFIRMATION_ATTEMPT_DIGEST_BYTES * 2);
+  const input = buildPairingConfirmationDigestInput(params);
+  assert.equal(input.length, PAIRING_CONFIRMATION_DIGEST_INPUT_BYTES);
+  const domain = new TextEncoder().encode(PAIRING_CONFIRMATION_DOMAIN);
+  assert.deepEqual(input.subarray(0, domain.length), domain);
+  let offset = domain.length;
+  assert.equal(input[offset], 1); // confirmed
+  offset += 1;
+  const view = new DataView(input.buffer, input.byteOffset, input.byteLength);
+  assert.equal(view.getUint32(offset, false), SESSION);
+  offset += 4;
+  assert.equal(view.getUint32(offset, false), params.expiresInMs);
+  offset += 4;
+  for (const hex of [
+    params.glassesFingerprintHex,
+    params.phoneFingerprintHex,
+    params.glassesEphemeralPublicKeyHex,
+    params.phoneEphemeralPublicKeyHex,
+  ]) {
+    assert.deepEqual(
+      input.subarray(offset, offset + 32),
+      new Uint8Array(Buffer.from(hex, "hex")),
+    );
+    offset += 32;
+  }
+  assert.equal(offset, input.length);
+  // Flipping the decision, session, or expiry changes the input, so a
+  // digest for one decision/attempt cannot be replayed for another.
+  for (const changed of [
+    { ...params, confirmed: false },
+    { ...params, sessionId: SESSION + 1 },
+    { ...params, expiresInMs: params.expiresInMs + 1 },
+    { ...params, phoneFingerprintHex: "66".repeat(32) },
+    { ...params, phoneEphemeralPublicKeyHex: "77".repeat(32) },
+  ]) {
+    assert.notDeepEqual(buildPairingConfirmationDigestInput(changed), input);
+  }
+  expectProtocolError(
+    () => buildPairingConfirmationDigestInput({ ...params, attemptDigestHex }),
+    "ERR_VALIDATION",
+  );
+  expectProtocolError(
+    () => buildPairingConfirmationDigestInput({ ...params, sessionId: 0 }),
+    "ERR_VALIDATION",
   );
 });

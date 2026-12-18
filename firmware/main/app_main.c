@@ -24,10 +24,12 @@
  * protocol windows + pairing advertising -> private digit player
  * -> dual-confirmation gate), but still cannot complete: no
  * recorded digit assets exist, so the player never arms and a
- * completed gesture is refused before any window opens; and no
- * protocol signal carries the phone-side confirmation yet, so the
- * glasses button alone can never open the auth gate
- * (docs/pairing-ux.md D1-D5 still pending). Identity
+ * completed gesture is refused before any window opens. The
+ * phone-side confirmation now arrives as the pairing_confirmation
+ * bootstrap frame and is latched for the poll loop, which feeds it
+ * to lm_pairing_flow_phone_confirm only after the code was spoken;
+ * the glasses button alone still can never open the auth gate
+ * (docs/pairing-ux.md D1-D5 DECIDED 2026-12-18). Identity
  * provisioning (lm_provisioning.h) probes at boot and generates
  * on-device only when storage is lawful. Identity storage boundary:
  * lm_identity_store.h + docs/identity-key-storage.md; on the current
@@ -113,6 +115,12 @@ static volatile bool s_radio_transport_error = false;
  * by the poll loop so lm_app dispatch never runs reentrantly there. */
 static volatile bool s_pending_pairing_confirmation = false;
 static char s_pending_pairing_code[9]; /* code-equivalent: never log */
+/* Phone-side pairing decision latch. The protocol layer has already
+ * bound it to the live attempt; the poll loop must act before the
+ * deadline or abort -- an expired latched decision never confirms. */
+static volatile bool s_pending_phone_confirmation = false;
+static volatile bool s_pending_phone_confirmed = false;
+static volatile uint32_t s_pending_phone_confirmation_deadline_ms = 0;
 static volatile bool s_pending_session_ready = false;
 static volatile bool s_pending_new_pairing = false;
 static uint8_t s_new_pairing_peer_public[32];
@@ -569,8 +577,8 @@ static void init_pairing_wiring(void)
     ops.stop_speech = pairing_stop_speech;
     ops.delete_bond = pairing_delete_bond;
     ops.disconnect = pairing_disconnect;
-    /* D1 recommended default, still pending owner approval
-     * (docs/pairing-ux.md); coding it does not approve it. */
+    /* D1 DECIDED: extra-long press while disconnected opens the
+     * pairing window (docs/pairing-ux.md). */
     lm_pairing_flow_init(&s_pairing_flow, &ops,
                          LM_PAIRING_GESTURE_KIND_EXTRA_LONG);
     lm_err_t err = lm_digit_assets_player_init(
@@ -973,6 +981,17 @@ static void on_protocol_event(void *ctx, const lm_protocol_event_t *event)
                sizeof(s_pending_pairing_code));
         s_pending_pairing_confirmation = true;
         break;
+    case LM_PROTOCOL_EVENT_PAIRING_PHONE_CONFIRMATION:
+        /* Latch only: lm_pairing_flow is owned by the poll loop,
+         * which first speaks the code, then applies this decision
+         * before its deadline. A rejection has already torn the
+         * protocol attempt down; SESSION_ENDED (next) clears this
+         * latch and the link-down path aborts the flow / bond. */
+        s_pending_phone_confirmed = event->pairing_phone_confirmed;
+        s_pending_phone_confirmation_deadline_ms =
+            event->pairing_confirmation_deadline_ms;
+        s_pending_phone_confirmation = true;
+        break;
     case LM_PROTOCOL_EVENT_SESSION_READY:
         ESP_LOGI(TAG, "protocol session ready (new_pairing=%d)",
                  (int)event->new_pairing);
@@ -984,6 +1003,7 @@ static void on_protocol_event(void *ctx, const lm_protocol_event_t *event)
         s_pending_session_ready = true;
         break;
     case LM_PROTOCOL_EVENT_SESSION_ENDED:
+        s_pending_phone_confirmation = false;
         s_radio_link_down = true;
         ESP_LOGW(TAG, "protocol session ended: %d",
                  (int)event->end_reason);
@@ -1169,8 +1189,35 @@ static void consume_pending_events(void)
                        sizeof(s_pending_pairing_code));
         if (perr != LM_OK) {
             ESP_LOGW(TAG, "pairing confirmation refused (%d)", (int)perr);
+            /* The attempt is dead; a latched phone decision for it
+             * must never be applied to this or a later attempt. */
+            s_pending_phone_confirmation = false;
         } else {
             ESP_LOGI(TAG, "pairing code spoken; awaiting confirmation");
+        }
+    }
+    if (s_pending_phone_confirmation) {
+        s_pending_phone_confirmation = false;
+        bool confirmed = s_pending_phone_confirmed;
+        uint32_t deadline_ms = s_pending_phone_confirmation_deadline_ms;
+        uint32_t now = now_ms();
+        if ((int32_t)(now - deadline_ms) >= 0) {
+            /* Expired while latched: abort, never confirm. */
+            ESP_LOGW(TAG, "phone pairing confirmation expired; aborting");
+            lm_pairing_flow_abort(&s_pairing_flow, now);
+        } else {
+            /* Phone side of the dual gate. Only when the glasses
+             * button accept is also in does the flow consume the
+             * gate and let the protocol issue its auth challenge;
+             * a rejection aborts with bond deletion in the flow. */
+            lm_err_t perr = lm_pairing_flow_phone_confirm(
+                &s_pairing_flow, confirmed, now);
+            if (perr != LM_OK) {
+                ESP_LOGW(TAG, "phone pairing confirmation refused (%d)",
+                         (int)perr);
+            } else {
+                ESP_LOGI(TAG, "phone pairing confirmation recorded");
+            }
         }
     }
     if (s_pending_session_ready) {
@@ -1316,6 +1363,7 @@ void app_main(void)
             lm_pairing_flow_abort(&s_pairing_flow, inputs.now_ms);
             reset_codec_after_disconnect();
             s_pending_pairing_confirmation = false;
+            s_pending_phone_confirmation = false;
             lm_secure_zero(s_pending_pairing_code,
                            sizeof(s_pending_pairing_code));
             s_pending_session_ready = false;

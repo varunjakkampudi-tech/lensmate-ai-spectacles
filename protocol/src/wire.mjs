@@ -31,6 +31,7 @@
  */
 
 import {
+  BOOTSTRAP_PROTOCOL_VERSION,
   HEADER_BYTES,
   MAX_SEALED_PLAINTEXT_BYTES,
   MESSAGE_TYPES,
@@ -147,6 +148,32 @@ export function verifyAuthResponseFrame(handshake, responseFrameBytes) {
   const response = decodeAuthFrame(responseFrameBytes, "auth_response", handshake);
   handshake.verifyResponse(response.payload);
   return response;
+}
+
+/**
+ * Encode the phone's pairing_confirmation decision as a version 1
+ * bootstrap frame (header sessionId 0; the attempt sessionId is bound
+ * inside the payload). The payload must already carry the attempt
+ * digest computed over buildPairingConfirmationDigestInput (codec.mjs)
+ * with the platform SHA-256, and must only be built after the owner
+ * explicitly confirms or rejects the code comparison on the phone --
+ * never automatically on receipt of the glasses auth_response, and
+ * never with the 8-digit code itself. Sending it does not complete
+ * pairing: the glasses still require their physical accept plus
+ * mutual signed-ephemeral auth, and reject duplicates, replays,
+ * wrong-attempt bindings, and expired decisions by aborting.
+ * @param {object} payload pairing_confirmation payload (codec-validated).
+ * @param {number} sequence Bootstrap-sequence value for this direction.
+ * @returns {Uint8Array} Complete frame bytes, CRC included.
+ */
+export function encodePairingConfirmationFrame(payload, sequence) {
+  return encodeFrame({
+    type: "pairing_confirmation",
+    version: BOOTSTRAP_PROTOCOL_VERSION,
+    sessionId: 0,
+    sequence,
+    payload,
+  });
 }
 
 /**

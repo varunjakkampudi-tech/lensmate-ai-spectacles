@@ -188,8 +188,7 @@ honest claim is "encrypted BLE link + owner-confirmed protocol identity".
 
 Pairing flow (first time):
 
-1. Owner puts the glasses in pairing mode by a deliberate physical action (exact gesture is a
-   product decision — TODO(owner): choose, e.g. extra-long press while disconnected; it must not
+1. Owner puts the glasses in pairing mode by a deliberate physical action (DECIDED 2026-12-18 D1: extra-long press ≥1.5 s while disconnected; it must not
    collide with ask/photo/video gestures and must be impossible to trigger in a pocket). Pairing
    mode is time-boxed (proposed 60 s), single-attempt, and visibly/audibly indicated in the app
    flow. Outside pairing mode, an unbonded central cannot connect usefully: the glasses either
@@ -215,15 +214,13 @@ Pairing flow (first time):
    plus a physical button press on the glasses to accept. The code is not a secret (knowing it
    grants nothing; it is single-attempt and expires with the attempt), so speaking it does not
    weaken the check — a man-in-the-middle produces two different codes on the two legs, which is
-   what the comparison detects. TODO(owner/bench): approve or replace this UX (alternatives:
-   QR code printed with the device, code entry on the phone from a label). Mismatch, timeout, or
+   what the comparison detects. DECIDED 2026-12-18 (D1–D5, docs/pairing-ux.md): spoken code only for v1, phone sends pairing_confirmation (type 20, code never on wire), short=accept/long=reject on glasses, max 3 code plays, lockout 2 free failures then 60 s doubling to 15 min. Mismatch, timeout, or
    a second attempt in one window aborts pairing, deletes any bond just created, and disconnects.
    Never warn-and-continue.
 5. Mutual auth and session establishment (next section). Only after sealed `session_ready` may
    capture/media/speech flow.
 6. Rate limiting: failed pairing/auth attempts back off exponentially and the pairing window
-   closes; the glasses do not sit in open pairing mode. TODO(bench): pick limits that stop
-   radio-range brute force without locking the owner out after honest mistakes.
+   closes; the glasses do not sit in open pairing mode. Limits decided in D4; bench verifies owner lockout behaviour.
 
 Forget/unpair: either side can revoke. Glasses: physical gesture or sealed command deletes bond
 storage **and** the paired phone identity; next connection must re-pair from step 1. Phone:

@@ -17,7 +17,7 @@
  * it ONLY through the private glasses-audio boundary, gating the
  * auth challenge on owner dual confirmation. Policy underneath is
  * lm_pairing.h (60 s single-attempt window, lockout backoff, abort
- * actions); UX rationale and open owner decisions: docs/pairing-ux.md.
+ * actions); UX rationale and DECIDED D1-D5: docs/pairing-ux.md.
  * This module is what app_main's "pairing refused until private
  * digit-prompt audio exists" stub is waiting for structurally.
  *
@@ -53,8 +53,8 @@
  * (docs/pairing-ux.md). Nothing here has run on hardware.
  */
 
-/* Initial play + repeats per attempt. TODO(owner/bench): confirm
- * against real pairing attempts (pairing-ux.md D3/D4). */
+/* DECIDED D3: initial play + phone-requested repeats, 3 total per
+ * attempt, same window (pairing-ux.md). Bench may tune pacing. */
 #define LM_DIGIT_PROMPT_MAX_PLAYS 3u
 
 /* Pacing hints carried on tokens for the sink. TODO(bench): tune

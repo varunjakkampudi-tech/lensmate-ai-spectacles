@@ -16,6 +16,7 @@ const messageTypes = Object.entries(constants.messageTypes).sort((a, b) => a[1] 
 const flags = Object.entries(constants.flags).sort((a, b) => a[1] - b[1]);
 const limits = constants.limits;
 const crypto = constants.crypto;
+const pairingConfirmation = constants.pairingConfirmation;
 const typeGroup = (name) =>
   constants[name].map((type) => `LM_MSG_${screaming(type)}`).join(", ");
 const groupDecl = (label, name) => `
@@ -73,6 +74,14 @@ ${flags.map(([name, value]) => `    LM_PROTOCOL_FLAG_${screaming(name)} = ${valu
 #define LM_PROTOCOL_GCM_NONCE_BYTES ${crypto.gcmNonceBytes}u
 #define LM_PROTOCOL_GCM_TAG_BYTES ${crypto.gcmTagBytes}u
 #define LM_PROTOCOL_MAX_SESSION_FRAMES_PER_DIRECTION ${crypto.maxSessionFramesPerDirection}u
+
+/* Pairing-confirmation attempt binding: attemptDigestHex is SHA-256
+ * over the domain-separated input defined in protocol/schema.json;
+ * the 8-digit code itself is never sent. */
+#define LM_PROTOCOL_PAIRING_CONFIRMATION_DOMAIN "${pairingConfirmation.domain}"
+#define LM_PROTOCOL_PAIRING_CONFIRMATION_ATTEMPT_DIGEST_BYTES ${pairingConfirmation.attemptDigestBytes}u
+#define LM_PROTOCOL_PAIRING_CONFIRMATION_MIN_EXPIRES_IN_MS ${pairingConfirmation.minExpiresInMs}u
+#define LM_PROTOCOL_PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS ${pairingConfirmation.maxExpiresInMs}u
 ${groupDecl("BOOTSTRAP", "bootstrapTypes")}
 ${groupDecl("AUTH", "authTypes")}
 ${groupDecl("PRE_SESSION", "preSessionTypes")}

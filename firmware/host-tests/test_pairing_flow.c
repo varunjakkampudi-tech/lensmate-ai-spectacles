@@ -105,7 +105,10 @@ static lm_err_t fake_play(void *ctx, lm_digit_prompt_t *prompt,
                                         LM_AUDIO_ROUTE_GLASSES_PRIVATE,
                                         counting_sink, &tokens, now_ms,
                                         &actions);
-    CHECK(err == LM_OK && tokens == (int)LM_DIGIT_PROMPT_SEQUENCE_TOKENS);
+    CHECK(err == LM_OK || err == LM_ERR_INVALID); /* INVALID = play cap */
+    if (err == LM_OK) {
+        CHECK(tokens == (int)LM_DIGIT_PROMPT_SEQUENCE_TOKENS);
+    }
     return err;
 }
 
@@ -230,7 +233,7 @@ static void test_full_flow_dual_confirmation(void)
     CHECK(lm_pairing_flow_state(&flow) == LM_PAIRING_AWAITING_CONFIRM);
 
     /* Glasses accept alone never confirms to the protocol: the phone
-     * side is still outstanding (and has no wire signal yet). */
+     * side is still outstanding. */
     CHECK(lm_pairing_flow_on_button(&flow, LM_BUTTON_SHORT, &context,
                                     4000) == LM_OK);
     CHECK(fake.confirm_accept_calls == 0);
@@ -332,6 +335,33 @@ static void test_expiry_and_abort(void)
     CHECK(lm_pairing_flow_state(&flow) == LM_PAIRING_IDLE);
 }
 
+static void test_repeat_code_capped(void)
+{
+    /* DECIDED D3: phone-requested repeats re-speak in the same
+     * attempt, capped at LM_DIGIT_PROMPT_MAX_PLAYS total; cap
+     * refusal leaves the attempt alive for confirmation. */
+    fake_ops_t fake;
+    lm_pairing_flow_t flow = make_flow(&fake);
+    lm_pairing_flow_context_t context = ready_context();
+    CHECK(lm_pairing_flow_repeat_code(&flow, 500) == LM_ERR_INVALID);
+    CHECK(lm_pairing_flow_on_button(&flow, LM_BUTTON_EXTRA_LONG, &context,
+                                    1000) == LM_OK);
+    CHECK(lm_pairing_flow_on_confirmation_required(&flow, "12345678", true,
+                                                   2000) == LM_OK);
+    /* Initial play done; repeats 2 and 3 succeed, 4th is capped. */
+    CHECK(lm_pairing_flow_repeat_code(&flow, 3000) == LM_OK);
+    CHECK(lm_pairing_flow_repeat_code(&flow, 4000) == LM_OK);
+    CHECK(lm_pairing_flow_repeat_code(&flow, 5000) == LM_ERR_INVALID);
+    CHECK(lm_pairing_flow_state(&flow) == LM_PAIRING_AWAITING_CONFIRM);
+    CHECK(fake.confirm_reject_calls == 0);
+    CHECK(strchr(fake.log, 'D') == NULL);
+    /* Dual confirmation still completes after capped repeats. */
+    CHECK(lm_pairing_flow_on_button(&flow, LM_BUTTON_SHORT, &context,
+                                    6000) == LM_OK);
+    CHECK(lm_pairing_flow_phone_confirm(&flow, true, 7000) == LM_OK);
+    CHECK(fake.confirm_accept_calls == 1);
+}
+
 int lm_test_pairing_flow(void)
 {
     g_checks = 0;
@@ -341,6 +371,7 @@ int lm_test_pairing_flow(void)
     test_full_flow_dual_confirmation();
     test_reject_and_play_failure_abort();
     test_expiry_and_abort();
+    test_repeat_code_capped();
     printf("pairing-flow wiring: %d checks, %d failures\n", g_checks,
            g_failures);
     return g_failures;

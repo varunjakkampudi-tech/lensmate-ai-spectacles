@@ -22,6 +22,7 @@ import {
 import {
   encodeAuthChallengeFrame,
   encodeAuthResponseFrame,
+  encodePairingConfirmationFrame,
   openSealedFrame,
   sealInnerFrame,
   verifyAuthResponseFrame,
@@ -336,7 +337,10 @@ test("inner/outer inconsistency and forbidden inner types are refused", () => {
 
   // sealInnerFrame refuses bootstrap/auth/nested types without consuming
   // a session sequence.
-  for (const type of ["hello_request", "pairing_request", "auth_challenge", "sealed_frame"]) {
+  for (const type of [
+    "hello_request", "pairing_request", "pairing_confirmation",
+    "auth_challenge", "sealed_frame",
+  ]) {
     expectError(
       () => sealInnerFrame(glasses, { type, payload: {} }),
       "ERR_VALIDATION",
@@ -469,4 +473,30 @@ test("sealed frames survive fragmented transport delivery", () => {
   assert.equal(openSealedFrame(phone, frames[0]).type, "capture_state");
   glasses.close();
   phone.close();
+});
+
+test("pairing_confirmation encodes as a v1 bootstrap frame, session in payload", () => {
+  const payload = {
+    confirmed: false,
+    sessionId: 424242,
+    glassesFingerprintHex: "11".repeat(32),
+    phoneFingerprintHex: "22".repeat(32),
+    glassesEphemeralPublicKeyHex: "33".repeat(32),
+    phoneEphemeralPublicKeyHex: "44".repeat(32),
+    expiresInMs: 30000,
+    attemptDigestHex: "55".repeat(32),
+  };
+  const frame = encodePairingConfirmationFrame(payload, 3);
+  const decoded = decodeFrame(frame);
+  assert.equal(decoded.version, 1);
+  assert.equal(decoded.type, "pairing_confirmation");
+  assert.equal(decoded.typeCode, 20);
+  assert.equal(decoded.sessionId, 0);
+  assert.equal(decoded.sequence, 3);
+  assert.deepEqual(decoded.payload, payload);
+  // Shape is validated on encode: no code field can ride along.
+  expectError(
+    () => encodePairingConfirmationFrame({ ...payload, code: "12345678" }, 4),
+    "ERR_VALIDATION",
+  );
 });

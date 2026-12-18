@@ -11,8 +11,9 @@
 
 /*
  * Pairing-window boundary: pure policy for the physically gated,
- * time-boxed first-pairing confirmation. UX rationale and the owner
- * decisions still open are in docs/pairing-ux.md; transport/crypto
+ * time-boxed first-pairing confirmation. UX rationale and the
+ * DECIDED D1-D5 choices (2026-12-18) are in docs/pairing-ux.md;
+ * transport/crypto
  * context is docs/ble-gatt.md (Just Works LESC bonding is encrypted
  * but unauthenticated, so this owner confirmation is the MITM check)
  * and protocol/src/session.mjs (8-digit code derivation — this
@@ -36,25 +37,22 @@
  *     pairing resets the failure count.
  *
  * This module owns no radio, bond storage, identity keys, or speech
- * synthesis. It returns action flags; the caller (future lm_app /
- * radio glue) executes them. Nothing here is wired into app_main
- * yet, and the gesture/button mapping is a proposal pending the
- * owner decision in docs/pairing-ux.md.
+ * synthesis. It returns action flags; lm_pairing_flow/app_main
+ * execute them. Gesture/button mapping is DECIDED D1/D2
+ * (docs/pairing-ux.md).
  */
 
 #define LM_PAIRING_WINDOW_MS 60000u
 #define LM_PAIRING_CODE_DIGITS 8u
-/* Failures 1-2: window closes, owner may retry with a fresh
- * gesture. From failure 3: lockout doubles per failure from 60 s,
- * capped at 15 min. TODO(owner/bench): confirm these limits stop
- * radio-range abuse without locking the owner out after honest
- * mistakes (docs/pairing-ux.md decision D4). */
+/* DECIDED D4 (2026-12-18): failures 1-2 free (window closes, retry
+ * with a fresh gesture); from failure 3 lockout doubles per failure
+ * from 60 s, capped at 15 min. Bench may tune, not re-decide. */
 #define LM_PAIRING_LOCKOUT_AFTER_FAILURES 3u
 #define LM_PAIRING_LOCKOUT_BASE_MS 60000u
 #define LM_PAIRING_LOCKOUT_MAX_MS (15u * 60000u)
 
-/* The only way in: a deliberate physical gesture. Proposed mapping
- * is extra-long press while disconnected (docs/pairing-ux.md D1);
+/* The only way in: a deliberate physical gesture. DECIDED D1
+ * mapping is extra-long press while disconnected;
  * the caller classifies the press (button.h) and passes this token
  * only for that gesture in that context, so a remote/radio event
  * can never open the window. */
@@ -130,8 +128,8 @@ lm_err_t lm_pairing_spoken_digits(const lm_pairing_t *pairing,
                                   uint8_t digits_out[LM_PAIRING_CODE_DIGITS]);
 
 /*
- * Glasses button during confirmation. Proposed mapping (owner
- * decision D2): SHORT = codes match, accept; LONG = reject/abort;
+ * Glasses button during confirmation. DECIDED D2 mapping:
+ * SHORT = codes match, accept; LONG = reject/abort;
  * EXTRA_LONG is ignored (it is the open-window gesture, and a held
  * button must not double as acceptance). Outside confirmation the
  * button does nothing here.

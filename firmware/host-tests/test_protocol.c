@@ -99,14 +99,19 @@ static void test_type_groups_and_versions(void)
 {
     CHECK(lm_protocol_is_known_type(LM_MSG_SEALED_FRAME));
     CHECK(!lm_protocol_is_known_type(0));
-    CHECK(!lm_protocol_is_known_type(20)); /* first unassigned code */
+    CHECK(lm_protocol_is_known_type(LM_MSG_PAIRING_CONFIRMATION));
+    CHECK(!lm_protocol_is_known_type(21)); /* first unassigned code */
     CHECK(lm_codec_default_version(LM_MSG_HELLO_REQUEST) == 1);
     CHECK(lm_codec_default_version(LM_MSG_PAIRING_RESPONSE) == 1);
+    CHECK(lm_codec_default_version(LM_MSG_PAIRING_CONFIRMATION) == 1);
     CHECK(lm_codec_default_version(LM_MSG_AUTH_CHALLENGE) == 2);
     CHECK(lm_codec_default_version(LM_MSG_SEALED_FRAME) == 2);
     CHECK(lm_codec_default_version(LM_MSG_ERROR) == 2);
     CHECK(lm_codec_default_version((lm_msg_type_t)99) == 0);
     CHECK(lm_codec_is_bootstrap_type(LM_MSG_HELLO_REQUEST));
+    CHECK(lm_codec_is_bootstrap_type(LM_MSG_PAIRING_CONFIRMATION));
+    CHECK(lm_codec_is_pre_session_type(LM_MSG_PAIRING_CONFIRMATION));
+    CHECK(!lm_codec_is_sealed_inner_type(LM_MSG_PAIRING_CONFIRMATION));
     CHECK(!lm_codec_is_bootstrap_type(LM_MSG_AUTH_CHALLENGE));
     CHECK(lm_codec_is_auth_type(LM_MSG_AUTH_RESPONSE));
     CHECK(lm_codec_is_pre_session_type(LM_MSG_DISCONNECT));

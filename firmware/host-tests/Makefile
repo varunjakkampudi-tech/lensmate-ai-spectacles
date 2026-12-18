@@ -11,6 +11,7 @@ CPPFLAGS += -I$(CORE)/include
 SRCS := test_main.c test_protocol.c test_json_validate.c test_boundaries.c \
 	test_media_transfer.c test_provisioning.c \
 	test_audio_codec_pairing.c test_pairing_flow.c \
+	test_media_negotiation.c \
 	$(wildcard $(CORE)/src/*.c)
 BIN := lm_host_tests
 CRYPTO_BIN := lm_crypto_vector_tests
@@ -39,6 +40,7 @@ all: run
 $(BIN): $(SRCS) test_protocol.h test_json_validate.h test_boundaries.h \
 		test_media_transfer.h test_provisioning.h \
 	test_audio_codec_pairing.h test_pairing_flow.h \
+	test_media_negotiation.h \
 		vectors/protocol_vectors.h \
 		$(wildcard $(CORE)/include/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SRCS)

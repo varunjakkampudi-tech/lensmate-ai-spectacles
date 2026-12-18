@@ -71,6 +71,20 @@ export const MAX_SEALED_PLAINTEXT_BYTES =
   MAX_FRAME_BYTES - SEALED_FRAME_OVERHEAD_BYTES;
 /** AES-256-GCM tag size carried at the end of a sealed_frame payload. */
 export const SEALED_TAG_BYTES = 16;
+/**
+ * Pairing-confirmation attempt binding (see the pairing_confirmation
+ * validator and buildPairingConfirmationDigestInput below). The digest
+ * is SHA-256 over a domain-separated transcript of the decision and
+ * the attempt's public values; it is not a MAC/signature and never
+ * contains the 8-digit code.
+ */
+export const PAIRING_CONFIRMATION_DOMAIN = "lensmate-pairing-confirmation-v1";
+export const PAIRING_CONFIRMATION_ATTEMPT_DIGEST_BYTES = 32;
+export const PAIRING_CONFIRMATION_MIN_EXPIRES_IN_MS = 1000;
+export const PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS = 60000;
+/** Exact digest-input length: domain + decision + 2*u32 + 4*32 bytes. */
+export const PAIRING_CONFIRMATION_DIGEST_INPUT_BYTES =
+  PAIRING_CONFIRMATION_DOMAIN.length + 1 + 4 + 4 + 4 * 32;
 
 /** Frame flag bits. Unknown bits are rejected. */
 export const FLAGS = Object.freeze({ ackRequested: 0x01, retransmit: 0x02 });
@@ -85,6 +99,7 @@ export const MESSAGE_TYPES = Object.freeze({
   hello_response: 2,
   pairing_request: 3,
   pairing_response: 4,
+  pairing_confirmation: 20,
   auth_challenge: 5,
   auth_response: 6,
   session_ready: 7,
@@ -116,6 +131,7 @@ export const BOOTSTRAP_TYPES = Object.freeze([
   "hello_response",
   "pairing_request",
   "pairing_response",
+  "pairing_confirmation",
 ]);
 
 /** Mutual-auth types: version 2 plaintext, signed-ephemeral exchange. */
@@ -153,6 +169,7 @@ export const PRE_SESSION_TYPES = Object.freeze([
   "hello_response",
   "pairing_request",
   "pairing_response",
+  "pairing_confirmation",
   "error",
   "disconnect",
 ]);
@@ -161,6 +178,7 @@ const SESSION_ZERO_ONLY = new Set([
   "hello_response",
   "pairing_request",
   "pairing_response",
+  "pairing_confirmation",
 ]);
 const SESSION_ANY = new Set(["error", "disconnect"]);
 
@@ -550,6 +568,57 @@ const VALIDATORS = {
     }
   },
 
+  pairing_confirmation(p, t) {
+    // Phone-to-glasses owner decision for one pairing attempt. The
+    // 8-digit code itself has no field here and must never be sent:
+    // the decision is bound to the attempt session, both identity
+    // fingerprints, and both ephemeral public keys, plus an expiry
+    // and a domain-separated SHA-256 attempt digest over exactly
+    // those values (buildPairingConfirmationDigestInput). Shape only:
+    // the receiver must still check every bound value against the
+    // live attempt, recompute the digest, enforce the pairing-window
+    // / auth deadlines, and reject duplicates/replays -- aborting the
+    // attempt on any mismatch, expiry, or confirmed=false. This
+    // signal alone never authenticates or completes pairing; the
+    // physical glasses accept and mutual signed-ephemeral auth are
+    // still required.
+    checkFields(
+      p,
+      t,
+      [
+        "confirmed",
+        "sessionId",
+        "glassesFingerprintHex",
+        "phoneFingerprintHex",
+        "glassesEphemeralPublicKeyHex",
+        "phoneEphemeralPublicKeyHex",
+        "expiresInMs",
+        "attemptDigestHex",
+      ],
+      [],
+    );
+    boolField(p, t, "confirmed");
+    intField(p, t, "sessionId", { min: 1, max: UINT32_MAX });
+    hexField(p, t, "glassesFingerprintHex", { minChars: 64, maxChars: 64 });
+    hexField(p, t, "phoneFingerprintHex", { minChars: 64, maxChars: 64 });
+    hexField(p, t, "glassesEphemeralPublicKeyHex", { minChars: 64, maxChars: 64 });
+    hexField(p, t, "phoneEphemeralPublicKeyHex", { minChars: 64, maxChars: 64 });
+    intField(p, t, "expiresInMs", {
+      min: PAIRING_CONFIRMATION_MIN_EXPIRES_IN_MS,
+      max: PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS,
+    });
+    hexField(p, t, "attemptDigestHex", { minChars: 64, maxChars: 64 });
+    if (p.glassesFingerprintHex === p.phoneFingerprintHex) {
+      validationFail(`${t}.phoneFingerprintHex`, "must differ from glassesFingerprintHex");
+    }
+    if (p.glassesEphemeralPublicKeyHex === p.phoneEphemeralPublicKeyHex) {
+      validationFail(
+        `${t}.phoneEphemeralPublicKeyHex`,
+        "must differ from glassesEphemeralPublicKeyHex",
+      );
+    }
+  },
+
   auth_challenge(p, t) {
     // The nonce and ephemeral public key are public. Freshness and
     // unpredictability are the job of the crypto layer that generates
@@ -842,6 +911,96 @@ export function validatePayload(type, payload) {
   if (!isPlainObject(payload)) validationFail(type, "payload must be a plain object");
   VALIDATORS[type](payload, type);
   return payload;
+}
+
+function hexToBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+/**
+ * Exact bytes hashed (SHA-256) into pairing_confirmation's
+ * attemptDigestHex:
+ *
+ *   "lensmate-pairing-confirmation-v1" || confirmed (0x00/0x01) ||
+ *   sessionId (u32 BE) || expiresInMs (u32 BE) ||
+ *   glassesFingerprint || phoneFingerprint ||
+ *   glassesEphemeralPublicKey || phoneEphemeralPublicKey
+ *
+ * Fixed lengths everywhere, so no separators are needed. The sender
+ * hashes this with its platform SHA-256 and sends the lowercase hex
+ * digest as attemptDigestHex; the receiver recomputes it from the
+ * live attempt's values (not merely the claimed ones) and compares.
+ * The 8-digit code is deliberately not an input: it is a comparison
+ * aid for the owner, never a wire value.
+ * @param {{confirmed: boolean, sessionId: number,
+ *   glassesFingerprintHex: string, phoneFingerprintHex: string,
+ *   glassesEphemeralPublicKeyHex: string,
+ *   phoneEphemeralPublicKeyHex: string, expiresInMs: number}} params
+ * @returns {Uint8Array} PAIRING_CONFIRMATION_DIGEST_INPUT_BYTES bytes.
+ */
+export function buildPairingConfirmationDigestInput(params) {
+  const t = "pairing_confirmation";
+  if (!isPlainObject(params)) validationFail(t, "params must be a plain object");
+  checkFields(
+    params,
+    t,
+    [
+      "confirmed",
+      "sessionId",
+      "glassesFingerprintHex",
+      "phoneFingerprintHex",
+      "glassesEphemeralPublicKeyHex",
+      "phoneEphemeralPublicKeyHex",
+      "expiresInMs",
+    ],
+    [],
+  );
+  boolField(params, t, "confirmed");
+  intField(params, t, "sessionId", { min: 1, max: UINT32_MAX });
+  hexField(params, t, "glassesFingerprintHex", { minChars: 64, maxChars: 64 });
+  hexField(params, t, "phoneFingerprintHex", { minChars: 64, maxChars: 64 });
+  hexField(params, t, "glassesEphemeralPublicKeyHex", { minChars: 64, maxChars: 64 });
+  hexField(params, t, "phoneEphemeralPublicKeyHex", { minChars: 64, maxChars: 64 });
+  intField(params, t, "expiresInMs", {
+    min: PAIRING_CONFIRMATION_MIN_EXPIRES_IN_MS,
+    max: PAIRING_CONFIRMATION_MAX_EXPIRES_IN_MS,
+  });
+  if (params.glassesFingerprintHex === params.phoneFingerprintHex) {
+    validationFail(`${t}.phoneFingerprintHex`, "must differ from glassesFingerprintHex");
+  }
+  if (params.glassesEphemeralPublicKeyHex === params.phoneEphemeralPublicKeyHex) {
+    validationFail(
+      `${t}.phoneEphemeralPublicKeyHex`,
+      "must differ from glassesEphemeralPublicKeyHex",
+    );
+  }
+  const out = new Uint8Array(PAIRING_CONFIRMATION_DIGEST_INPUT_BYTES);
+  const view = new DataView(out.buffer);
+  let offset = 0;
+  for (const ch of PAIRING_CONFIRMATION_DOMAIN) {
+    out[offset] = ch.charCodeAt(0);
+    offset += 1;
+  }
+  out[offset] = params.confirmed ? 1 : 0;
+  offset += 1;
+  view.setUint32(offset, params.sessionId, false);
+  offset += 4;
+  view.setUint32(offset, params.expiresInMs, false);
+  offset += 4;
+  for (const hex of [
+    params.glassesFingerprintHex,
+    params.phoneFingerprintHex,
+    params.glassesEphemeralPublicKeyHex,
+    params.phoneEphemeralPublicKeyHex,
+  ]) {
+    out.set(hexToBytes(hex), offset);
+    offset += 32;
+  }
+  return out;
 }
 
 /**

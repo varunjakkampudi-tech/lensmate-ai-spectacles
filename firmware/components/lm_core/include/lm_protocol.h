@@ -43,10 +43,22 @@
  *    closed with LM_ERR_DISCONNECTED in every state before that.
  *  - First pairing (or re-pairing) additionally requires an open,
  *    time-boxed pairing window (lm_protocol_open_pairing_window) and
- *    explicit owner confirmation of the pairing code
- *    (lm_protocol_confirm_pairing). The glasses' own auth challenge is
- *    withheld until the owner confirms, so mutual auth cannot complete
- *    -- and no session keys are derived -- before confirmation.
+ *    explicit owner confirmation of the pairing code on BOTH sides:
+ *    the phone's pairing_confirmation bootstrap frame (bound to this
+ *    attempt's session, both fingerprints, and both ephemerals by an
+ *    attempt digest, with an expiry; the code itself is never sent)
+ *    and the physical glasses accept, combined by the caller's
+ *    dual-confirmation gate before lm_protocol_confirm_pairing(true).
+ *    This layer additionally refuses confirm(true) when no valid
+ *    phone confirmation was received for the attempt, so an app bug
+ *    cannot bypass the phone side. The glasses' own auth challenge is
+ *    withheld until then, so mutual auth cannot complete -- and no
+ *    session keys are derived -- before dual confirmation. A phone
+ *    rejection, a duplicate/replayed/wrong-attempt/expired phone
+ *    confirmation, or a digest mismatch aborts the attempt. The phone
+ *    signal is not authentication by itself (the identity is not yet
+ *    pinned); the code comparison plus physical accept is the owner
+ *    check, and mutual signed-ephemeral auth still follows.
  *    Outside the window a peer asking to pair is refused; a pairing
  *    response naming a different identity than the pinned one is
  *    refused unless the window is open and the owner confirms.
@@ -152,6 +164,16 @@ typedef enum {
      * lm_protocol_confirm_pairing. peer_public/peer_fingerprint name
      * the identity that would be pinned. */
     LM_PROTOCOL_EVENT_PAIRING_CONFIRMATION_REQUIRED,
+    /* Phone-side owner decision for this attempt, already bound to
+     * the live session/fingerprints/ephemerals and digest-checked.
+     * pairing_phone_confirmed=true still needs the physical glasses
+     * accept (dual gate) before lm_protocol_confirm_pairing(true);
+     * false means the attempt has already been torn down as
+     * PAIRING_REJECTED (SESSION_ENDED follows) and the caller must
+     * abort its pairing flow / delete the bond. Act before
+     * pairing_confirmation_deadline_ms; after it the decision is
+     * expired and must abort, never confirm. */
+    LM_PROTOCOL_EVENT_PAIRING_PHONE_CONFIRMATION,
     /* Mutual auth + sealed session_ready accepted. Sends are allowed
      * from inside this callback. When new_pairing is true the caller
      * should now persist peer_public as the pinned phone identity. */
@@ -177,6 +199,10 @@ typedef struct {
     uint8_t peer_fingerprint[LM_PROTOCOL_FINGERPRINT_BYTES];
     char pairing_code[9]; /* confirmation only; "" otherwise */
     bool new_pairing;     /* SESSION_READY: pairing flow was used */
+
+    /* PAIRING_PHONE_CONFIRMATION */
+    bool pairing_phone_confirmed;
+    uint32_t pairing_confirmation_deadline_ms;
 
     /* SESSION_READY negotiated limits (already clamped to protocol
      * caps; outbound frames/chunks are enforced against these). */
@@ -314,7 +340,8 @@ typedef struct {
     bool pairing_window_open;
     uint32_t pairing_window_deadline_ms;
     bool pairing_flow;       /* this attempt used pairing_request */
-    bool pairing_confirmed;  /* owner confirmed this attempt's code */
+    bool pairing_confirmed;  /* dual gate consumed; challenge issued */
+    bool pairing_phone_confirmation_received; /* one per attempt */
 
     /* Attempt state. */
     uint32_t attempt_started_ms;
@@ -390,9 +417,12 @@ lm_err_t lm_protocol_open_pairing_window(lm_protocol_t *proto,
 void lm_protocol_close_pairing_window(lm_protocol_t *proto);
 
 /*
- * Owner confirmation of the pairing code. Only valid in
- * AWAITING_CONFIRMATION. accept=true issues our auth challenge and
- * auth proceeds; accept=false tears the attempt down as
+ * Dual-confirmation gate result for the pairing code. Only valid in
+ * AWAITING_CONFIRMATION. accept=true is refused (and tears down)
+ * unless a valid phone pairing_confirmation was received for this
+ * attempt: the caller must have combined it with the physical
+ * glasses accept before calling. On success our auth challenge is
+ * issued and auth proceeds; accept=false tears the attempt down as
  * PAIRING_REJECTED. A confirmation after the window deadline is
  * refused and tears down (checked against now_ms, not just poll).
  */

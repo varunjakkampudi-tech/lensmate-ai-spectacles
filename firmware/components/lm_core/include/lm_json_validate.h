@@ -35,7 +35,7 @@
  *   disconnect retry hint only when reconnecting.
  *
  * Scope and deliberate strictness:
- * - Only the 17 JSON control types are validated here. The binary
+ * - Only the 18 JSON control types are validated here. The binary
  *   types (media_chunk, sealed_frame) return LM_CODEC_ERR_VALIDATION:
  *   validate those with lm_codec_parse_media_chunk_payload() and the
  *   sealed-frame length bounds in the codec/session layer, never as
