@@ -82,6 +82,11 @@ public struct KeychainStore: Sendable {
 
 public enum SecretAccount {
     public static let memoryKey = "memory-encryption-key"
+    /// 32-byte Ed25519 identity seed (IdentityStore.swift). The only
+    /// long-term protocol secret on the phone; never transmitted.
     public static let pairingPrivateKey = "pairing-private-key"
+    /// Paired glasses identity record (public key + fingerprint;
+    /// stored in the Keychain for integrity, see IdentityStore.swift).
+    public static let pairedGlassesIdentity = "paired-glasses-identity"
     public static let brokerDeviceToken = "broker-device-token"
 }

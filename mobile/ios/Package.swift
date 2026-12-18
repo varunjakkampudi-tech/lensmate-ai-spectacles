@@ -20,12 +20,12 @@ let package = Package(
         .target(name: "LensMateCore"),
         .target(name: "LensMateBLE", dependencies: ["LensMateCore"]),
         .target(name: "LensMateBroker", dependencies: ["LensMateCore"]),
-        .target(name: "LensMateSecurity", dependencies: ["LensMateCore", "LensMateBroker"]),
+        .target(name: "LensMateSecurity", dependencies: ["LensMateCore", "LensMateBroker", "LensMateBLE"]),
         .target(name: "LensMateAudio", dependencies: ["LensMateCore"]),
         .testTarget(
             name: "LensMateCoreTests",
             dependencies: ["LensMateCore", "LensMateAudio", "LensMateBLE", "LensMateBroker", "LensMateSecurity"],
-            resources: [.copy("Resources/protocol-vectors.json")]
+            resources: [.copy("Resources/protocol-vectors.json"), .copy("Resources/session-vectors.json")]
         ),
     ]
 )

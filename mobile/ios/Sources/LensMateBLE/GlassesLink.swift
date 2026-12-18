@@ -5,10 +5,12 @@ import LensMateCore
 // this protocol so LensMateCore stays testable without a radio. The GATT
 // profile and fragmentation are defined in docs/ble-gatt.md; the pure
 // fragment mirror is GATTProfile.swift and the CoreBluetooth central
-// structure is CoreBluetoothGlassesLink.swift. Neither is compiled in
-// this repository's Linux CI (no Swift toolchain) nor device-verified:
-// pairing, bonding, MTU, and background behaviour MUST be proven on an
-// iPhone with real glasses before any claim is made.
+// structure is CoreBluetoothGlassesLink.swift. The protocol v2 session
+// authenticator (hello/pairing/mutual auth/sealed session_ready) is
+// LensMateSessionAuthenticator in LensMateSecurity. None of this is
+// compiled in this repository's Linux CI (no Swift toolchain) nor
+// device-verified: pairing, bonding, MTU, and background behaviour MUST
+// be proven on an iPhone with real glasses before any claim is made.
 //
 // Security requirements for the implementation (docs/security.md):
 // - Authenticated, encrypted link only; reject unpaired/replayed senders.
@@ -78,4 +80,29 @@ extension GlassesLink {
         _ = channel
         try await send(frame: frame)
     }
+}
+
+/// Runs the protocol v2 handshake over an established GATT link and
+/// returns the paired device identifier (glasses identity fingerprint
+/// hex) only after mutual signed-ephemeral auth and sealed
+/// session_ready. Implementations must enforce owner confirmation on
+/// first pairing (confirmCode), fingerprint match, challenge expiry,
+/// and abort-on-mismatch; a bonded BLE link alone never reports
+/// "paired", and no capture/media/speech may flow before this
+/// returns. The established session stays owned by the authenticator
+/// (seal/open) until `invalidateSession`.
+public protocol GlassesSessionAuthenticating: Sendable {
+    func runHandshake(
+        link: any GlassesLink,
+        isFirstPairing: Bool,
+        confirmCode: @escaping @Sendable (String) async -> Bool
+    ) async throws -> String
+    /// Synchronously abort any pending handshake and close/discard
+    /// the established session keys. Called on every disconnect path;
+    /// must be safe to call from any queue and must not block on I/O.
+    func invalidateSession()
+    /// Forget pairing: invalidate the session and delete the stored
+    /// peer identity and local identity seed. Irreversible without
+    /// re-pairing (the glasses must forget their side too).
+    func forgetPairing() async throws
 }

@@ -11,28 +11,17 @@ import CoreBluetooth
 //
 // Honest boundary: this has NOT been compiled in this repository's
 // Linux CI (no Swift toolchain), has never run on an iPhone, and has
-// never talked to glasses. The protocol session handshake (hello /
-// pairing / mutual auth / sealed frames) is not implemented on iOS
-// yet, so pair()/reconnect() require an injected authenticator and
-// fail closed without one: a bonded BLE link alone never reports
-// "paired", and no capture/media/speech may flow before the
-// authenticator returns (sealed session_ready, protocol/README.md).
-
-/// Runs the protocol handshake over an established GATT link and
-/// returns the paired device identifier (glasses identity fingerprint
-/// hex) only after mutual auth + sealed session_ready. Implementations
-/// must enforce owner confirmation on first pairing (confirmCode),
-/// fingerprint match, challenge expiry, and abort-on-mismatch.
-/// TODO(protocol): implement against protocol/src/session.mjs vectors;
-/// the session layer must also own inbound-frame demultiplexing after
-/// the handshake (single-consumer AsyncStream handoff).
-public protocol GlassesSessionAuthenticating: Sendable {
-    func runHandshake(
-        link: any GlassesLink,
-        isFirstPairing: Bool,
-        confirmCode: @escaping @Sendable (String) async -> Bool
-    ) async throws -> String
-}
+// never talked to glasses. The protocol v2 session handshake (hello /
+// pairing / mutual signed-ephemeral auth / sealed session_ready) is
+// implemented by LensMateSessionAuthenticator in LensMateSecurity and
+// injected here; pair()/reconnect() fail closed without one: a bonded
+// BLE link alone never reports "paired", and no capture/media/speech
+// may flow before the authenticator returns (protocol/README.md).
+// Inbound-frame ownership: the authenticator consumes inboundFrames
+// during the handshake; afterwards the app must create exactly one
+// iterator for sealed session frames (AsyncStream is single-consumer:
+// concurrent iterators would split frames). Buffered frames yielded
+// during the handoff are retained by the stream.
 
 /// Persistence for the opaque CBPeripheral identifier used to reconnect
 /// without scanning. The identifier is per-phone, is not the glasses'
@@ -254,6 +243,11 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
         await disconnect()
         identifierStore.save(nil)
         queue.sync { deviceState = deviceTransition(deviceState, .forget) }
+        // Delete protocol pairing material (peer identity + local
+        // identity seed). Local state above is already forgotten if
+        // this throws, and the error still surfaces: silently keeping
+        // pairing keys after "forget" would be a false claim.
+        try await authenticator?.forgetPairing()
         // iOS gives apps no API to delete the system BLE bond. The app
         // must tell the owner to also forget the device in iOS
         // Settings; until then a stale bond grants nothing, because
@@ -262,9 +256,11 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
     }
 
     private func teardownLinkState() {
-        // Disconnect stops capture and speech (state machine) and ends
-        // the inbound stream; session keys are the protocol layer's to
-        // discard on observing this.
+        // Disconnect stops capture and speech (state machine), ends
+        // the inbound stream (unblocking any handshake wait), and
+        // discards session keys: a restored/reconnected link is
+        // never an authenticated session.
+        authenticator?.invalidateSession()
         if deviceState.link == .paired {
             deviceState = deviceTransition(deviceState, .disconnect())
         }

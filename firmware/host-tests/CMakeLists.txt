@@ -12,7 +12,7 @@ set(CORE ${CMAKE_CURRENT_SOURCE_DIR}/../components/lm_core)
 file(GLOB CORE_SRCS ${CORE}/src/*.c)
 
 add_executable(lm_host_tests test_main.c test_protocol.c
-               test_json_validate.c ${CORE_SRCS})
+               test_json_validate.c test_boundaries.c ${CORE_SRCS})
 target_include_directories(lm_host_tests PRIVATE ${CORE}/include)
 
 enable_testing()
@@ -39,8 +39,18 @@ if(OpenSSL_FOUND)
     target_include_directories(lm_crypto_vector_tests PRIVATE ${CORE}/include)
     target_link_libraries(lm_crypto_vector_tests PRIVATE OpenSSL::Crypto)
     add_test(NAME lm_crypto_vector_tests COMMAND lm_crypto_vector_tests)
+    # Protocol-layer integration tests: simulated phone peer over a
+    # fake transport, same TEST-ONLY OpenSSL backend pattern.
+    add_executable(lm_protocol_layer_tests test_protocol_layer.c
+                   ${CORE_SRCS})
+    target_include_directories(lm_protocol_layer_tests
+                               PRIVATE ${CORE}/include)
+    target_link_libraries(lm_protocol_layer_tests
+                          PRIVATE OpenSSL::Crypto)
+    add_test(NAME lm_protocol_layer_tests
+             COMMAND lm_protocol_layer_tests)
 else()
-    message(STATUS "OpenSSL not found: crypto vector tests not registered")
+    message(STATUS "OpenSSL not found: crypto vector/protocol-layer tests not registered")
 endif()
 
 # Production Ed25519 glue (lm_ed25519_sodium.c) against system

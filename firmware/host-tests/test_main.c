@@ -32,6 +32,7 @@
 #include "speaker.h"
 #include "state_machine.h"
 #include "storage_none.h"
+#include "test_boundaries.h"
 #include "test_json_validate.h"
 #include "test_protocol.h"
 
@@ -1406,6 +1407,7 @@ int main(void)
 
     g_failures += lm_test_protocol();
     g_failures += lm_test_json_validate();
+    g_failures += lm_test_boundaries();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     if (g_failures == 0) {

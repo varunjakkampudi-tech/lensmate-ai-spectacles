@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml)
 ![Status](https://img.shields.io/badge/status-software%20foundation%20complete-blue)
-![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-52%25-orange)
+![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-55%25-orange)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
 Wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something matters, say “remember this” and ask for the photo or note later.
@@ -71,16 +71,16 @@ flowchart TD
 
 ## Verified status
 
-**Deployment readiness: 52%.** Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
+**Deployment readiness: 55%.** Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
 
 | Area | Status |
 | --- | --- |
 | Product, privacy rules, architecture, BOM | Complete |
-| Glasses-to-phone protocol | Protocol v2 in JS and C: signed-ephemeral auth + sealed envelope, cross-language vectors byte-equal; BLE GATT designed, binding bench-pending |
+| Glasses-to-phone protocol | Protocol v2 wired in firmware + iOS authenticator structure: radio→codec→JSON validation→mutual auth→sealed session, session_ready only after sealed proof; bench/device pending |
 | AI broker | Implemented, hardened, ops tooling, TLS runbook, local mock dry-run verified; container build not yet verified |
 | Real OpenRouter vision answer | Verified with `openai/gpt-4o-mini` |
-| Phone companion | PWA real-browser E2E/a11y tested; iOS scaffold incl. CoreBluetooth central structure + transit adapter; not device-verified |
-| Firmware | ESP-IDF compile verified in CI (262 KB artifact); C codec/session-crypto boundary, NimBLE radio + audio pipeline structured; not flashed, Ed25519 libsodium component wired but not device-proven |
+| Phone companion | PWA real-browser E2E/a11y tested; iOS session authenticator + CoreBluetooth structure + transit adapter; Swift not compiled/device-verified |
+| Firmware | ESP-IDF compile verified in CI incl. libsodium; protocol layer, capture/audio/pairing boundaries wired/structured; not flashed or device-proven |
 | Physical spectacles | Not built yet |
 | Broker deployment | Not deployed yet |
 | Native companion | iOS Swift package scaffold; not compiled/device-verified yet |
@@ -89,7 +89,7 @@ flowchart TD
 Verification at the current software milestone:
 
 - 231/231 JavaScript tests pass (protocol v2 wire, broker ops, transit, PWA E2E/a11y included).
-- 7,056 firmware host checks + 379 protocol checks + 100 OpenSSL crypto-vector checks pass, 0 failures.
+- Firmware host suite passes: 7,139 main checks, 380 protocol, 35,214 JSON-validation (35,000 fuzz), 206 boundary, 104 crypto-vector and 1,024 protocol-layer checks, 0 failures.
 - Repository secret/format, syntax and protocol-drift checks pass.
 - GitHub CI software, firmware host and ESP-IDF compile jobs pass (required checks on `main`).
 

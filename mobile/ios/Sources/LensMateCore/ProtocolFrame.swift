@@ -1,11 +1,13 @@
 import Foundation
 
 /// Minimal frame-header parsing so the shared protocol test vectors are
-/// executable on iOS. This is NOT the full codec: payload shape
-/// validation, session/sequence rules, reassembly, and replay checks
-/// still live only in `protocol/src/*.mjs` and must be ported (and
-/// vector-tested) before any frame from a radio is trusted. Until then
-/// callers must treat a parsed header as unvalidated wire data.
+/// executable on iOS. This alone is NOT the full codec: use
+/// `ProtocolCodec.decodeFrame` (version-in-context, session/sequence
+/// and flag rules, handshake payload validation) and `SequenceWindow`
+/// before trusting any frame from a radio, and the session layer in
+/// LensMateSecurity for authentication. A parsed header by itself is
+/// unvalidated wire data; reassembly and non-handshake payload
+/// validators are still not ported.
 public enum ProtocolFrameError: Error, Sendable, Equatable {
     case frameTooLarge
     case truncated

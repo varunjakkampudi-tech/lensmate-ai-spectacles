@@ -143,7 +143,9 @@ public enum ProtocolConstants {
     ]
 
     /// Session-crypto constants mirrored from `protocol/src/session.mjs`.
-    /// Constants only: no session cryptography is implemented on iOS yet.
+    /// The cryptography itself lives in LensMateSecurity
+    /// (SessionCrypto/SessionHandshake/SessionAuthenticator), pinned
+    /// to JS-generated vectors; not compiled/device-verified yet.
     public enum Session {
         public static let sessionCryptoVersion = 2
         public static let keyAlgorithm = "ed25519"

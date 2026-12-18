@@ -8,10 +8,11 @@ CPPFLAGS += -I$(CORE)/include
 
 # All lm_core sources compile on host: hardware paths are behind
 # #ifdef ESP_PLATFORM and return LM_ERR_NOT_SUPPORTED here.
-SRCS := test_main.c test_protocol.c test_json_validate.c \
+SRCS := test_main.c test_protocol.c test_json_validate.c test_boundaries.c \
 	$(wildcard $(CORE)/src/*.c)
 BIN := lm_host_tests
 CRYPTO_BIN := lm_crypto_vector_tests
+PROTOCOL_BIN := lm_protocol_layer_tests
 SODIUM_BIN := lm_ed25519_sodium_tests
 
 # Cross-language vectors (vectors/): generated from the JS protocol by
@@ -33,7 +34,7 @@ HAVE_NODE := $(shell command -v node >/dev/null 2>&1 && echo yes)
 .PHONY: all run clean vectors-check
 all: run
 
-$(BIN): $(SRCS) test_protocol.h test_json_validate.h \
+$(BIN): $(SRCS) test_protocol.h test_json_validate.h test_boundaries.h \
 		vectors/protocol_vectors.h \
 		$(wildcard $(CORE)/include/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SRCS)
@@ -41,6 +42,13 @@ $(BIN): $(SRCS) test_protocol.h test_json_validate.h \
 $(CRYPTO_BIN): test_crypto_openssl.c vectors/protocol_vectors.h \
 		$(wildcard $(CORE)/src/*.c) $(wildcard $(CORE)/include/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_crypto_openssl.c \
+		$(wildcard $(CORE)/src/*.c) -lcrypto
+
+# Protocol-layer integration tests: simulated phone peer over a fake
+# transport, same TEST-ONLY OpenSSL backend pattern as CRYPTO_BIN.
+$(PROTOCOL_BIN): test_protocol_layer.c vectors/protocol_vectors.h \
+		$(wildcard $(CORE)/src/*.c) $(wildcard $(CORE)/include/*.h)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_protocol_layer.c \
 		$(wildcard $(CORE)/src/*.c) -lcrypto
 
 $(SODIUM_BIN): test_ed25519_sodium.c vectors/protocol_vectors.h \
@@ -61,8 +69,10 @@ run: $(BIN) vectors-check
 ifeq ($(HAVE_OPENSSL),yes)
 	$(MAKE) --no-print-directory $(CRYPTO_BIN)
 	./$(CRYPTO_BIN)
+	$(MAKE) --no-print-directory $(PROTOCOL_BIN)
+	./$(PROTOCOL_BIN)
 else
-	@echo "SKIP: OpenSSL headers not found; crypto vector tests not run"
+	@echo "SKIP: OpenSSL headers not found; crypto vector/protocol-layer tests not run"
 endif
 ifeq ($(HAVE_LIBSODIUM),yes)
 	$(MAKE) --no-print-directory $(SODIUM_BIN)
@@ -72,4 +82,4 @@ else
 endif
 
 clean:
-	rm -f $(BIN) $(CRYPTO_BIN) $(SODIUM_BIN)
+	rm -f $(BIN) $(CRYPTO_BIN) $(PROTOCOL_BIN) $(SODIUM_BIN)
