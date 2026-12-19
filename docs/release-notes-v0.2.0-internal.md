@@ -1,11 +1,9 @@
-# LensMate v0.2.0-internal — release notes (proposal, not tagged)
+# LensMate v0.2.0-internal — release notes
 
 Status: **internal software/firmware/site 100% of what is possible without
 hardware; ~60% on the full physical-product definition.** Do not present
-this as a finished physical product. Tag proposal only — no tag is pushed
-until the owner approves and `main` is synced green.
-
-Proposed tag: `v0.2.0-internal` on the synced `main` commit.
+this as a finished physical product. Published as the
+`v0.2.0-internal` pre-release on synced green `main`.
 Live companion preview: https://lensmate.tech/ (glasses link simulated).
 
 ## Included
@@ -14,7 +12,7 @@ Live companion preview: https://lensmate.tech/ (glasses link simulated).
   deliberate ask, encrypted memories (search/edit/export/import/delete),
   broker ask + consent-based claim check, bus refusal without reliable
   data, diagnostics with redacted export, offline shell, install/update.
-- Audit fixes in this release: capture gated by pairing/mute before the
+- Audit fixes in this internal milestone: capture gated by pairing/mute before the
   picker opens; private-audio owner preference preserved across
   disconnect/reconnect; stale answers cleared on new/failed asks;
   "remember this answer" saves a real Answer memory without silently
@@ -22,7 +20,7 @@ Live companion preview: https://lensmate.tech/ (glasses link simulated).
   one-shot simulated pairing failure; claim results stay in the claim
   section; import size guard; export warns about undecryptable memories;
   loader watchdog with retry; production UI wording (no internal design
-  labels); regenerated on-theme maskable icon; service-worker cache v8;
+  labels); regenerated on-theme maskable icon; service-worker cache v9;
   nested-path-safe 404; Pages deploy now runs the full check first and
   publishes a clean runtime artifact (no tests/tools).
 - Protocol v2: signed ephemeral auth, sealed AES-256-GCM session, no

@@ -163,9 +163,44 @@ test(
         deviceScaleFactor: 2,
         mobile: true,
       });
+      // clientWidth (not innerWidth): innerWidth can hide overflow behind
+      // a classic scrollbar. Also pin the quick-action tiles inside their
+      // container: min-content sizing once widened them past the page
+      // padding (right edge 316px in a 320px viewport) while the page
+      // itself still reported no horizontal scroll.
+      const narrow = await evaluate(`(() => {
+        const de = document.documentElement;
+        const boxRect = document.querySelector(".quick-actions").getBoundingClientRect();
+        const box = { left: boxRect.left, right: boxRect.right };
+        const tiles = [...document.querySelectorAll(".quick-actions .action-tile")].map((el) => {
+          const rect = el.getBoundingClientRect();
+          return {
+            left: rect.left,
+            right: rect.right,
+            width: rect.width,
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+          };
+        });
+        return { clientWidth: de.clientWidth, scrollWidth: de.scrollWidth, box, tiles };
+      })()`);
       assert.ok(
-        await evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"),
-        "no horizontal scroll at 320px",
+        narrow.scrollWidth <= narrow.clientWidth,
+        `no horizontal scroll at 320px (${narrow.scrollWidth} > ${narrow.clientWidth})`,
+      );
+      assert.equal(narrow.tiles.length, 3, "three quick-action tiles at 320px");
+      for (const tile of narrow.tiles) {
+        assert.ok(tile.left >= narrow.box.left - 1, "quick-action tile starts inside its container");
+        assert.ok(tile.right <= narrow.box.right + 1, "quick-action tile ends inside its container");
+        assert.ok(
+          tile.scrollWidth <= tile.clientWidth + 1,
+          "quick-action tile content does not overflow the tile",
+        );
+      }
+      const tileWidths = narrow.tiles.map((tile) => tile.width);
+      assert.ok(
+        Math.max(...tileWidths) - Math.min(...tileWidths) <= 1,
+        `quick-action tiles stay equal width at 320px (${tileWidths.join("/")})`,
       );
       await browser.send("Emulation.setDeviceMetricsOverride", {
         width: 390,
