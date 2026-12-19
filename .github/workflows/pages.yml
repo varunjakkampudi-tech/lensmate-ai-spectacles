@@ -24,12 +24,46 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install Chrome for browser e2e tests
+        id: chrome
+        uses: browser-actions/setup-chrome@v2
+      - name: Run checks before deploy
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        run: npm run check
+      - name: Stage clean runtime artifact
+        run: |
+          mkdir -p _site/icons
+          cp mobile/prototype-pwa/index.html _site/
+          cp mobile/prototype-pwa/404.html _site/
+          cp mobile/prototype-pwa/app.js _site/
+          cp mobile/prototype-pwa/styles.css _site/
+          cp mobile/prototype-pwa/manifest.webmanifest _site/
+          cp mobile/prototype-pwa/service-worker.js _site/
+          cp mobile/prototype-pwa/broker.mjs _site/
+          cp mobile/prototype-pwa/device.mjs _site/
+          cp mobile/prototype-pwa/diagnostics.mjs _site/
+          cp mobile/prototype-pwa/flows.mjs _site/
+          cp mobile/prototype-pwa/memory.mjs _site/
+          cp mobile/prototype-pwa/state.mjs _site/
+          cp mobile/prototype-pwa/icons/apple-touch-icon.png _site/icons/
+          cp mobile/prototype-pwa/icons/icon-192.png _site/icons/
+          cp mobile/prototype-pwa/icons/icon-512.png _site/icons/
+          cp mobile/prototype-pwa/icons/icon-maskable-512.png _site/icons/
+          test -z "$(find _site -name '*.test.mjs' -print -quit)"
+          find _site -type f | sort
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload PWA artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: mobile/prototype-pwa
+          path: _site
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
