@@ -279,6 +279,12 @@ test(
       assert.match(await evaluate("document.getElementById('statusText').textContent"), /Phone speaker not used/);
       assert.match(await evaluate("document.getElementById('playbackLabel').textContent"), /stopped/);
 
+      // --- simple home: secondary tools collapsed in More by default ---
+      assert.equal(await evaluate("document.getElementById('moreSection').open"), false, "More collapsed by default");
+      assert.ok(await evaluate("!!document.querySelector('#homeSection .home-links a')"), "home links Memories");
+      await click("#moreSection summary");
+      assert.equal(await evaluate("document.getElementById('moreSection').open"), true, "More opens on tap");
+
       // --- bus check: validation, then honest refusal (no live data) ---
       await click("#busForm button[type='submit']");
       await waitFor("document.getElementById('busRoute').getAttribute('aria-invalid') === 'true'", {
