@@ -62,6 +62,23 @@ jobs:
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
             build
+      - name: Capture iOS app launch and screens
+        run: |
+          DEVICE_ID="$(xcrun simctl list devices available | sed -n 's/.*iPhone[^()]*(\([^)]*\)).*/\1/p' | head -n 1)"
+          test -n "$DEVICE_ID"
+          xcrun simctl boot "$DEVICE_ID" || true
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          xcrun simctl install "$DEVICE_ID" mobile/ios/build/Build/Products/Debug-iphonesimulator/LensMate.app
+          xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion
+          mkdir -p artifacts/ios-simulator
+          xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-home.png
+      - name: Upload iOS Simulator screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lensmate-ios-simulator-${{ github.sha }}
+          path: artifacts/ios-simulator/
+          if-no-files-found: warn
 
   broker-image:
     name: Production broker image build

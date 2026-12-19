@@ -1,19 +1,12 @@
 # Roadmap
 
-Current checkpoint: **~60% deployment-ready on the full physical-product definition** (100% = ready for deployment; internal software/firmware/site 100% without hardware). Live preview: https://lensmate.tech/
+Current checkpoint: **Pre-hardware software readiness: 88% (not production release); full physical-product readiness: 55%.** Live preview: https://lensmate.tech/
 Theme A — Swiss instrument is applied across the PWA and iOS structure.
 Internal software/firmware structure is complete without hardware: all six
 gaps in `docs/internal-audit-2026-12-18.md` are structure-closed (pairing
 confirmation sender, media caps on the wire, iOS capture/TTS/route/store/
 background-BLE structure, persisted pairing failure count, compile-guarded
-libopus adapter, broker container simulation). Verified 2026-12-18:
-`npm run check` 349/349 tests pass; firmware host tests pass (protocol-layer
-1494 checks, crypto vectors 104 checks; libsodium/libopus glue skipped where
-headers are absent). The remaining ~40% is external/physical (wearable frame and custom PCB untouched): hardware
-purchase and bench assembly, Mac/iOS compile and device proof, broker HTTPS
-deployment, live transit data, and physical acceptance. No physical glasses
-yet; hardware purchase remains deferred until the delivered total is
-confirmed and payment approved.
+libopus adapter, broker container simulation). CI now covers JavaScript/browser tests and PWA responsive screenshots (320, 360, 390, 430, 768 CSS px), Swift package tests plus an unsigned iOS Simulator build, production broker Docker image build, firmware host checks and ESP-IDF compilation. Local browser E2E may skip without a Chromium binary. New mobile screenshot review found and fixed cramped quick actions at 320 px by stacking them. Remaining pre-hardware software work: inspect and tune the generated mobile screenshots across the full viewport range, review native iOS screens with simulator/VoiceOver/Dynamic Type, finish production-specific assets/configuration and operational docs. Broker HTTPS deployment, real transit data and all physical acceptance checks remain outstanding. Do not describe the project as production-ready; no glasses exist and hardware purchase remains deferred until total/destination are confirmed and payment approved.
 
 ## Phase 0 — Foundation
 
@@ -49,7 +42,9 @@ confirmed and payment approved.
 - [x] Sign/page reading verified once against real OpenRouter; uncertainty handling in prompt and flows.
 - [x] Bus refusal logic, provider-agnostic transit adapter with synthetic fixtures, and claim check against owner-supplied cited sources; live transit data source still pending.
 - [x] iOS-first native companion structure: core state machine, audio fail-closed policy, BLE boundary, Keychain store, session authenticator.
-- [ ] iOS companion compiled and device-verified on a Mac/device, with native pairing and Opus audio proven end to end on hardware.
+- [x] iOS package tests and unsigned Simulator app compile in GitHub CI.
+- [ ] Review native iOS screens in Simulator with VoiceOver and Dynamic Type.
+- [ ] iOS companion device-verified, with native pairing and Opus audio proven end to end on hardware.
 - [x] Broker operations: quota backup/restore tooling, load/chaos tests, observability/runbook docs.
 
 ## Phase 3 — Wearable spectacles

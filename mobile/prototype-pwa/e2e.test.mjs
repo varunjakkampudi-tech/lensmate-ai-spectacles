@@ -182,6 +182,7 @@ test(
           const box = rect(document.querySelector(".quick-actions"));
           const tiles = [...document.querySelectorAll(".quick-actions .action-tile")].map((el) => ({
             ...rect(el), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
+            nameFontSize: Number.parseFloat(getComputedStyle(el.querySelector(".action-name")).fontSize),
           }));
           const nav = [...document.querySelectorAll(".bottom-nav a")].map(rect);
           const app = rect(document.querySelector(".app"));
@@ -198,11 +199,17 @@ test(
         assert.ok(layout.device.left >= -1 && layout.device.right <= width + 1,
           `glasses card fits at ${width}px`);
         assert.equal(layout.tiles.length, 3, `three quick-action tiles at ${width}px`);
+        if (width <= 340) {
+          assert.equal(await evaluate("getComputedStyle(document.querySelector('.quick-actions')).gridTemplateColumns.split(' ').length"), 1,
+            `quick actions stack at narrow ${width}px width`);
+        }
         for (const tile of layout.tiles) {
           assert.ok(tile.left >= layout.box.left - 1 && tile.right <= layout.box.right + 1,
             `quick-action tile stays within its grid at ${width}px`);
           assert.ok(tile.scrollWidth <= tile.clientWidth + 1,
             `quick-action content fits its tile at ${width}px`);
+          assert.ok(tile.nameFontSize >= 14,
+            `quick-action title remains at least 14px at ${width}px (${tile.nameFontSize}px)`);
         }
         assert.equal(layout.nav.length, 4, `four bottom navigation targets at ${width}px`);
         for (const target of layout.nav) {

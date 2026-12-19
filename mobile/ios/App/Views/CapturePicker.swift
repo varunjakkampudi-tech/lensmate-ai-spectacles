@@ -68,7 +68,6 @@ struct DeliberatePhotoPickerButton: View {
     var body: some View {
         PhotosPicker(
             selection: $selection,
-            maxSelectionCount: 1,
             matching: .images
         ) {
             Text("Choose one photo")

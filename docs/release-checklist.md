@@ -8,7 +8,8 @@ limitations and must be named in the release notes.
 
 - [ ] Working tree clean; release commit identified by full SHA.
 - [ ] `npm run check` passes locally on the release commit.
-- [ ] CI passes on the same commit (software suite + firmware host tests).
+- [ ] CI passes on the same commit (software suite, native iOS package/app Simulator build, responsive PWA browser checks, broker image build, firmware host tests and ESP-IDF compile).
+- [ ] Review uploaded PWA screenshots at 320, 360, 390, 430 and 768 CSS px; verify narrow-width text and control sizes, not only overflow.
 - [ ] No secrets, captures, recordings, or personal data in the diff or history being promoted.
 - [ ] README and roadmap status match reality; nothing simulated is described as real.
 - [ ] Dependencies audited; any new dependency justified in the commit or docs.
@@ -28,6 +29,8 @@ limitations and must be named in the release notes.
 
 ## Phone companion
 
+- [ ] Native iOS package tests and unsigned Simulator app build pass in CI.
+- [ ] Review all native iOS screens in a Simulator at phone and tablet sizes, with Dynamic Type and VoiceOver.
 - [ ] Pairing, disconnect, and forget-device flows verified on the target phone/OS.
 - [ ] Private-audio disconnect and incoming-call behaviour verified; no phone-speaker fallback.
 - [ ] Memory encryption keys in platform secure storage; restart recall/delete verified.

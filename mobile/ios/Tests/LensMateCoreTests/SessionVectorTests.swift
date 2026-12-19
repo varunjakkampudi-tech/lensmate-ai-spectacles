@@ -75,6 +75,18 @@ final class SessionVectorTests: XCTestCase {
         try Hex.decode(hex)
     }
 
+    func testSessionHexDecoderUsesSessionValidationAndSharedLowercaseRules() throws {
+        XCTAssertEqual(
+            try sessionHexDecode("00ab", expectedBytes: 2, field: "nonceHex"),
+            Data([0x00, 0xab]))
+        for invalid in ["00AB", "0", "zz", "0000"] {
+            XCTAssertThrowsError(
+                try sessionHexDecode(invalid, expectedBytes: 1, field: "nonceHex")) { error in
+                    XCTAssertEqual(error as? SessionError, .validation(field: "nonceHex"))
+                }
+        }
+    }
+
     private func requireCryptoKit() throws {
         #if !canImport(CryptoKit)
         throw XCTSkip("CryptoKit unavailable on this platform")
