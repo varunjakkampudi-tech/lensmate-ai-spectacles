@@ -714,3 +714,13 @@ test("provider that stalls after headers still times out and releases quota", as
     },
   );
 });
+
+test("per-IP flood guard rate-limits unauthenticated traffic", async () => {
+  await withServer(baseConfig(), async ({ baseUrl, logs }) => {
+    let last;
+    for (let i = 0; i < 121; i += 1) last = await fetch(`${baseUrl}/health`);
+    assert.equal(last.status, 429);
+    assert.equal((await last.json()).error, "rate_limited");
+    assert.equal(JSON.stringify(logs).includes("127.0.0.1"), false, "IP never logged");
+  });
+});

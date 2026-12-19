@@ -19,6 +19,7 @@ export function createDeviceState() {
     captureState: "idle", // idle | capturing
     firmwareVersion: null, // placeholder, simulated while paired
     privateAudioConnected: false, // simulated private route
+    privateAudioWanted: true, // owner preference; reconnect must not silently re-enable a route turned off
     lastError: "",
     pairedAt: null,
   };
@@ -44,7 +45,7 @@ export function deviceTransition(device, event, now = new Date()) {
         deviceId: SIMULATED_DEVICE_ID,
         batteryPercent: SIMULATED_BATTERY_PERCENT,
         firmwareVersion: SIMULATED_FIRMWARE_VERSION,
-        privateAudioConnected: true,
+        privateAudioConnected: device.privateAudioWanted !== false,
         captureState: "idle",
         lastError: "",
         pairedAt: now.toISOString(),
@@ -78,7 +79,7 @@ export function deviceTransition(device, event, now = new Date()) {
       return {
         ...device,
         link: "paired",
-        privateAudioConnected: true,
+        privateAudioConnected: device.privateAudioWanted !== false,
         captureState: "idle",
         lastError: "",
       };
@@ -95,7 +96,7 @@ export function deviceTransition(device, event, now = new Date()) {
 
     case "SET_PRIVATE_AUDIO":
       if (device.link !== "paired") return device;
-      return { ...device, privateAudioConnected: Boolean(event.connected) };
+      return { ...device, privateAudioConnected: Boolean(event.connected), privateAudioWanted: Boolean(event.connected) };
 
     case "SET_CAPTURE_STATE":
       if (device.link !== "paired") return device;

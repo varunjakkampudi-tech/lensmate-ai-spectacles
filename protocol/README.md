@@ -5,12 +5,13 @@ authenticated, encrypted sessions with replay protection, deliberate control eve
 battery state, and bounded, resumable, integrity-checked media transfer (photo, video, voice-request
 audio, answer audio).
 
-**Status:** host-side reference implementation and tests only. The version 2 wire format below —
-signed-ephemeral auth exchange and the `sealed_frame` session envelope — is implemented and tested
-on the host (`src/codec.mjs`, `src/session.mjs`, `src/wire.mjs`). There is still no transport
-(BLE/Wi-Fi), no firmware implementation, and no on-device key storage. Nothing in this directory
-should be described as a working secure link until those parts exist and pass the physical
-acceptance checks in [`../docs/acceptance.md`](../docs/acceptance.md).
+**Status:** implemented in JS (host reference), C firmware, and Swift structure, with shared
+test vectors proving byte-level agreement. The version 2 wire format below — signed-ephemeral
+auth exchange and the `sealed_frame` session envelope — is wired through the firmware protocol
+layer and iOS authenticator structure, and ESP-IDF compiles it in CI. It has **not** run on
+physical glasses: no flashed firmware, no real BLE link, and no on-device key-storage proof yet.
+Do not describe it as a working secure link until it passes the physical acceptance checks in
+[`../docs/acceptance.md`](../docs/acceptance.md).
 
 ## Versioning decision: v2 sessions, v1 bootstrap only, no downgrade
 
@@ -63,9 +64,8 @@ session mode would defeat the encryption.
 `src/codec.mjs` mirrors `constants.json` in code; a test fails if they drift. Firmware must
 generate its header from `constants.json` (or be checked against it in CI), never copy numbers by
 hand. The generator script lives outside this directory (`scripts/generate-firmware-protocol.mjs`);
-it already iterates `messageTypes`/`limits`, so regenerating picks up version 2 and `sealed_frame`,
-but it does not yet emit the `crypto` constants section or the type-group lists — that extension
-is required before firmware implements the sealed envelope.
+it emits message types, limits, crypto constants, and type-group lists; CI fails on drift
+between `constants.json` and the generated firmware header.
 
 ## Wire format
 
@@ -102,7 +102,7 @@ media_chunk, sequence 2, transferId 99, chunkIndex 0, data deadbeef (34 bytes):
 ```
 
 `media_chunk` payload layout: `transferId` u32, `chunkIndex` u32, then 1..8192 raw data bytes.
-Every other control payload is a flat JSON object; nested objects do not exist, duplicate keys are
+Every other control payload is a JSON object (the one nested object is `mediaCaps` in hello/pairing); duplicate keys are
 rejected, and unknown fields are rejected rather than ignored.
 
 ### Sealed frame envelope (type 19)
@@ -401,16 +401,14 @@ the codec.
 
 ## Remaining gaps
 
-- No transport binding (BLE GATT characteristics / Wi-Fi framing, MTU negotiation, flow control),
-  and no radio-level replay/jamming measurement.
-- No C firmware implementation of the codec or crypto, and no shared test-vector run on device;
-  JSON parsing bounds and crypto timing on ESP32-S3 are unmeasured. The firmware header generator
-  (outside this directory) does not yet emit the `crypto` constants or type-group lists from
-  `constants.json`.
-- Key storage / secure-element decision, challenge-expiry timing, auth rate limiting, and
-  unpair/revoke flows are caller responsibilities that do not exist yet.
-- The mobile mirror of these constants (outside this directory) must be regenerated/updated to
-  version 2 before it can speak this protocol; a version 1 build will be refused a session.
+- Transport binding exists in structure (BLE GATT + fragment layer, NimBLE peripheral, iOS
+  CoreBluetooth central) but is bench-unverified: MTU negotiation, throughput, flow control,
+  and radio-level replay/jamming are unmeasured.
+- C firmware codec/crypto and Swift mirror are vector-tested on host; no shared test-vector
+  run on device, and crypto timing on ESP32-S3 is unmeasured.
+- Identity key storage structure exists (encrypted-at-rest attestation required, persisted
+  pairing lockout); secure-element/flash-encryption provisioning and unpair/revoke device
+  proof remain bench work. A version 1 build is refused a session (no downgrade).
 - No congestion/throughput tuning: chunk size, ack cadence, and heartbeat interval defaults are
   starting values to measure on hardware, not measured results.
 - Concurrent-transfer policy (how many simultaneous `transferId`s, priority of answer audio over

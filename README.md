@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml)
 ![Status](https://img.shields.io/badge/status-software%20foundation%20complete-blue)
-![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-70%25-orange)
+![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-60%25%20physical-orange)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
 Wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something matters, say “remember this” and ask for the photo or note later.
@@ -13,7 +13,7 @@ Wear the glasses, ask about what you are looking at, and hear the answer private
 
 1. Ask about what you see and hear a private spoken answer.
 2. Read a sign or explain a page.
-3. Take high-quality photos and short videos on command.
+3. Take high-quality photos on command (short video is a bench-phase goal; no video encoder is verified yet).
 4. Say “remember this” to save a photo or note, then recall it later.
 5. Ask whether an approaching bus is yours when route and location data are reliable.
 6. With consent, check something you heard against reliable cited sources.
@@ -71,7 +71,7 @@ flowchart TD
 
 ## Verified status
 
-**Deployment readiness: 70%.** Internal software/firmware structure is complete; the remaining 30% is physical hardware, Mac/device compile proof, broker host deployment and physical acceptance. Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
+**Deployment readiness: ~60% on the full physical-product definition; internal software/firmware/site structure is 100% of what is possible without hardware.** The remaining ~40% is physical hardware, wearable frame/PCB, Mac/device compile proof, broker host deployment and physical acceptance. Live companion preview: https://lensmate.tech/ (glasses link simulated there). Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
 
 | Area | Status |
 | --- | --- |
@@ -88,7 +88,7 @@ flowchart TD
 
 Verification at the current software milestone:
 
-- 344/344 JavaScript tests pass (protocol v2 wire, broker ops, transit incl. live-data boundary, PWA E2E/a11y, and simulated end-to-end sealed ask flow included).
+- 349/349 JavaScript tests pass (protocol v2 wire, broker ops, transit incl. live-data boundary, PWA E2E/a11y, and simulated end-to-end sealed ask flow included).
 - Firmware host suite passes: 7,190 main checks, 391 protocol, 35,242 JSON-validation (35,000 fuzz), 206 boundary, 248 media-transfer, 209 provisioning/digit-prompt, 238 audio-codec/pairing-gesture/digit-assets, 99 pairing-flow wiring, 160 media-negotiation, 104 crypto-vector and 1,494 protocol-layer checks, 0 failures.
 - Repository secret/format, syntax and protocol-drift checks pass.
 - GitHub CI software, firmware host and ESP-IDF compile jobs pass (required checks on `main`).
@@ -119,6 +119,7 @@ npm run test:firmware
 - [Digit assets pipeline](docs/digit-assets-pipeline.md)
 - [iOS app target](docs/ios-app-target.md)
 - [Release checklist](docs/release-checklist.md)
+- [Release notes v0.2.0-internal (proposal)](docs/release-notes-v0.2.0-internal.md)
 
 ## Branch and release rule
 

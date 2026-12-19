@@ -46,8 +46,11 @@ export function createBrokerServer(configInput = {}, deps = {}) {
     now: deps.now,
   });
 
+  // Per-IP unauthenticated flood guard (health + failed auth). IPs are
+  // counted in memory only and never logged (logging contract above).
+  const ipHits = new Map();
   const server = createServer((req, res) => {
-    handleRequest(req, res, { config, fetchImpl, logger, quotaStore }).catch(() => {
+    handleRequest(req, res, { config, fetchImpl, logger, quotaStore, ipHits }).catch(() => {
       // Last-resort guard: never leak internals, never hang the socket.
       if (!res.headersSent) sendJson(res, 500, { error: "internal_error" });
       else res.end();
@@ -76,6 +79,22 @@ export function createBrokerServer(configInput = {}, deps = {}) {
     },
   };
   return server;
+}
+
+const IP_LIMIT_PER_MINUTE = 120;
+function allowIp(ipHits, ip) {
+  if (!ipHits || !ip) return true;
+  const now = Date.now();
+  const windowStart = now - 60_000;
+  let hits = ipHits.get(ip);
+  if (!hits) { hits = []; ipHits.set(ip, hits); }
+  while (hits.length && hits[0] <= windowStart) hits.shift();
+  if (hits.length >= IP_LIMIT_PER_MINUTE) return false;
+  hits.push(now);
+  if (ipHits.size > 10_000) { // bound memory under address churn
+    for (const [key, value] of ipHits) if (!value.length || value[value.length - 1] <= windowStart) ipHits.delete(key);
+  }
+  return true;
 }
 
 function isNormalized(config) {
@@ -107,6 +126,10 @@ async function handleRequest(req, res, ctx) {
     pathname = new URL(req.url, "http://broker.invalid").pathname;
   } catch {
     return sendJson(res, 400, { error: "bad_request" });
+  }
+  if (!allowIp(ctx.ipHits, req.socket?.remoteAddress)) {
+    res.setHeader("retry-after", "60");
+    return sendJson(res, 429, { error: "rate_limited" });
   }
   const allowedMethods = ROUTES[pathname];
   if (!allowedMethods) return sendJson(res, 404, { error: "not_found" });

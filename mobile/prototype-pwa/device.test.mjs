@@ -69,3 +69,12 @@ test("askBlockReason covers every non-ready state and clears when paired", () =>
   assert.match(askBlockReason(deviceTransition(paired(), { type: "ERROR" })), /error/);
   assert.equal(askBlockReason(paired()), "");
 });
+
+test("reconnect does not silently re-enable private audio the owner turned off", () => {
+  let device = paired();
+  device = deviceTransition(device, { type: "SET_PRIVATE_AUDIO", connected: false });
+  device = deviceTransition(device, { type: "DISCONNECT" });
+  device = deviceTransition(device, { type: "RECONNECT" });
+  assert.equal(device.link, "paired");
+  assert.equal(device.privateAudioConnected, false);
+});

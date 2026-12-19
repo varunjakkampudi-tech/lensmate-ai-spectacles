@@ -1,15 +1,15 @@
 # Roadmap
 
-Current checkpoint: **70% deployment-ready** (100% = ready for deployment).
+Current checkpoint: **~60% deployment-ready on the full physical-product definition** (100% = ready for deployment; internal software/firmware/site 100% without hardware). Live preview: https://lensmate.tech/
 Theme A — Swiss instrument is applied across the PWA and iOS structure.
 Internal software/firmware structure is complete without hardware: all six
 gaps in `docs/internal-audit-2026-12-18.md` are structure-closed (pairing
 confirmation sender, media caps on the wire, iOS capture/TTS/route/store/
 background-BLE structure, persisted pairing failure count, compile-guarded
 libopus adapter, broker container simulation). Verified 2026-12-18:
-`npm run check` 344/344 tests pass; firmware host tests pass (protocol-layer
+`npm run check` 349/349 tests pass; firmware host tests pass (protocol-layer
 1494 checks, crypto vectors 104 checks; libsodium/libopus glue skipped where
-headers are absent). The remaining 30% is external/physical: hardware
+headers are absent). The remaining ~40% is external/physical (wearable frame and custom PCB untouched): hardware
 purchase and bench assembly, Mac/iOS compile and device proof, broker HTTPS
 deployment, live transit data, and physical acceptance. No physical glasses
 yet; hardware purchase remains deferred until the delivered total is

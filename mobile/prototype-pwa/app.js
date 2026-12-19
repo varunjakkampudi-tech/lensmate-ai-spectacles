@@ -52,6 +52,7 @@ let state = createInitialState();
 let logEntries = [];
 let drainedEvents = 0;
 let photoDataUrl = "";
+let pendingAnswerMemory = "";
 let cloudPhotoDataUrl = "";
 let brokerHealth = null;
 let storageStats = null;
@@ -326,7 +327,9 @@ $("pairButton").addEventListener("click", () => {
   log("device", "Simulated pairing started");
   pairingTimer = setTimeout(() => {
     pairingTimer = null;
-    if ($("simulateFailToggle").checked) {
+    const simulateFail = $("simulateFailToggle").checked;
+    $("simulateFailToggle").checked = false; // one-shot: hint says next attempt only
+    if (simulateFail) {
       dispatchDevice(
         { type: "PAIR_FAILURE", message: "Simulated pairing failed. Try pairing again." },
         "Pairing failed (simulated). You can try again.",
@@ -387,7 +390,16 @@ $("privateAudioToggle").addEventListener("change", (event) => {
 
 // The Capture quick action is a real button (keyboard-focusable, unlike a
 // label) that opens the same photo picker as the Ask photo box.
-$("captureButton").addEventListener("click", () => $("photoInput").click());
+function gateCapture(event) {
+  const blocked = askBlockReason(state.device);
+  if (!blocked) return false;
+  event?.preventDefault();
+  showErrors([{ message: blocked }]);
+  setState({ ...state, status: blocked });
+  return true;
+}
+$("captureButton").addEventListener("click", (event) => { if (!gateCapture(event)) $("photoInput").click(); });
+$("photoInput").addEventListener("click", (event) => gateCapture(event));
 
 $("photoInput").addEventListener("change", async (event) => {
   const [file] = event.target.files;
@@ -631,7 +643,8 @@ $("stopButton").addEventListener("click", () => setState(stopPlayback(state)));
 
 $("saveAnswerButton").addEventListener("click", () => {
   if (!$("memoryTitle").value.trim()) $("memoryTitle").value = "Saved answer";
-  $("memoryNote").value = state.answer;
+  pendingAnswerMemory = state.answer;
+  $("memoryNote").value = "";
   $("memoryTitle").focus();
   setState({ ...state, status: "Answer copied into Remember this. Add tags, then save." });
 });
@@ -702,7 +715,8 @@ $("claimForm").addEventListener("submit", async (event) => {
   const formatted = formatClaimAnswer(`Verdict: ${result.verdict}.\n${result.answer}`, sources);
   showResult($("claimResult"), formatted.text);
   log("ask", formatted.valid ? "Claim check completed" : "Claim check completed with banned-language warning");
-  setState(completeAsk(state, formatted.text, "broker claim check"), { focusAnswer: true });
+  setState({ ...state, status: "Claim check complete. Result shown in the claim section." });
+  $("claimResult").focus?.();
 });
 
 // -------------------------------------------------------------------- broker
@@ -1041,12 +1055,9 @@ function exportMemories(records) {
 $("memoryForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   clearFieldErrors();
-  const draft = {
-    title: $("memoryTitle").value,
-    note: $("memoryNote").value,
-    tags: $("memoryTags").value,
-    photoDataUrl,
-  };
+  const draft = pendingAnswerMemory
+    ? { kind: "answer", title: $("memoryTitle").value, note: $("memoryNote").value, tags: $("memoryTags").value, answer: pendingAnswerMemory, photoDataUrl: "" }
+    : { title: $("memoryTitle").value, note: $("memoryNote").value, tags: $("memoryTags").value, photoDataUrl };
   const problem = validateMemoryDraft(draft);
   if (problem) {
     showErrors([{ fieldId: "memoryNote", errorId: "memoryError", message: problem }]);
@@ -1060,6 +1071,11 @@ $("memoryForm").addEventListener("submit", async (event) => {
     $("memoryTitle").value = "";
     $("memoryNote").value = "";
     $("memoryTags").value = "";
+    pendingAnswerMemory = "";
+    photoDataUrl = ""; cloudPhotoDataUrl = "";
+    $("photoPreview").hidden = true; $("photoPreview").removeAttribute("src");
+    $("photoPlaceholder").hidden = false;
+    $("photoMeta").textContent = "No photo selected yet.";
     log("memory", "Memory saved as ciphertext");
     setState({ ...state, status: "Memory saved encrypted." });
     await refreshMemories();
@@ -1073,12 +1089,16 @@ for (const id of ["memorySearch", "memoryKindFilter", "memoryTagFilter"]) {
   $(id).addEventListener("change", renderMemories);
 }
 
-$("exportAllButton").addEventListener("click", () => exportMemories(memoryCache));
+$("exportAllButton").addEventListener("click", () => {
+  if (undecryptable.length && !window.confirm(`${undecryptable.length} memories could not be decrypted and will NOT be included in this export. Continue?`)) return;
+  exportMemories(memoryCache);
+});
 
 $("importInput").addEventListener("change", async (event) => {
   const [file] = event.target.files;
   event.target.value = "";
   if (!file) return;
+  if (file.size > 10 * 1024 * 1024) { showErrors([{ message: "Import file is larger than 10 MB. Nothing was imported." }]); return; }
   try {
     const { records, skipped } = parseImport(await file.text());
     const key = await getMemoryKey();
@@ -1249,11 +1269,11 @@ async function init() {
   } finally {
     // The loader must never strand the user on a spinner, even if memory
     // storage fails to load.
-    document.getElementById("appLoader")?.remove();
+    clearTimeout(window.__lensmateLoaderTimer); document.getElementById("appLoader")?.remove();
   }
 }
 
 init().catch((error) => {
-  document.getElementById("appLoader")?.remove();
+  clearTimeout(window.__lensmateLoaderTimer); document.getElementById("appLoader")?.remove();
   reportUnexpected(error);
 });
