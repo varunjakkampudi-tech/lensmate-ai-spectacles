@@ -507,7 +507,7 @@ form > .primary-inline { width: 100%; margin-top: 14px; }
   .status-tile { display: flex; flex-direction: column; justify-content: center; }
   header, .sim-note, .banner { max-width: none; }
 }
-@media (max-width: 380px) { .action-name { font-size: .875rem; } }
+@media (max-width: 430px) { .action-name { font-size: .9375rem; } } @media (max-width: 380px) { .action-tile { padding: 14px 8px; } .action-name { font-size: .8125rem; } .action-sub { font-size: .75rem; } }
 @media (max-width: 560px) {
   .device-name { font-size: 1.375rem; white-space: nowrap; }
   .glasses-art { width: clamp(96px, 30vw, 132px); }
