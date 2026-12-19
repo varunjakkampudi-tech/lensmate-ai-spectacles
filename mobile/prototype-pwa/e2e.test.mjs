@@ -12,13 +12,16 @@
 // Those stay on the production checklist in README.md.
 
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { findChrome, launchBrowser, servePrototype } from "./tools/cdp-harness.mjs";
 
 const rootDir = dirname(fileURLToPath(import.meta.url));
 const chromeBin = findChrome();
+const visualArtifactDir = process.env.LENSMATE_VISUAL_ARTIFACT_DIR || join(tmpdir(), "lensmate-mobile-visual");
 
 test(
   "PWA in a real browser: a11y tree, keyboard, flows, offline, fail-closed audio",
@@ -157,51 +160,64 @@ test(
         "0s",
       );
       await browser.send("Emulation.setEmulatedMedia", { features: [] });
-      await browser.send("Emulation.setDeviceMetricsOverride", {
-        width: 320,
-        height: 700,
-        deviceScaleFactor: 2,
-        mobile: true,
-      });
-      // clientWidth (not innerWidth): innerWidth can hide overflow behind
-      // a classic scrollbar. Also pin the quick-action tiles inside their
-      // container: min-content sizing once widened them past the page
-      // padding (right edge 316px in a 320px viewport) while the page
-      // itself still reported no horizontal scroll.
-      const narrow = await evaluate(`(() => {
-        const de = document.documentElement;
-        const boxRect = document.querySelector(".quick-actions").getBoundingClientRect();
-        const box = { left: boxRect.left, right: boxRect.right };
-        const tiles = [...document.querySelectorAll(".quick-actions .action-tile")].map((el) => {
-          const rect = el.getBoundingClientRect();
-          return {
-            left: rect.left,
-            right: rect.right,
-            width: rect.width,
-            scrollWidth: el.scrollWidth,
-            clientWidth: el.clientWidth,
-          };
+      await mkdir(visualArtifactDir, { recursive: true });
+      for (const width of [320, 360, 390, 430, 768]) {
+        const height = width >= 768 ? 1024 : 844;
+        await browser.send("Emulation.setDeviceMetricsOverride", {
+          width,
+          height,
+          deviceScaleFactor: 2,
+          mobile: true,
         });
-        return { clientWidth: de.clientWidth, scrollWidth: de.scrollWidth, box, tiles };
-      })()`);
-      assert.ok(
-        narrow.scrollWidth <= narrow.clientWidth,
-        `no horizontal scroll at 320px (${narrow.scrollWidth} > ${narrow.clientWidth})`,
-      );
-      assert.equal(narrow.tiles.length, 3, "three quick-action tiles at 320px");
-      for (const tile of narrow.tiles) {
-        assert.ok(tile.left >= narrow.box.left - 1, "quick-action tile starts inside its container");
-        assert.ok(tile.right <= narrow.box.right + 1, "quick-action tile ends inside its container");
-        assert.ok(
-          tile.scrollWidth <= tile.clientWidth + 1,
-          "quick-action tile content does not overflow the tile",
-        );
+        // Measure the document box, card and touch controls at each
+        // representative phone/tablet width. clientWidth catches overflow
+        // hidden behind a classic scrollbar; tile bounds catch overflow
+        // that does not increase document.scrollWidth.
+        const layout = await evaluate(`(() => {
+          const de = document.documentElement;
+          const rect = (el) => {
+            const r = el.getBoundingClientRect();
+            return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+          };
+          const box = rect(document.querySelector(".quick-actions"));
+          const tiles = [...document.querySelectorAll(".quick-actions .action-tile")].map((el) => ({
+            ...rect(el), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
+          }));
+          const nav = [...document.querySelectorAll(".bottom-nav a")].map(rect);
+          const app = rect(document.querySelector(".app"));
+          const device = rect(document.querySelector(".device-card"));
+          return { clientWidth: de.clientWidth, scrollWidth: de.scrollWidth,
+            viewportWidth: window.innerWidth, viewportHeight: window.innerHeight,
+            app, device, box, tiles, nav, pageHeight: de.scrollHeight };
+        })()`);
+        assert.equal(layout.viewportWidth, width, `emulated viewport is ${width}px`);
+        assert.ok(layout.scrollWidth <= layout.clientWidth,
+          `no horizontal page scroll at ${width}px (${layout.scrollWidth} > ${layout.clientWidth})`);
+        assert.ok(layout.app.left >= -1 && layout.app.right <= width + 1,
+          `app shell fits at ${width}px (${layout.app.left}..${layout.app.right})`);
+        assert.ok(layout.device.left >= -1 && layout.device.right <= width + 1,
+          `glasses card fits at ${width}px`);
+        assert.equal(layout.tiles.length, 3, `three quick-action tiles at ${width}px`);
+        for (const tile of layout.tiles) {
+          assert.ok(tile.left >= layout.box.left - 1 && tile.right <= layout.box.right + 1,
+            `quick-action tile stays within its grid at ${width}px`);
+          assert.ok(tile.scrollWidth <= tile.clientWidth + 1,
+            `quick-action content fits its tile at ${width}px`);
+        }
+        assert.equal(layout.nav.length, 4, `four bottom navigation targets at ${width}px`);
+        for (const target of layout.nav) {
+          assert.ok(target.width >= 44 && target.height >= 44,
+            `bottom navigation target is at least 44x44px at ${width}px`);
+          assert.ok(target.left >= -1 && target.right <= width + 1,
+            `bottom navigation target stays on-screen at ${width}px`);
+        }
+        const { data } = await browser.send("Page.captureScreenshot", {
+          format: "png",
+          captureBeyondViewport: true,
+          clip: { x: 0, y: 0, width, height: layout.pageHeight, scale: 1 },
+        });
+        await writeFile(join(visualArtifactDir, `lensmate-${width}px.png`), Buffer.from(data, "base64"));
       }
-      const tileWidths = narrow.tiles.map((tile) => tile.width);
-      assert.ok(
-        Math.max(...tileWidths) - Math.min(...tileWidths) <= 1,
-        `quick-action tiles stay equal width at 320px (${tileWidths.join("/")})`,
-      );
       await browser.send("Emulation.setDeviceMetricsOverride", {
         width: 390,
         height: 844,

@@ -13,16 +13,17 @@ each layer is allowed to claim.
 | Protocol codec + session crypto | `node --test protocol/` | Framing, bounds, CRC, validation, replay window, chunk reassembly, Ed25519 auth, pairing code, X25519/HKDF AES-GCM seal/open, sealed-media framing, tamper/replay rejection | Radio behaviour, native pairing transport binding, key storage on device |
 | Transit adapter | `node --test mobile/transit/` | Normalization, freshness, proximity, confirm/refuse decisions on synthetic fixtures; live-data provider boundary (injected fetcher, caching/staleness, error taxonomy, fail-closed when unconfigured) | Live transit data accuracy; no real provider is connected |
 | Simulated end-to-end ask flow | `node --test tests/e2e-simulated/` | Sealed protocol ask flow through PWA logic to the mock broker and back: deliberate capture, mute refusal, consent gating, private-audio disconnect fail-closed to text, encrypted remember/recall, no capture light | C firmware execution, real radio/camera/mic/speaker, speech recognition, real provider answers |
-| iOS companion core | `swift test` in `mobile/ios/` (Mac only) | Device state machine, mute refusal, audio fail-closed policy | BLE pairing, Keychain, Opus/private-audio routing on a real iPhone (in progress, not yet compiled/device-verified) |
+| iOS companion core and app target | `swift build`, `swift test`, and XcodeGen + `xcodebuild` on macOS | Compiles the Swift package, runs core tests, and builds the installable iOS app for Simulator without signing | BLE pairing, Keychain, Opus/private-audio routing on a real iPhone |
 | Broker | `node --test broker/src/*.test.mjs` | Auth, consent, quota/spend persistence, provider error mapping, headers, log redaction with stub provider; static deployment-artifact consistency (Dockerfile/Compose/systemd/Caddy/nginx vs config/routes, via `broker/scripts/validate-deployment.mjs`) | Real provider behaviour, Docker image build/run, deployed TLS/host hardening |
-| Phone PWA | `node --test mobile/prototype-pwa/*.test.mjs` | Device state machine, memory records/search/edit/export/import bounds, bus refusal, claim caps/formatting, broker client consent/JPEG cloud-copy/timeout errors, static accessibility + Theme A contrast, service-worker shell/broker exclusion, real-browser E2E when Chromium is present (skips with a stated reason otherwise) | Native BLE/pairing, OS audio routing, secure key storage, screen-reader speech, real-device Safari/Chrome |
+| Phone PWA | `node --test mobile/prototype-pwa/*.test.mjs` | Device state machine, memory records/search/edit/export/import bounds, bus refusal, claim caps/formatting, broker client consent/JPEG cloud-copy/timeout errors, static accessibility + Theme A contrast, service-worker shell/broker exclusion, real-browser E2E at 320/360/390/430/768 CSS px with viewport screenshots and geometry/touch-target checks | Native BLE/pairing, OS audio routing, secure key storage, screen-reader speech, real-device Safari/Chrome |
 | Firmware host tests | `make -C firmware/host-tests` (see firmware README) | State-machine invariants, debounce, battery thresholds, sealed media transfer, provisioning, and digit prompt on the host compiler | ESP-IDF build, pin behaviour, peripherals, Opus audio on hardware, power, heat |
 | Physical acceptance | [`acceptance.md`](acceptance.md) | The spectacles actually work for the owner | Anything not recorded with commit, hardware revision, and conditions |
 
 `npm run check` runs the JavaScript layers above (foundation/repo/syntax/protocol checks plus the
-prototype, protocol, broker, PWA and transit tests); it does not run the iOS `swift test` layer or
-the firmware host tests (`npm run test:firmware`). CI runs the same command on every push to
-`develop` and every pull request, plus the firmware host tests.
+prototype, protocol, broker, PWA and transit tests); it does not run the iOS Swift layer or firmware
+host tests (`npm run test:firmware`). CI runs the JavaScript and firmware host suites, builds the
+broker image without publishing it, and on macOS runs Swift package tests plus an unsigned iOS
+Simulator build. The browser E2E job uploads the five responsive screenshots as a workflow artifact.
 
 ## Rules
 

@@ -10,7 +10,7 @@
 //
 // Set CHROME_BIN to point at a specific binary.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -51,7 +51,14 @@ export function findChrome() {
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
   ];
-  for (const candidate of candidates) if (existsSync(candidate)) return candidate;
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    // Some execution environments leave a Chromium launcher in place but
+    // omit its actual browser payload. Do not mistake that wrapper for a
+    // usable browser; CI's explicit CHROME_BIN remains a hard requirement.
+    const probe = spawnSync(candidate, ["--version"], { encoding: "utf8", timeout: 5000 });
+    if (probe.status === 0) return candidate;
+  }
   return null;
 }
 
