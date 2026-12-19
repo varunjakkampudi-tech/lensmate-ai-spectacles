@@ -55,7 +55,7 @@ public protocol GlassesLink: Sendable {
     /// or repeat the code on the glasses' private speaker.
     func pair(
         _ device: DiscoveredGlasses,
-        ownerDecision: @Sendable (PairingConfirmationPrompt) async
+        ownerDecision: @escaping @Sendable (PairingConfirmationPrompt) async
             -> PairingOwnerDecision
     ) async throws -> DeviceState
     /// Reconnect to the bonded glasses and re-authenticate a fresh session.

@@ -52,7 +52,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         func scan(timeout: TimeInterval) async throws -> [DiscoveredGlasses] { [] }
         func pair(
             _ device: DiscoveredGlasses,
-            ownerDecision: @Sendable (PairingConfirmationPrompt) async
+            ownerDecision: @escaping @Sendable (PairingConfirmationPrompt) async
                 -> PairingOwnerDecision
         ) async throws -> DeviceState { throw GlassesLinkError.notPaired }
         func reconnect() async throws -> DeviceState {
