@@ -183,15 +183,19 @@ final class SessionVectorTests: XCTestCase {
         XCTAssertEqual(
             Hex.encode(try SessionAuth.buildAuthTranscript(phoneParams)),
             fixture.phone.transcriptHex)
-        // Ed25519 is deterministic: signatures must match exactly.
-        XCTAssertEqual(
-            try SessionAuth.signAuthChallenge(
-                identity: glassesIdentity(fixture), params: glassesParams),
-            fixture.glasses.signatureHex)
-        XCTAssertEqual(
-            try SessionAuth.signAuthChallenge(
-                identity: phoneIdentity(fixture), params: phoneParams),
-            fixture.phone.signatureHex)
+        // Verify the JS reference signatures and verify signatures
+        // produced by CryptoKit. Do not require byte-identical signing
+        // output across crypto providers.
+        let glassesSignature = try SessionAuth.signAuthChallenge(
+            identity: glassesIdentity(fixture), params: glassesParams)
+        let phoneSignature = try SessionAuth.signAuthChallenge(
+            identity: phoneIdentity(fixture), params: phoneParams)
+        XCTAssertTrue(try SessionAuth.verifyAuthResponse(
+            publicKeyHex: fixture.glasses.identityPublicKeyHex,
+            params: glassesParams, signatureHex: glassesSignature))
+        XCTAssertTrue(try SessionAuth.verifyAuthResponse(
+            publicKeyHex: fixture.phone.identityPublicKeyHex,
+            params: phoneParams, signatureHex: phoneSignature))
         XCTAssertTrue(try SessionAuth.verifyAuthResponse(
             publicKeyHex: fixture.glasses.identityPublicKeyHex,
             params: glassesParams, signatureHex: fixture.glasses.signatureHex))
@@ -575,7 +579,6 @@ final class SessionVectorTests: XCTestCase {
         XCTAssertEqual(
             phoneChallenge.ephemeralPublicKeyHex, fixture.phone.ephemeralPublicKeyHex)
         let glassesResponse = try glassesHandshake.respondToChallenge(phoneChallenge)
-        XCTAssertEqual(glassesResponse.signatureHex, fixture.glasses.signatureHex)
         try phoneHandshake.verifyResponse(glassesResponse)
         XCTAssertTrue(phoneHandshake.peerAuthenticated)
         XCTAssertFalse(phoneHandshake.responded)
@@ -585,7 +588,6 @@ final class SessionVectorTests: XCTestCase {
             challengeID: fixture.inputs.glassesChallengeId,
             nonceHex: fixture.inputs.glassesNonceHex)
         let phoneResponse = try phoneHandshake.respondToChallenge(glassesChallenge)
-        XCTAssertEqual(phoneResponse.signatureHex, fixture.phone.signatureHex)
         try glassesHandshake.verifyResponse(phoneResponse)
 
         XCTAssertEqual(
