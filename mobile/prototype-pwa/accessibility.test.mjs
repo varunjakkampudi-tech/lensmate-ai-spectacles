@@ -185,7 +185,7 @@ test("no real audio, no capture light feature, no personal names in UI copy", ()
 test("service worker deletes only its own caches and runtime-caches shell only", () => {
   assert.match(sw, /key\.startsWith\("lensmate-prototype-"\)/);
   assert.match(sw, /ASSETS\.includes\(relative\)/);
-  assert.match(sw, /CACHE_VERSION = "v9"/, "shipped shell changes bump the cache version");
+  assert.match(sw, /CACHE_VERSION = "v10"/, "shipped shell changes bump the cache version");
 });
 
 test("app guards: photo race, one broker request, fail-closed aborts, consent consumed", () => {

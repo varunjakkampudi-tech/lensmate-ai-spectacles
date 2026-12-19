@@ -1235,7 +1235,7 @@ function syncBottomNav(href) {
 }
 window.addEventListener("hashchange", renderRouteState);
 if ("IntersectionObserver" in window) {
-  const navTargets = { main: "#main", askSection: "#askSection", memorySection: "#memorySection", deviceSection: "#deviceSection" };
+  const navTargets = { homeSection: "#main", askSection: "#askSection", memorySection: "#memorySection", deviceSection: "#deviceSection" };
   const observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) if (entry.isIntersecting) syncBottomNav(navTargets[entry.target.id]);

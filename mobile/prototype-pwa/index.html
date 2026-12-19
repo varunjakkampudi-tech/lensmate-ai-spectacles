@@ -62,7 +62,7 @@
         <div id="offlineBanner" class="banner" role="status" hidden>
           <p>You are offline. Encrypted memories still work; broker asks will fail until you reconnect.</p>
         </div>
-        <section class="status-block" aria-labelledby="statusHeading">
+        <section class="status-block" id="homeSection" aria-labelledby="statusHeading">
           <div class="status-eyebrow-row">
             <h2 id="statusHeading" class="label">My glasses</h2>
             <span id="connectionPill" class="pill warn">Not paired (simulated link)</span>
@@ -73,13 +73,10 @@
               <p class="device-variant">Matte Ink / Deep Teal</p>
               <p class="device-variant">Prototype · simulated link</p>
             </div>
-            <svg class="glasses-art" viewBox="0 0 220 84" role="img" aria-label="LensMate One spectacles illustration">
-              <path d="M8 22h204l-6 8H14z" fill="var(--accent)"/>
-              <rect x="18" y="26" width="76" height="48" rx="14" fill="none" stroke="var(--accent)" stroke-width="7"/>
-              <rect x="126" y="26" width="76" height="48" rx="14" fill="none" stroke="var(--accent)" stroke-width="7"/>
-              <rect x="26" y="34" width="60" height="32" rx="9" fill="#3c4542"/>
-              <rect x="134" y="34" width="60" height="32" rx="9" fill="#3c4542"/>
-              <path d="M94 38q16-10 32 0" fill="none" stroke="var(--accent)" stroke-width="6"/>
+            <svg class="glasses-art" viewBox="0 0 220 84" role="img" aria-label="LensMate One spectacles illustration" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round">
+              <path d="M14 18h192"/><rect x="20" y="24" width="74" height="46" rx="12"/><rect x="126" y="24" width="74" height="46" rx="12"/>
+              <path d="M94 36q16-9 32 0M14 18l6 14M206 18l-6 14"/>
+              <circle cx="34" cy="36" r="3.5" fill="var(--accent)" stroke="none"/>
             </svg>
             <strong id="statusText" aria-live="polite" tabindex="-1">Ready</strong>
           </div>
@@ -183,7 +180,7 @@
           <form id="askForm" novalidate>
             <label class="photo-box" for="photoInput">
               <img id="photoPreview" loading="lazy" decoding="async" alt="Photo you selected for this question" hidden />
-              <span id="photoPlaceholder">Tap to capture or choose a photo</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v5.5M19.8 7.5 15 10.2M19.8 16.5 15 13.8M12 21v-5.5M4.2 16.5 9 13.8M4.2 7.5 9 10.2"/></svg><span id="photoPlaceholder">Tap to capture or choose a photo</span>
             </label>
             <input id="photoInput" type="file" accept="image/*" class="visually-hidden" aria-describedby="photoMeta" />
             <p id="photoMeta" class="note" aria-live="polite"></p>

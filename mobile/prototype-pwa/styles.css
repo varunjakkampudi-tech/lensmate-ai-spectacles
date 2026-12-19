@@ -399,27 +399,27 @@ progress { width: 100%; height: 8px; margin: 8px 0; accent-color: var(--accent);
    same Swiss Theme A tokens, icons and type as the rest of the app. */
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand-mark { width: 40px; height: 40px; fill: none; stroke: var(--accent); stroke-width: 1.6; }
-.brand h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 500; color: var(--accent); }
+.brand h1 { font-weight: 650; color: var(--ink); }
 .brand-ai { font-size: .55em; vertical-align: super; }
 .brand-sub { margin: 2px 0 0; font-size: .6875rem; font-weight: 600; letter-spacing: .28em; text-transform: uppercase; color: var(--muted); }
-.icon-button { display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--hairline-strong); border-radius: 50%; background: var(--surface); color: var(--accent); flex: 0 0 auto; }
+.icon-button { display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--hairline-strong); border-radius: 6px; background: var(--surface); color: var(--accent); flex: 0 0 auto; }
 .icon-button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .sim-note { margin: 14px 0 0; }
 .status-block { padding: 20px 0 4px; }
 .status-eyebrow-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .status-eyebrow-row .label { color: var(--accent); }
 .pill::before { content: "●"; margin-right: 7px; font-size: .6em; vertical-align: .18em; }
-.device-card { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 16px; margin-top: 14px; padding: 22px; border: 1px solid var(--hairline); border-radius: 18px; background: var(--surface); }
-.device-name { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 1.9rem; line-height: 1.1; }
+.device-card { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 16px; margin-top: 14px; padding: 22px; border: 1px solid var(--hairline); border-radius: 6px; background: var(--surface); }
+.device-name { margin: 0; font-size: 1.9rem; font-weight: 650; letter-spacing: -.02em; line-height: 1.1; }
 .device-variant { margin: 8px 0 0; color: var(--muted); font-size: .9375rem; }
 .device-card strong { grid-column: 1 / -1; display: block; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--hairline); font-size: 1.0625rem; }
 .glasses-art { width: clamp(128px, 38vw, 230px); flex: 0 0 auto; }
 .device-card-text { min-width: 0; }
-.status-tiles { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 14px; border: 1px solid var(--hairline); border-radius: 18px; background: var(--surface); overflow: hidden; }
+.status-tiles { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 14px; border: 1px solid var(--hairline); border-radius: 6px; background: var(--surface); overflow: hidden; }
 .status-tile { padding: 16px 14px; min-width: 0; }
 .status-tile + .status-tile { border-left: 1px solid var(--hairline); }
 .status-tile svg { width: 24px; height: 24px; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.tile-value { margin: 8px 0 0; font-family: Georgia, "Times New Roman", serif; font-size: 1.25rem; color: var(--accent); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.tile-value { margin: 8px 0 0; font-size: 1.25rem; font-weight: 650; letter-spacing: -.01em; color: var(--accent); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .tile-label { margin: 4px 0 0; font-weight: 600; font-size: .875rem; }
 .tile-sub { margin: 2px 0 0; color: var(--accent); font-size: .8125rem; }
 .actions-head { display: flex; justify-content: space-between; align-items: baseline; margin: 24px 0 12px; }
@@ -427,16 +427,16 @@ progress { width: 100%; height: 8px; margin: 8px 0; accent-color: var(--accent);
 .actions-count { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
 .quick-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 button.action-tile { font: inherit; text-align: left; align-items: stretch; }
-.action-tile { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 148px; padding: 16px 14px; border: 1px solid var(--hairline); border-radius: 16px; background: var(--surface); color: var(--ink); text-decoration: none; cursor: pointer; }
+.action-tile { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 148px; padding: 16px 14px; border: 1px solid var(--hairline); border-radius: 6px; background: var(--surface); color: var(--ink); text-decoration: none; cursor: pointer; }
 .action-tile svg { width: 28px; height: 28px; fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; margin-bottom: 8px; }
-.action-name { font-family: Georgia, "Times New Roman", serif; font-size: 1.1875rem; overflow-wrap: break-word; }
+.action-name { font-size: 1.0625rem; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
 .action-sub { color: var(--muted); font-size: .8125rem; line-height: 1.4; overflow-wrap: break-word; }
 .action-arrow { margin-top: auto; align-self: flex-end; color: var(--accent); }
 .action-primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
 .action-primary svg, .action-primary .action-arrow { stroke: #ffffff; color: #ffffff; }
 .action-primary .action-sub { color: #ffffff; }
 .action-tile:hover { border-color: var(--accent); }
-.privacy-strip { margin: 16px 0 0; padding: 12px; border-radius: 10px; background: var(--accent-tint); color: var(--accent); text-align: center; font-size: .875rem; font-weight: 600; }
+.privacy-strip { margin: 16px 0 0; padding: 12px; border-radius: 6px; background: var(--accent-tint); color: var(--accent); text-align: center; font-size: .875rem; font-weight: 600; }
 .bottom-nav { position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; width: min(100%, 560px); display: grid; grid-template-columns: repeat(4, 1fr); padding: 8px 12px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--hairline); background: var(--surface); z-index: 5; }
 .bottom-nav a { display: grid; justify-items: center; gap: 3px; padding: 6px 2px; color: var(--muted); text-decoration: none; font-size: .75rem; font-weight: 600; }
 .bottom-nav a svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -461,7 +461,7 @@ section[id] { scroll-margin-top: 16px; }
 }
 
 /* Loader, lazy sections, smooth motion (reduced-motion block above wins). */
-.app-loader { position: fixed; inset: 0; z-index: 20; display: grid; place-content: center; justify-items: center; gap: 14px; background: var(--paper); color: var(--accent); font-family: Georgia, "Times New Roman", serif; font-size: 1.5rem; }
+.app-loader { position: fixed; inset: 0; z-index: 20; display: grid; place-content: center; justify-items: center; gap: 14px; background: var(--paper); color: var(--accent); font-size: 1.5rem; }
 .app-loader svg { width: 56px; height: 56px; fill: none; stroke: var(--accent); stroke-width: 1.4; animation: loader-spin 1.6s linear infinite; }
 @keyframes loader-spin { to { transform: rotate(360deg); } }
 @keyframes rise-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -477,3 +477,42 @@ section[id] { scroll-margin-top: 16px; }
 
 html{scroll-padding-bottom:96px}
 @media (forced-colors:active){.pill,.banner{border:1px solid CanvasText}button,[aria-current]{forced-color-adjust:none}}
+
+/* Inch-by-inch premium pass 2026-12-19 — Theme A exactness. */
+.banner { padding: 10px 12px 10px 14px; font-size: .9375rem; }
+.banner button { min-height: 44px; padding: 8px 14px; }
+.sim-note { font-size: .8125rem; }
+.card { counter-increment: section; }
+main { counter-reset: section; }
+.card > h2 { display: flex; align-items: baseline; gap: 12px; font-size: 1.25rem; letter-spacing: -.015em; }
+.card > h2::before { content: counter(section, decimal-leading-zero); color: var(--accent); font-size: .75rem; font-weight: 700; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+.card > h2::after { content: ""; flex: 1; border-top: 1px solid var(--hairline); transform: translateY(-4px); }
+.photo-box { gap: 10px; align-content: center; border-style: solid; background: var(--accent-tint); }
+.photo-box svg { width: 44px; height: 44px; fill: none; stroke: var(--accent); stroke-width: 1.4; }
+.photo-box span { font-weight: 600; color: var(--ink); }
+.button-row .primary-inline { flex: 1 1 200px; }
+form > .primary-inline { width: 100%; margin-top: 14px; }
+.bottom-nav a { border-radius: 6px; min-height: 52px; }
+.bottom-nav a[aria-current="page"] { background: var(--accent-tint); box-shadow: inset 0 2px 0 var(--accent); }
+.device-card, .status-tiles, .action-tile { border-color: var(--hairline-strong); }
+.action-tile { min-height: 132px; }
+@media (min-width: 1024px) {
+  .app { width: min(100%, 1080px); padding-left: 32px; padding-right: 32px; }
+  .bottom-nav { width: min(100%, 1080px); }
+  main { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; align-items: start; }
+  .status-block, #errorSummary, #routeError, #offlineBanner { grid-column: 1 / -1; }
+  .status-block { display: grid; grid-template-columns: 1.2fr .8fr; column-gap: 24px; }
+  .status-eyebrow-row, .actions-head, .quick-actions, .privacy-strip { grid-column: 1 / -1; }
+  .status-tiles { margin-top: 14px; align-self: stretch; }
+  .status-tile { display: flex; flex-direction: column; justify-content: center; }
+  header, .sim-note, .banner { max-width: none; }
+}
+@media (max-width: 380px) { .action-name { font-size: .875rem; } }
+@media (max-width: 560px) {
+  .device-name { font-size: 1.375rem; white-space: nowrap; }
+  .glasses-art { width: clamp(96px, 30vw, 132px); }
+  .tile-value { font-size: 1.0625rem; }
+  .status-tile { padding: 14px 10px; }
+}
+.brand h1 { white-space: nowrap; }
+@media (max-width: 380px) { .brand h1 { font-size: 1.625rem; } .brand-sub { letter-spacing: .18em; } }
