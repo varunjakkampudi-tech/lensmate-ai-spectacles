@@ -1222,6 +1222,10 @@ window.addEventListener("offline", () => {
 });
 function renderRouteState() {
   const hash = location.hash.slice(1);
+  // Secondary tools live collapsed in More; a deep link into one opens it.
+  const target = hash && document.getElementById(hash);
+  const more = target && target.closest && target.closest("details.more");
+  if (more) { more.open = true; target.scrollIntoView({ block: "start" }); }
   $("routeError").hidden = !hash || Boolean(document.getElementById(hash));
   syncBottomNav(hash ? `#${hash}` : "#main");
 }
