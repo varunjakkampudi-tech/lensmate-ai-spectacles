@@ -10,7 +10,7 @@ import Foundation
 /// PWA and the native app cannot drift. They are plain sRGB values with
 /// no SwiftUI dependency, keeping this package testable with `swift test`
 /// on macOS; the SwiftUI app target maps them to `Color` in one place.
-/// NOT compiled or device-verified yet (no Swift toolchain in CI here).
+/// Compiled and tested in macOS CI; not device-verified.
 public enum LensMateTheme {
     /// An sRGB colour as 0...1 components.
     public struct RGB: Equatable, Sendable {

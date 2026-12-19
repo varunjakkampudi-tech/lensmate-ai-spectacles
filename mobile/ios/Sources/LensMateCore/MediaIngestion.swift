@@ -28,7 +28,7 @@ import Foundation
 // - Capture is deliberate only: a non-zero requestId is required, so
 //   unsolicited media has no ingestion path. There is no capture
 //   light and no ambient capture anywhere in this flow.
-// NOT compiled or device-verified yet (no Swift toolchain in CI here).
+// Compiled and tested in macOS CI; not device-verified.
 
 /// Closed media kind set (`mediaKind` in protocol/constants.json).
 public enum MediaKind: String, Sendable, Equatable, Codable {

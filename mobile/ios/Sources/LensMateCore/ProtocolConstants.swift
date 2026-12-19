@@ -184,7 +184,7 @@ public enum ProtocolConstants {
     /// Session-crypto constants mirrored from `protocol/src/session.mjs`.
     /// The cryptography itself lives in LensMateSecurity
     /// (SessionCrypto/SessionHandshake/SessionAuthenticator), pinned
-    /// to JS-generated vectors; not compiled/device-verified yet.
+    /// to JS-generated vectors; built and tested in macOS CI, not device-verified.
     public enum Session {
         public static let sessionCryptoVersion = 2
         public static let keyAlgorithm = "ed25519"

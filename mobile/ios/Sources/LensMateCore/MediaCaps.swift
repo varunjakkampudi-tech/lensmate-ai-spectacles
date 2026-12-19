@@ -16,7 +16,7 @@ import Foundation
 // successful selection reports preferenceRank,
 // preferredUnavailable, skippedBelowFloor, and capsReduced; the
 // caller must accept that reported selection before capture.
-// Not compiled in this repository's Linux CI (no Swift toolchain)
+// Not compiled in Linux CI; compiled/tested in macOS CI
 // nor device-verified; shared vectors live in
 // media/negotiation-vectors.json.
 

@@ -27,7 +27,7 @@ import AppKit
 /// phone photo — never as a glasses capture — and attaching one does
 /// not bypass pairing, physical mute, or per-send consent.
 ///
-/// Not compiled or device-verified yet (no Swift toolchain in CI).
+/// Compiled and tested in macOS CI; not device-verified.
 enum CaptureImageTranscoder {
     /// Decode and re-encode as JPEG, or nil when the bytes are not a
     /// decodable image. Original bytes are never forwarded as-is.

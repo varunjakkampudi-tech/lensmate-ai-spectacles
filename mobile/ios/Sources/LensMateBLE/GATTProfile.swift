@@ -8,7 +8,7 @@ import LensMateCore
 //
 // Pure logic only: no CoreBluetooth import, so it is unit-testable
 // without a radio (Tests/LensMateCoreTests/BLEFragmentTests.swift).
-// NOT compiled in this repository's Linux CI (no Swift toolchain) and
+// Compiled in macOS CI; not run on hardware, and
 // never run against real glasses.
 
 /// Permanent wire identifiers (docs/ble-gatt.md). Never reuse; changing

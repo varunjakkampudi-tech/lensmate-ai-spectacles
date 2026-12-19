@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml)
 ![Status](https://img.shields.io/badge/status-software%20foundation%20complete-blue)
-![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-60%25%20physical-orange)
+![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-55%25%20physical-orange)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
 Wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something matters, say “remember this” and ask for the photo or note later.
@@ -71,7 +71,7 @@ flowchart TD
 
 ## Verified status
 
-**Pre-hardware software readiness: 88% (engineering foundation; not a production release). Full physical-product readiness: 55%.** The repository now has CI-verified iOS package tests and an unsigned iOS Simulator build, generated PWA screenshots and responsive browser checks, a broker Docker image build, and ESP-IDF compile checks. Remaining software work includes reviewing the new narrow-width UI and native iOS visuals/accessibility on real simulators, deploying and operating the broker, and resolving production content/configuration items. Physical pairing, camera/audio/mute behavior, power/thermal/fit and acceptance require hardware and remain unverified. Live companion preview: https://lensmate.tech/ (glasses link simulated there).
+**Pre-hardware software readiness: 88% (engineering foundation; not a production release). Full physical-product readiness: 55%.** The repository now has CI-verified iOS package tests and an unsigned iOS Simulator build, generated PWA screenshots and responsive browser checks, a broker Docker image build, and ESP-IDF compile checks. Remaining software work includes manual review of the latest generated mobile screenshots and native iOS screens, production digit speech assets, deployment configuration, and broker operations. Physical pairing, camera/audio/mute behavior, power/thermal/fit and acceptance require hardware and remain unverified. Live companion preview: https://lensmate.tech/ (glasses link simulated there).
 
 | Area | Status |
 | --- | --- |

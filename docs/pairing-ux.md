@@ -12,8 +12,7 @@ decision, never automatically. D3 repeat transport is `pairing_repeat_request` (
 bootstrap v1, digest-bound, max 2 requests/attempt = 3 plays total, ≥1 s apart, inside
 the window); the glasses replay digits on the private speaker only. Still true: no
 recorded digit assets exist yet, nothing has run on hardware, no radio has paired, and
-the Swift code is not compiled/device-verified — pairing still cannot complete
-end-to-end today, for those reasons only.
+the Swift code is compiled/tested in macOS CI but is not device-verified. Pairing still cannot complete end-to-end until production digit assets are installed and hardware is tested.
 
 Context: the glasses have no display and no keyboard, so BLE pairing is Just Works LE Secure
 Connections — encrypted, but with no man-in-the-middle authentication at the BLE layer

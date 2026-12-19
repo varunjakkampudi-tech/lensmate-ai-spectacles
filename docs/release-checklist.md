@@ -10,6 +10,7 @@ limitations and must be named in the release notes.
 - [ ] `npm run check` passes locally on the release commit.
 - [ ] CI passes on the same commit (software suite, native iOS package/app Simulator build, responsive PWA browser checks, broker image build, firmware host tests and ESP-IDF compile).
 - [ ] Review uploaded PWA screenshots at 320, 360, 390, 430 and 768 CSS px; verify narrow-width text and control sizes, not only overflow.
+- [ ] Review the uploaded iPhone Simulator home screenshot for safe-area, text, and control clipping; inspect remaining native screens manually in Simulator.
 - [ ] No secrets, captures, recordings, or personal data in the diff or history being promoted.
 - [ ] README and roadmap status match reality; nothing simulated is described as real.
 - [ ] Dependencies audited; any new dependency justified in the commit or docs.

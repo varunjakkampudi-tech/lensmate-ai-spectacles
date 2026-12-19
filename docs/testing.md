@@ -23,7 +23,9 @@ each layer is allowed to claim.
 prototype, protocol, broker, PWA and transit tests); it does not run the iOS Swift layer or firmware
 host tests (`npm run test:firmware`). CI runs the JavaScript and firmware host suites, builds the
 broker image without publishing it, and on macOS runs Swift package tests plus an unsigned iOS
-Simulator build. The browser E2E job uploads the five responsive screenshots as a workflow artifact.
+Simulator build, launches the app in an iPhone Simulator, and uploads a home-screen screenshot.
+The browser E2E job uploads five responsive PWA screenshots separately. A maintainer must inspect
+both artifacts before release.
 
 ## Rules
 

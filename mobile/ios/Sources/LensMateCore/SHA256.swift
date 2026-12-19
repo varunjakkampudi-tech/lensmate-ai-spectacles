@@ -11,7 +11,7 @@ import Foundation
 /// a cipher, MAC, or password hash — encryption stays in
 /// LensMateSecurity (CryptoKit AES-GCM). Correctness is pinned to the
 /// FIPS 180-4 example vectors in `MediaIngestionTests`.
-/// NOT compiled or device-verified yet (no Swift toolchain in CI here).
+/// Compiled and tested in macOS CI; not device-verified.
 public enum LensMateSHA256 {
     public static let digestBytes = 32
 

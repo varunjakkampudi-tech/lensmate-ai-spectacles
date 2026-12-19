@@ -19,8 +19,7 @@ import LensMateCore
 // - Delete is explicit and total for the record; deleting the
 //   Keychain key (separate owner action) makes all records
 //   unrecoverable by design.
-// NOT compiled or device-verified yet (no Swift toolchain in CI
-// here, no physical iPhone run).
+// Compiled and tested in macOS CI; no physical iPhone run.
 
 /// Ciphertext-only persistence boundary. Implementations store
 /// `MemoryRecord` values exactly as given; they must never see
