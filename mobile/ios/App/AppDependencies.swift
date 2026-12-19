@@ -26,7 +26,7 @@ struct AppDependencies {
     /// elsewhere. The classifier can only verify a private accessory;
     /// it can never report the glasses BLE route or the phone speaker
     /// as speakable. Not device-verified yet.
-    var audioRoute: @Sendable () -> AudioRoute
+    var audioRoute: @MainActor @Sendable () -> AudioRoute
 
     static let brokerURLDefaultsKey = "brokerBaseURL"
 
