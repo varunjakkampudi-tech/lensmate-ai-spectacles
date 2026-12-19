@@ -471,3 +471,6 @@ section[id] { scroll-margin-top: 16px; }
   .glasses-art { width: clamp(104px, 34vw, 160px); }
   .status-eyebrow-row { flex-wrap: wrap; }
 }
+
+html{scroll-padding-bottom:96px}
+@media (forced-colors:active){.pill,.banner{border:1px solid CanvasText}button,[aria-current]{forced-color-adjust:none}}

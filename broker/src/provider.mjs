@@ -107,6 +107,10 @@ async function callChat(config, messages, fetchImpl) {
         temperature: 0.2,
         max_tokens: config.providerMaxTokens,
         usage: { include: true },
+        // Per-request privacy routing: never rely only on account
+        // guardrails. OpenRouter honours these provider preferences;
+        // zero-data-retention + no training collection on every call.
+        provider: { data_collection: "deny", zdr: true },
         messages,
       }),
     });

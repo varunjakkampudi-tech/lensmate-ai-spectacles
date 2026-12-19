@@ -75,7 +75,7 @@ export function askLensMate(state, { hasPhoto, question }) {
 }
 
 export function beginAsk(state) {
-  return { ...state, askInFlight: true, status: "Asking…" };
+  return { ...state, askInFlight: true, status: "Asking…", answer: "", delivery: "none", playback: { state: "idle", progress: 0 } };
 }
 
 export function completeAsk(state, answer, source = "broker") {
@@ -104,6 +104,9 @@ export function failAsk(state, message) {
     ...state,
     askInFlight: false,
     status: message,
+    answer: "",
+    delivery: "none",
+    playback: { state: "idle", progress: 0 },
     events: [...state.events, message],
   };
 }

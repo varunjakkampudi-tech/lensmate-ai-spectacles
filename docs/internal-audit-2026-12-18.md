@@ -1,6 +1,6 @@
 # Internal software audit — 2026-12-18
 
-Decision authority: Varun delegated all product/technical decisions to Muse
+Decision authority: The owner delegated all product/technical decisions to Muse
 (2026-12-18). Only hardware spending and physical acceptance surface to him.
 Pairing D1–D5 are decided in `docs/pairing-ux.md`.
 
@@ -59,7 +59,7 @@ Pairing D1–D5 are decided in `docs/pairing-ux.md`.
 
 ## External / physical gates (not software)
 
-- Bench hardware purchase (delivered total + Varun approval), assembly, flash.
+- Bench hardware purchase (delivered total + owner approval), assembly, flash.
 - Physical acceptance: camera, mic mute power-cut, speaker leakage, battery,
   heat, fit, extended wear, digit prompt intelligibility.
 - Broker HTTPS deployment; live transit data; real-device/screen-reader checks.

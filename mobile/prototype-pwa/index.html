@@ -13,6 +13,12 @@
     <link rel="icon" href="icons/icon-192.png" type="image/png" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="stylesheet" href="styles.css" />
+    <meta property="og:title" content="LensMate Companion" />
+    <meta property="og:description" content="Ask about what you see, capture deliberately, hear private answers, remember only what you choose." />
+    <meta property="og:type" content="website" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   </head>
   <body>
     <div id="appLoader" class="app-loader" role="status" aria-label="Loading LensMate">
@@ -27,7 +33,7 @@
           <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v5.5M19.8 7.5 15 10.2M19.8 16.5 15 13.8M12 21v-5.5M4.2 16.5 9 13.8M4.2 7.5 9 10.2"/></svg>
           <div>
             <h1>LensMate <span class="brand-ai">AI</span></h1>
-            <p class="brand-sub">Swiss instruments</p>
+            <p class="brand-sub">AI spectacles companion</p>
           </div>
         </div>
         <a class="icon-button" href="#diagnosticsSection" aria-label="Settings and diagnostics">
@@ -58,7 +64,7 @@
         </div>
         <section class="status-block" aria-labelledby="statusHeading">
           <div class="status-eyebrow-row">
-            <h2 id="statusHeading" class="label">Mobile 1 — My glasses</h2>
+            <h2 id="statusHeading" class="label">My glasses</h2>
             <span id="connectionPill" class="pill warn">Not paired (simulated link)</span>
           </div>
           <div class="device-card">
@@ -294,7 +300,7 @@
 
             <div class="button-row"><button id="claimButton" class="primary-inline" type="submit">Check claim</button><button id="cancelClaimButton" type="button" hidden>Cancel claim check</button></div>
           </form>
-          <div id="claimResult" class="result visually-hidden" aria-live="polite"></div>
+          <div id="claimResult" tabindex="-1" class="result visually-hidden" aria-live="polite"></div>
         </section>
 
         <section class="card" aria-labelledby="brokerHeading">
@@ -429,6 +435,15 @@
         <a href="#deviceSection"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="14" r="4"/><circle cx="17" cy="14" r="4"/><path d="M11 14h2M3 14l1.5-5h15L21 14"/></svg>Glasses</a>
       </nav>
     </div>
+    <script>
+      // Loader watchdog: if the module graph fails, never strand on a spinner.
+      window.__lensmateLoaderTimer = setTimeout(function () {
+        var loader = document.getElementById("appLoader");
+        if (!loader) return;
+        loader.innerHTML = "<span>LensMate could not load.</span> <button type=\"button\" onclick=\"location.reload()\">Retry</button>";
+        loader.setAttribute("role", "alert");
+      }, 8000);
+    </script>
     <script type="module" src="app.js"></script>
   </body>
 </html>

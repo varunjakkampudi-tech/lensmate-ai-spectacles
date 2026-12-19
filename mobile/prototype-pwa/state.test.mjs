@@ -8,6 +8,7 @@ import {
   completeAsk,
   createInitialState,
   disconnectPrivateAudio,
+  failAsk,
   estimateSpeechSeconds,
   pausePlayback,
   planCloudImageSize,
@@ -117,4 +118,15 @@ test("cloud image plan caps the long edge for landscape and portrait photos", ()
 test("cloud image plan never upscales a small photo and rejects bad dimensions", () => {
   assert.deepEqual(planCloudImageSize(800, 600), { width: 800, height: 600, resized: false });
   assert.throws(() => planCloudImageSize(0, 600), /positive/);
+});
+
+test("failed or restarted ask never leaves a stale answer looking current", () => {
+  const answered = completeAsk(pairedState(), "Old answer", "mock");
+  assert.equal(answered.answer, "Old answer");
+  const failed = failAsk(answered, "Broker failed");
+  assert.equal(failed.answer, "");
+  assert.equal(failed.delivery, "none");
+  const restarted = beginAsk(answered);
+  assert.equal(restarted.answer, "");
+  assert.equal(restarted.playback.state, "idle");
 });

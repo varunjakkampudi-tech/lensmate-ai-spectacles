@@ -1219,22 +1219,22 @@ static void init_protocol(void)
     config.capabilities = capabilities;
     config.capability_count = 3;
     config.pairing_method = "numeric_comparison";
-    /* Configured media caps advertised in hello/pairing. Bench-target
-     * claims only: photo JPEG + 16 kHz mono Opus are the v1 pipeline
-     * formats; no video codec is claimed until an encoder is verified
-     * on hardware. TODO(bench): confirm sensor/encoder maxima and
-     * adjust -- never advertise unverified capability. */
+    /* Configured media caps advertised in hello/pairing: only what the
+     * committed firmware actually does today -- UXGA JPEG stills and
+     * 16 kHz mono PCM/WAV audio. Opus and video are NOT advertised
+     * until their components are integrated and bench-verified;
+     * never advertise unverified capability. */
     config.local_media_caps.version = LM_MEDIA_NEGOTIATION_VERSION;
     config.local_media_caps.photo_count = 1;
     config.local_media_caps.photo[0].codec = LM_MEDIA_CODEC_JPEG;
-    config.local_media_caps.photo[0].max_width = 1920;
-    config.local_media_caps.photo[0].max_height = 1440;
+    config.local_media_caps.photo[0].max_width = 1600;
+    config.local_media_caps.photo[0].max_height = 1200;
     config.local_media_caps.photo[0].max_bytes = 2097152;
     config.local_media_caps.audio_count = 1;
-    config.local_media_caps.audio[0].codec = LM_MEDIA_CODEC_OPUS;
+    config.local_media_caps.audio[0].codec = LM_MEDIA_CODEC_PCM_WAV;
     config.local_media_caps.audio[0].sample_rate_hz = 16000;
     config.local_media_caps.audio[0].channels = 1;
-    config.local_media_caps.audio[0].bitrate_bps = 24000;
+    config.local_media_caps.audio[0].bits_per_sample = 16;
     config.on_event = on_protocol_event;
     s_protocol_ready = lm_protocol_init(&s_protocol, &config) == LM_OK;
     ESP_LOGI(TAG, "protocol ready=%d", (int)s_protocol_ready);
