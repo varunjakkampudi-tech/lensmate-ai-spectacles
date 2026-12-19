@@ -215,14 +215,15 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
     }
 
     public func invalidateSession() {
-        lock.lock()
-        let handshake = activeHandshake
-        let session = establishedSession
-        activeHandshake = nil
-        establishedSession = nil
-        peerFingerprintHex = nil
-        negotiatedMediaValue = nil
-        lock.unlock()
+        let (handshake, session) = lock.withLock {
+            let handshake = activeHandshake
+            let session = establishedSession
+            activeHandshake = nil
+            establishedSession = nil
+            peerFingerprintHex = nil
+            negotiatedMediaValue = nil
+            return (handshake, session)
+        }
         handshake?.abort()
         session?.close()
     }
@@ -245,19 +246,20 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
         } catch let error as ProtocolCodecError {
             throw mapCodecError(error)
         }
-        lock.lock()
-        guard !handshakeInProgress, establishedSession == nil else {
-            lock.unlock()
+        let didStart = lock.withLock { () -> Bool in
+            guard !handshakeInProgress, establishedSession == nil else { return false }
+            handshakeInProgress = true
+            return true
+        }
+        guard didStart else {
             throw SessionError.state(
                 "a handshake or session is already active; disconnect first")
         }
-        handshakeInProgress = true
-        lock.unlock()
         defer {
-            lock.lock()
-            handshakeInProgress = false
-            activeHandshake = nil
-            lock.unlock()
+            lock.withLock {
+                handshakeInProgress = false
+                activeHandshake = nil
+            }
         }
 
         let identity = try identityStore.loadOrCreateIdentity()
@@ -283,9 +285,7 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
                 peerIdentityPublicKeyHex: peer.identity.publicKeyHex,
                 peerIdentityFingerprintHex: peer.identity.fingerprintHex)
             handshake = attempt
-            lock.lock()
-            activeHandshake = attempt
-            lock.unlock()
+            lock.withLock { activeHandshake = attempt }
 
             try await exchangePhoneChallenge(
                 channel: channel, handshake: attempt, sessionID: peer.sessionID)
@@ -308,11 +308,11 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
                     throw error
                 }
             }
-            lock.lock()
-            establishedSession = session
-            peerFingerprintHex = peer.identity.fingerprintHex
-            activeHandshake = nil
-            lock.unlock()
+            lock.withLock {
+                establishedSession = session
+                peerFingerprintHex = peer.identity.fingerprintHex
+                activeHandshake = nil
+            }
 
             do {
                 let ready = SessionReadyPayload(
@@ -376,9 +376,7 @@ public final class LensMateSessionAuthenticator: GlassesSessionAuthenticating,
             throw SessionError.protocolViolation(
                 "media negotiation failed: \(error)")
         }
-        lock.lock()
-        negotiatedMediaValue = negotiation
-        lock.unlock()
+        lock.withLock { negotiatedMediaValue = negotiation }
         try await channel.send(
             typeName: "hello_response", sessionID: 0,
             payload: HelloResponse(
