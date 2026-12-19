@@ -425,12 +425,12 @@ progress { width: 100%; height: 8px; margin: 8px 0; accent-color: var(--accent);
 .actions-head { display: flex; justify-content: space-between; align-items: baseline; margin: 24px 0 12px; }
 .actions-head .label { color: var(--accent); margin: 0; }
 .actions-count { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
-.quick-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.quick-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 button.action-tile { font: inherit; text-align: left; align-items: stretch; }
-.action-tile { display: flex; flex-direction: column; gap: 6px; min-height: 148px; padding: 16px 14px; border: 1px solid var(--hairline); border-radius: 16px; background: var(--surface); color: var(--ink); text-decoration: none; cursor: pointer; }
+.action-tile { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 148px; padding: 16px 14px; border: 1px solid var(--hairline); border-radius: 16px; background: var(--surface); color: var(--ink); text-decoration: none; cursor: pointer; }
 .action-tile svg { width: 28px; height: 28px; fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; margin-bottom: 8px; }
-.action-name { font-family: Georgia, "Times New Roman", serif; font-size: 1.1875rem; }
-.action-sub { color: var(--muted); font-size: .8125rem; line-height: 1.4; }
+.action-name { font-family: Georgia, "Times New Roman", serif; font-size: 1.1875rem; overflow-wrap: break-word; }
+.action-sub { color: var(--muted); font-size: .8125rem; line-height: 1.4; overflow-wrap: break-word; }
 .action-arrow { margin-top: auto; align-self: flex-end; color: var(--accent); }
 .action-primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
 .action-primary svg, .action-primary .action-arrow { stroke: #ffffff; color: #ffffff; }
@@ -454,7 +454,10 @@ section[id] { scroll-margin-top: 16px; }
   .device-card { grid-template-columns: 1fr; }
   .glasses-art { width: min(78%, 230px); }
   .tile-value { font-size: 1.05rem; }
-  .action-name { font-size: 1rem; }
+  .quick-actions { gap: 8px; }
+  .action-tile { padding: 14px 10px; }
+  .action-name { font-size: .92rem; }
+  .action-sub { font-size: .78rem; }
 }
 
 /* Loader, lazy sections, smooth motion (reduced-motion block above wins). */

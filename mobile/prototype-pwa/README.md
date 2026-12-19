@@ -7,10 +7,13 @@ UI**. Encrypted memories, the cloud-photo resize, and broker HTTP requests are *
 
 Theme A — Swiss instrument (owner-selected 2026-12-18) is applied to
 every screen/state; see `docs/design-theme.md` for tokens and rules.
-Project checkpoint: 58% deployment-ready. Sealed media transfer,
-provisioning, and the digit prompt are done in firmware/host tests; Opus
-audio, native pairing, and the iOS companion are in progress. This PWA
-remains the simulated-link prototype until the native companion lands.
+Project checkpoint: ~60% deployment-ready on the full physical-product
+definition (internal software/firmware/site structure complete without
+hardware). Sealed media transfer, provisioning, the digit prompt, the
+Opus audio seam, native pairing structure, and the iOS companion
+structure are done in code/host tests; none is hardware- or
+device-verified yet. This PWA remains the simulated-link prototype until
+the native companion lands on a real device.
 
 ## Run locally
 
