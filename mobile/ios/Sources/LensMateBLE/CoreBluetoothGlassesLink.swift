@@ -128,7 +128,7 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
 
     public func pair(
         _ device: DiscoveredGlasses,
-        ownerDecision: @Sendable (PairingConfirmationPrompt) async
+        ownerDecision: @escaping @Sendable (PairingConfirmationPrompt) async
             -> PairingOwnerDecision
     ) async throws -> DeviceState {
         guard let authenticator else {
@@ -269,7 +269,7 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
     // MARK: - Connect + GATT discovery
 
     private func connectAndPrepare(_ target: CBPeripheral) async throws {
-        try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 guard self.central.state == .poweredOn else {
                     continuation.resume(throwing: GlassesLinkError.bluetoothUnavailable)
@@ -316,7 +316,7 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
         // TODO(bench): priority queue so a control frame enqueued
         // mid-bulk-frame interleaves between bulk fragments; the
         // fragment format already permits it (docs/ble-gatt.md).
-        try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 guard let peripheral = self.peripheral,
                       self.phoneToGlasses != nil, self.subscribed
@@ -546,3 +546,4 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
     }
 }
 #endif
+
