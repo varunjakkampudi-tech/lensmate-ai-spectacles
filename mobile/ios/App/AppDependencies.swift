@@ -2,6 +2,7 @@ import Foundation
 import LensMateAudio
 import LensMateBLE
 import LensMateBroker
+import LensMateCore
 import LensMateSecurity
 
 /// Composition root: the only place concrete boundary implementations are
@@ -65,9 +66,10 @@ struct AppDependencies {
                 #if os(iOS)
                 PrivateSpeechController.currentRoute()
                 #else
-                .unknown
+                AudioRoute.unknown
                 #endif
             }
         )
     }
 }
+
