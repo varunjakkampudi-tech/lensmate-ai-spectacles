@@ -8,10 +8,11 @@ Synthetic test tones remain test-only.
 `scripts/generate-digit-test-assets.mjs` generates deterministic
 sine tones so the digit-asset structure in firmware
 (`lm_digit_assets.h`: manifest validation, SHA-256 checking,
-private-route playback gating) can be tested end to end before
-recorded assets land. Pairing still fails closed until real
-assets are recorded, reviewed, and embedded; see
-`docs/pairing-ux.md`.
+private-route playback gating) can be tested end to end.
+Production digit speech assets are embedded (see below); pairing
+fails closed if any asset is missing or its digest does not match.
+Intelligibility and volume on the real glasses speaker remain a
+hardware bench check; see `docs/pairing-ux.md`.
 
 ## Synthetic test assets
 
