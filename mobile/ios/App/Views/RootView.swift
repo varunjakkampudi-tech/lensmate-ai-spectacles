@@ -34,8 +34,10 @@ struct RootView: View {
             .tint(AppTheme.accent)
             // Opaque paper tab bar: no dark gap behind/under the tab bar
             // and no content showing through it.
-            .toolbarBackground(AppTheme.paper, for: .tabBar)
+            #if os(iOS)
+          .toolbarBackground(AppTheme.paper, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
+          #endif
         }
         // Theme A is a light paper theme in both system appearances.
         .preferredColorScheme(.light)
