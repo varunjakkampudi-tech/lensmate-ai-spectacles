@@ -29,6 +29,7 @@ struct LensMateApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(app: app, ask: ask, memories: memories, settings: settings)
+                .background(AppTheme.paper.ignoresSafeArea())
         }
     }
 }

@@ -28,5 +28,12 @@ struct RootView: View {
                 .tag(4)
         }
         .tint(AppTheme.accent)
+        // Opaque paper tab bar: no dark gap behind/under the tab bar and
+        // no content showing through it. iOS-only: `.tabBar` is
+        // unavailable in the macOS host build used by `swift test`.
+#if os(iOS)
+        .toolbarBackground(AppTheme.paper, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
+#endif
     }
 }

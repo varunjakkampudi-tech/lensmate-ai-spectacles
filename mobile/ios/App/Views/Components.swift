@@ -121,7 +121,10 @@ struct Screen<Content: View>: View {
                     content
                 }
                 .padding(.horizontal, AppTheme.pagePadding)
-                .padding(.vertical, 16)
+                .padding(.top, 16)
+                // Clearance so the last section never sits under the
+                // bottom tab bar.
+                .padding(.bottom, 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .appPage()
