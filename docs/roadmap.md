@@ -1,6 +1,6 @@
 # Roadmap
 
-Current checkpoint: **Pre-hardware software readiness: 100% of software gates (not production release); full physical-product readiness: ~60%.** Live preview: https://lensmate.tech/
+Current checkpoint: **Pre-hardware software readiness: 95% (not a production release); full physical-product readiness: 55%.** Live preview: https://lensmate.tech/
 Theme A — Swiss instrument is applied across the PWA and iOS structure.
 Internal software/firmware structure is complete without hardware: all six
 gaps in `docs/internal-audit-2026-12-18.md` are structure-closed (pairing
