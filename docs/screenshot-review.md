@@ -46,5 +46,17 @@ largest accessibility Dynamic Type are now CI-captured via
 pixel-gated for letterbox bands; artifacts require visual inspection
 on each release. Device/hardware integration remains unverified.
 
+End-of-scroll captures: Home and Settings are also CI-captured
+scrolled to their end via --lensmate-scroll=bottom, at normal type
+and at largest accessibility Dynamic Type
+(--lensmate-dynamic-type=accessibility), so last-section clearance
+above the tab bar is evidenced rather than assumed. CI requires the
+exact ten-capture set, pixel-gates every capture, and fails if a
+bottom-scroll capture is identical to its top-of-scroll counterpart
+where the content cannot fit one screen. These captures require
+visual inspection in the next CI artifact before the end-of-scroll
+gate is called closed.
+
 CI evidence: native screenshot pixel gate green in CI; capture set
-expanded to all tabs + accessibility Dynamic Type (see workflow).
+expanded to all tabs + accessibility Dynamic Type + Home/Settings
+end-of-scroll (see workflow).
