@@ -63,7 +63,7 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             build
-      - name: Capture iOS app launch, all tabs and accessibility screens
+      - name: Capture iOS app launch, all tabs, bottom-scroll and accessibility screens
         run: |
           DEVICE_ID="$(xcrun simctl list devices available | sed -n 's/.*iPhone[^()]*(\([^)]*\)).*/\1/p' | head -1)"
           test -n "$DEVICE_ID"
@@ -84,9 +84,26 @@ jobs:
           xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=home --lensmate-dynamic-type=accessibility
           sleep 5
           xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-home-accessibility.png
+          xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
+          xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=home --lensmate-scroll=bottom
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-home-bottom.png
+          xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
+          xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=settings --lensmate-scroll=bottom
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-settings-bottom.png
+          xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
+          xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=home --lensmate-dynamic-type=accessibility --lensmate-scroll=bottom
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-home-accessibility-bottom.png
+          xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
+          xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=settings --lensmate-dynamic-type=accessibility --lensmate-scroll=bottom
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-settings-accessibility-bottom.png
           ls -l artifacts/ios-simulator
-          test "$(ls artifacts/ios-simulator/*.png | wc -l | tr -d ' ')" = "6"
-          test "$(shasum -a 256 artifacts/ios-simulator/*.png | awk '{print $1}' | sort -u | wc -l | tr -d ' ')" = "6"
+          test "$(ls artifacts/ios-simulator | sort | tr '\n' ' ' | sed 's/ $//')" = "iphone-ask.png iphone-device.png iphone-home-accessibility-bottom.png iphone-home-accessibility.png iphone-home-bottom.png iphone-home.png iphone-memories.png iphone-settings-accessibility-bottom.png iphone-settings-bottom.png iphone-settings.png"
+          test "$(ls artifacts/ios-simulator/*.png | wc -l | tr -d ' ')" = "10"
+          test "$(shasum -a 256 artifacts/ios-simulator/*.png | awk '{print $1}' | sort -u | wc -l | tr -d ' ')" = "10"
       - name: Validate native iOS screenshots
         run: |
           for png in artifacts/ios-simulator/*.png; do

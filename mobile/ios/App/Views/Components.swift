@@ -117,8 +117,21 @@ struct Screen<Content: View>: View {
     /// Type so accessibility sizes keep the same breathing room.
     @ScaledMetric(relativeTo: .body) private var bottomClearance: CGFloat = 88
 
+    private static var bottomAnchor: String { "lensmate-screen-bottom" }
+
+    /// CI screenshot support: `--lensmate-scroll=bottom` opens the
+    /// screen scrolled to its end so end-of-scroll clearance above
+    /// the tab bar is captured and pixel-gated, not assumed. Combine
+    /// with `--lensmate-tab=home|settings` and optionally
+    /// `--lensmate-dynamic-type=accessibility`. Normal launches are
+    /// unaffected and always start at the top.
+    private var scrollToBottomForCapture: Bool {
+        ProcessInfo.processInfo.arguments.contains("--lensmate-scroll=bottom")
+    }
+
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.sectionSpacing) {
                     content
@@ -129,15 +142,30 @@ struct Screen<Content: View>: View {
                 // bottom tab bar.
                 .padding(.bottom, bottomClearance)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .id(Self.bottomAnchor)
             }
             .scrollContentBackground(.hidden)
             .background(AppTheme.paper.ignoresSafeArea())
+            .task {
+                guard scrollToBottomForCapture else { return }
+                // Scroll again after layout settles: at accessibility
+                // Dynamic Type sizes the content height grows after
+                // first layout, and a single early scroll can land
+                // short of the true end.
+                for delayNanoseconds: UInt64 in [0, 350_000_000, 900_000_000] {
+                    if delayNanoseconds > 0 {
+                        try? await Task.sleep(nanoseconds: delayNanoseconds)
+                    }
+                    proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+                }
+            }
             .appPage()
             .navigationTitle(title)
             #if os(iOS)
           .toolbarBackground(AppTheme.paper, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
           #endif
+            }
         }
     }
 }
