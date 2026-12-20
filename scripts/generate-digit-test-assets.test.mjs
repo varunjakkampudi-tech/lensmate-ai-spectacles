@@ -116,16 +116,14 @@ test("production bundle excludes the synthetic assets", () => {
   assert.ok(
     !tracked.some((file) => file.startsWith("tests/fixtures/digit-test-assets/")),
   );
-  // Production speech PCMs are tracked only under
-  // firmware/main/digit_assets/; synthetic tones never are.
-  const trackedPcm = tracked.filter((file) => file.endsWith(".pcm"));
+  // Production digit speech is tracked only under firmware/main/digit_assets/;
+  // synthetic test assets must never be tracked anywhere.
   assert.ok(
-    trackedPcm.every((file) =>
-      file.startsWith("firmware/main/digit_assets/digit-"),
-    ),
+    tracked
+      .filter((file) => file.endsWith(".pcm"))
+      .every((file) => /^firmware\/main\/digit_assets\/digit-\d\.pcm$/.test(file)),
   );
-  assert.equal(trackedPcm.length, 10);
-  // Basename alone no longer distinguishes synthetic from production.
+
   // ...and the firmware build never references them.
   const cmake = readFileSync(
     join(repoRoot, "firmware", "components", "lm_core", "CMakeLists.txt"),

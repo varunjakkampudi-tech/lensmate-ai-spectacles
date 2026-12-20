@@ -71,16 +71,16 @@ flowchart TD
 
 ## Verified status
 
-**Pre-hardware software readiness: 88% (engineering foundation; not a production release). Full physical-product readiness: 55%.** The repository now has CI-verified iOS package tests and an unsigned iOS Simulator build, generated PWA screenshots and responsive browser checks, a broker Docker image build, and ESP-IDF compile checks. Remaining software work includes manual review of the latest generated mobile screenshots and native iOS screens, production digit speech assets, deployment configuration, and broker operations. Physical pairing, camera/audio/mute behavior, power/thermal/fit and acceptance require hardware and remain unverified. Live companion preview: https://lensmate.tech/ (glasses link simulated there).
+**Pre-hardware software readiness: 95% (engineering foundation; not a production release). Full physical-product readiness: 55%.** Verified 2026-12-20: 353/353 software tests, CI green on develop (software, firmware host, ESP-IDF compile, broker Docker image, iOS package tests + unsigned Simulator build/launch screenshot). Production pairing digit speech assets (zero–nine PCM, SHA-256 manifest, embedded in firmware) are committed; mobile screenshots manually reviewed at 320/360/390/430/768 px (docs/screenshot-review.md); broker production preflight/operations tooling added. Remaining pre-hardware items: native iOS screenshot pixel inspection (CI artifact requires GitHub authentication to download) and live broker HTTPS deployment on a real host. Digit intelligibility/volume, physical pairing, camera/audio/mute behavior, power/thermal/fit and acceptance require hardware and remain unverified. Live companion preview: https://lensmate.tech/ (glasses link simulated there).
 
 | Area | Status |
 | --- | --- |
 | Product, privacy rules, architecture, BOM | Complete |
 | Glasses-to-phone protocol | Protocol v2 wired in firmware + iOS authenticator structure: radio→codec→JSON validation→mutual auth→sealed session, session_ready only after sealed proof; bench/device pending |
-| AI broker | Implemented and hardened; ops tooling and TLS runbook; production Docker image builds in CI; HTTPS host deployment and operations pending |
+| AI broker | Implemented and hardened; ops tooling and TLS runbook; production Docker image builds in CI; production preflight/operations tooling added; live HTTPS host deployment pending |
 | Real OpenRouter vision answer | Verified with `openai/gpt-4o-mini` |
-| Phone companion | PWA Chromium E2E/a11y and responsive layout checks run in CI (320–768 px); Swift package tests and unsigned iOS Simulator build run in CI; on-device/device integration and native screen visual review pending |
-| Firmware | ESP-IDF compile verified in CI incl. libsodium; protocol layer + request/media payload assembly (sealed ask/photo, whole-verified private answer playback), identity provisioning, digit-prompt gate, Opus codec structure (fail-closed, PCM/WAV fallback, no vendored codec) and pairing gesture/digit-asset pipeline and pairing-flow coordinator wired in app_main fail-closed (phone-confirmation signal (type 20) wired fail-closed, synthetic digit test assets only — no production digit speech yet, so pairing cannot complete on hardware); not flashed or device-proven |
+| Phone companion | PWA Chromium E2E/a11y and responsive layout checks run in CI (320–768 px); Swift package tests and unsigned iOS Simulator build run in CI; mobile screenshots manually reviewed; native screenshot pixel inspection and on-device integration pending |
+| Firmware | ESP-IDF compile verified in CI incl. libsodium; protocol layer + request/media payload assembly (sealed ask/photo, whole-verified private answer playback), identity provisioning, digit-prompt gate, Opus codec structure (fail-closed, PCM/WAV fallback, no vendored codec) and pairing gesture/digit-asset pipeline and pairing-flow coordinator wired in app_main fail-closed (phone-confirmation signal (type 20) wired fail-closed, production digit speech assets embedded with SHA-256 manifest and fail-closed digest validation; speaker intelligibility/volume pending hardware); not flashed or device-proven |
 | Physical spectacles | Not built yet |
 | Broker deployment | Not deployed yet |
 | Native companion | iOS Swift package + SwiftUI app target (Theme A, XcodeGen); package tests and unsigned Simulator build verified in CI; native device visual/accessibility and hardware integration pending |
@@ -88,7 +88,7 @@ flowchart TD
 
 Verification at the current software milestone:
 
-- JavaScript suite: 349 tests (348 pass; browser test skips locally without Chromium). GitHub CI runs the real-browser suite and captures PWA screenshots at 320, 360, 390, 430 and 768 CSS px.
+- JavaScript suite: 353 tests, all passing locally and in CI. GitHub CI runs the real-browser suite and captures PWA screenshots at 320, 360, 390, 430 and 768 CSS px.
 - Firmware host suite passes: 7,190 main checks, 391 protocol, 35,242 JSON-validation (35,000 fuzz), 206 boundary, 248 media-transfer, 209 provisioning/digit-prompt, 238 audio-codec/pairing-gesture/digit-assets, 99 pairing-flow wiring, 160 media-negotiation, 104 crypto-vector and 1,494 protocol-layer checks, 0 failures.
 - Repository secret/format, syntax and protocol-drift checks pass.
 - Current `develop` CI additionally builds/tests the iOS package and unsigned Simulator app, builds the broker Docker image, and compiles firmware with ESP-IDF; verify the latest run before promotion.
