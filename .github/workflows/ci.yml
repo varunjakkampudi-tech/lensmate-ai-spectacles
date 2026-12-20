@@ -107,8 +107,8 @@ jobs:
       - name: Validate native iOS screenshots
         run: |
           for png in artifacts/ios-simulator/*.png; do
-            echo "Pixel gate: $png"
-            python3 - "$png" <<'PY'
+          echo "Pixel gate: $png"
+          python3 - "$png" <<'PY'
           import os, struct, sys, zlib
           path = sys.argv[1]
           if not os.path.isfile(path):
@@ -124,10 +124,10 @@ jobs:
               sys.exit(f"Native screenshot dimensions too small: {width}x{height}")
           if size < 20000:
               sys.exit(f"Native screenshot is trivial or blank: {size} bytes")
-          # Decode the PNG and sample the background near the top and
-          # bottom edges: if the app fills the screen, the sampled
-          # pixels must be the light paper background, not black bands
-          # (the earlier top/bottom black-band defect).
+          # Pixel gate: the paper background must reach the top and bottom
+          # edges. Black bands there mean the launch-screen configuration
+          # did not reach the compiled app (letterboxed window), which the
+          # header/size checks above cannot see.
           data = open(path, "rb").read()
           bit_depth, color_type = data[24], data[25]
           channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(color_type)
