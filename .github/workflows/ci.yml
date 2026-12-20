@@ -177,7 +177,7 @@ jobs:
 
   broker-image:
     name: Production broker image and container smoke
-     runs-on: ubuntu-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
