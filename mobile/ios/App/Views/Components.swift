@@ -113,6 +113,9 @@ struct SecondaryButton: View {
 struct Screen<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
+    /// End-of-scroll clearance above the tab bar, scaled with Dynamic
+    /// Type so accessibility sizes keep the same breathing room.
+    @ScaledMetric(relativeTo: .body) private var bottomClearance: CGFloat = 88
 
     var body: some View {
         NavigationStack {
@@ -124,7 +127,7 @@ struct Screen<Content: View>: View {
                 .padding(.top, 16)
                 // Clearance so the last section never sits under the
                 // bottom tab bar.
-                .padding(.bottom, 32)
+                .padding(.bottom, bottomClearance)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollContentBackground(.hidden)

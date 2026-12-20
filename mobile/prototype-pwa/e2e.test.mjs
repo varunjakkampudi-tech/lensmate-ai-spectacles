@@ -369,8 +369,24 @@ test(
         "edit",
         "cancel returns focus to the Edit button",
       );
+      // Delete confirmation: cancelling keeps the memory; the prompt
+      // itself is asserted, not silently auto-accepted.
+      browser.setDialogAccept(false);
+      await click("[data-memory-action='delete']");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.equal(
+        await evaluate("document.querySelectorAll('.memory-item').length"),
+        2,
+        "cancelling the delete confirmation keeps both memories",
+      );
+      const deleteDialog = browser.dialogs.at(-1);
+      assert.equal(deleteDialog.type, "confirm");
+      assert.match(deleteDialog.message, /Delete this memory permanently/);
+      assert.equal(deleteDialog.accepted, false);
+      browser.setDialogAccept(true);
       await click("[data-memory-action='delete']");
       await waitFor("document.querySelectorAll('.memory-item').length === 1", { label: "memory deleted" });
+      assert.equal(browser.dialogs.at(-1).accepted, true, "confirming deletes");
       assert.equal(
         await evaluate("document.activeElement.id"),
         "memoryCount",

@@ -542,3 +542,19 @@ form > .primary-inline { width: 100%; margin-top: 14px; }
   .action-sub { font-size: .875rem; }
 }
 @media (min-width: 1024px) { .more { grid-column: 1 / -1; } .more-body { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; align-items: start; } }
+
+/* First-load retry + 320px clarity: stronger ink/borders and roomier
+   tiles so small screens never look washed out or cramped. */
+.app-loader { padding: 24px; text-align: center; }
+.app-loader span { max-width: 32ch; font-size: 1.125rem; line-height: 1.45; color: var(--ink); }
+.app-loader button { min-height: 48px; padding: 12px 28px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: #fff; font: inherit; font-size: 1rem; font-weight: 650; cursor: pointer; }
+@media (max-width: 380px) {
+  :root { --muted: #3d4440; --hairline: #cfc4ae; --hairline-strong: #a89a7d; }
+  .app { padding-left: 16px; padding-right: 16px; }
+  .status-tile { padding: 12px 8px; }
+  .tile-value { font-size: 1rem; }
+  .tile-label { font-size: .8125rem; }
+  .tile-sub { font-size: .75rem; color: var(--accent); font-weight: 600; }
+  .bottom-nav a { color: var(--ink); }
+  .privacy-strip { border: 1px solid var(--accent); }
+}

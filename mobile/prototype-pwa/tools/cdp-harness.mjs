@@ -215,9 +215,14 @@ export async function launchBrowser(chromeBin) {
   cdp.on("Runtime.exceptionThrown", (params) => {
     exceptions.push(params.exceptionDetails?.exception?.description || params.exceptionDetails?.text);
   });
-  // Native confirm() dialogs (forget/delete/export) are accepted.
-  cdp.on("Page.javascriptDialogOpening", () => {
-    send("Page.handleJavaScriptDialog", { accept: true }).catch(() => {});
+  // Native confirm() dialogs (forget/delete/export): recorded so tests
+  // can assert the prompt text, and answerable per-test (cancel path
+  // included) instead of silently auto-accepting everything.
+  const dialogs = [];
+  let dialogAccept = true;
+  cdp.on("Page.javascriptDialogOpening", (params) => {
+    dialogs.push({ type: params.type, message: params.message, accepted: dialogAccept });
+    send("Page.handleJavaScriptDialog", { accept: dialogAccept }).catch(() => {});
   });
 
   await send("Page.enable");
@@ -305,6 +310,8 @@ export async function launchBrowser(chromeBin) {
     setFileInput,
     consoleErrors,
     exceptions,
+    dialogs,
+    setDialogAccept(value) { dialogAccept = Boolean(value); },
     async navigate(url) {
       await send("Page.navigate", { url });
       await waitFor("document.readyState === 'complete'", { label: "page load" });

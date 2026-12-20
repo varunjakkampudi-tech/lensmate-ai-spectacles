@@ -434,14 +434,22 @@
       </nav>
     </div>
     <script>
-      // Loader watchdog: if the module graph fails, never strand on a spinner.
-      window.__lensmateLoaderTimer = setTimeout(function () {
+      // Loader watchdog: if the module graph fails or stalls on first
+      // load, never strand on a spinner — offer an immediate, focused
+      // Retry (module error fires at once; the timer covers stalls).
+      window.__lensmateShowRetry = function () {
         var loader = document.getElementById("appLoader");
-        if (!loader) return;
-        loader.innerHTML = "<span>LensMate could not load.</span> <button type=\"button\" onclick=\"location.reload()\">Retry</button>";
+        if (!loader || loader.dataset.retryShown) return;
+        loader.dataset.retryShown = "1";
+        loader.innerHTML = "<span>LensMate could not load. Check your connection, then retry.</span>" +
+          "<button type=\"button\" id=\"loaderRetry\">Retry</button>";
         loader.setAttribute("role", "alert");
-      }, 8000);
+        var button = document.getElementById("loaderRetry");
+        button.addEventListener("click", function () { location.reload(); });
+        button.focus();
+      };
+      window.__lensmateLoaderTimer = setTimeout(window.__lensmateShowRetry, 6000);
     </script>
-    <script type="module" src="app.js"></script>
+    <script type="module" src="app.js" onerror="window.__lensmateShowRetry()"></script>
   </body>
 </html>
