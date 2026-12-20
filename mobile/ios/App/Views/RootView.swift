@@ -28,5 +28,9 @@ struct RootView: View {
                 .tag(4)
         }
         .tint(AppTheme.accent)
+        // Opaque paper tab bar: no dark gap behind/under the tab bar and
+        // no content showing through it.
+        .toolbarBackground(AppTheme.paper, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
     }
 }

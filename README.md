@@ -71,7 +71,7 @@ flowchart TD
 
 ## Verified status
 
-**Pre-hardware software readiness: 95% (engineering foundation; not a production release). Full physical-product readiness: 55%.** Verified 2026-12-20: 353/353 software tests, CI green on develop (software, firmware host, ESP-IDF compile, broker Docker image, iOS package tests + unsigned Simulator build/launch screenshot). Production pairing digit speech assets (zero–nine PCM, SHA-256 manifest, embedded in firmware) are committed; mobile screenshots manually reviewed at 320/360/390/430/768 px (docs/screenshot-review.md); broker production preflight/operations tooling added. Remaining pre-hardware items: native iOS screenshot pixel inspection (CI artifact requires GitHub authentication to download) and live broker HTTPS deployment on a real host. Digit intelligibility/volume, physical pairing, camera/audio/mute behavior, power/thermal/fit and acceptance require hardware and remain unverified. Live companion preview: https://lensmate.tech/ (glasses link simulated there).
+**Pre-hardware software readiness: 95% (engineering foundation; not a production release). Full physical-product readiness: 55%.** Verified 2026-12-20: 353/353 software tests, CI green on develop (software, firmware host, ESP-IDF compile, broker Docker image, iOS package tests + unsigned Simulator build/launch screenshot). Production pairing digit speech assets (zero–nine PCM, SHA-256 manifest, embedded in firmware) are committed; mobile screenshots manually reviewed at 320/360/390/430/768 px (docs/screenshot-review.md); broker production preflight/operations tooling added. Remaining pre-hardware items: live broker HTTPS deployment on a real host; native iOS home screenshot pixel-inspected 2026-12-20 (tab-bar overlap/dark gap found and fixed, CI re-verification pending). Digit intelligibility/volume, physical pairing, camera/audio/mute behavior, power/thermal/fit and acceptance require hardware and remain unverified. Live companion preview: https://lensmate.tech/ (glasses link simulated there).
 
 | Area | Status |
 | --- | --- |
@@ -79,11 +79,11 @@ flowchart TD
 | Glasses-to-phone protocol | Protocol v2 wired in firmware + iOS authenticator structure: radio→codec→JSON validation→mutual auth→sealed session, session_ready only after sealed proof; bench/device pending |
 | AI broker | Implemented and hardened; ops tooling and TLS runbook; production Docker image builds in CI; production preflight/operations tooling added; live HTTPS host deployment pending |
 | Real OpenRouter vision answer | Verified with `openai/gpt-4o-mini` |
-| Phone companion | PWA Chromium E2E/a11y and responsive layout checks run in CI (320–768 px); Swift package tests and unsigned iOS Simulator build run in CI; mobile screenshots manually reviewed; native screenshot pixel inspection and on-device integration pending |
+| Phone companion | PWA Chromium E2E/a11y and responsive layout checks run in CI (320–768 px); Swift package tests and unsigned iOS Simulator build run in CI; mobile screenshots manually reviewed; native home screenshot pixel-inspected (tab-bar overlap/dark gap fixed); on-device integration pending |
 | Firmware | ESP-IDF compile verified in CI incl. libsodium; protocol layer + request/media payload assembly (sealed ask/photo, whole-verified private answer playback), identity provisioning, digit-prompt gate, Opus codec structure (fail-closed, PCM/WAV fallback, no vendored codec) and pairing gesture/digit-asset pipeline and pairing-flow coordinator wired in app_main fail-closed (phone-confirmation signal (type 20) wired fail-closed, production digit speech assets embedded with SHA-256 manifest and fail-closed digest validation; speaker intelligibility/volume pending hardware); not flashed or device-proven |
 | Physical spectacles | Not built yet |
 | Broker deployment | Not deployed yet |
-| Native companion | iOS Swift package + SwiftUI app target (Theme A, XcodeGen); package tests and unsigned Simulator build verified in CI; native device visual/accessibility and hardware integration pending |
+| Native companion | iOS Swift package + SwiftUI app target (Theme A, XcodeGen); package tests and unsigned Simulator build verified in CI; native home screenshot pixel-inspected; device visual/accessibility and hardware integration pending |
 | Physical acceptance | Pending hardware |
 
 Verification at the current software milestone:
