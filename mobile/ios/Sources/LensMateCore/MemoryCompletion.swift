@@ -17,7 +17,7 @@ import Foundation
 // - Import validates the whole bundle (version, caps, duplicate IDs)
 //   and re-seals every record under the current Keychain key before
 //   anything is persisted: all-or-nothing, never a partial import.
-// NOT compiled or device-verified yet (no Swift toolchain in CI here).
+// Compiled and tested in macOS CI; not device-verified.
 
 /// Hard caps so a hostile or corrupt bundle/record cannot exhaust
 /// memory or storage. Generous for Version 1 simple tasks, finite

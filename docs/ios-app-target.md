@@ -5,11 +5,11 @@ package boundaries (`LensMateCore`, `LensMateBLE`, `LensMateBroker`,
 `LensMateSecurity`, `LensMateAudio`). Views hold no business rules; view
 models call the boundaries and surface every refusal as plain language.
 
-**Honest status: not compiled, not run, not device-verified.** This
-repository's CI is Linux with no Swift toolchain. Nothing below proves
-BLE pairing, Keychain behaviour, background Bluetooth, or audio routing.
-First verification is on a Mac, then on a physical iPhone with glasses
-(`docs/acceptance.md`).
+**CI status:** the macOS workflow builds and tests the Swift package and
+generates/builds the unsigned iOS app for Simulator. A green workflow
+proves compilation only; it does not prove BLE pairing, Keychain behaviour,
+background Bluetooth, or audio routing. Those still require a physical
+iPhone and glasses (`docs/acceptance.md`).
 
 ## Structure
 

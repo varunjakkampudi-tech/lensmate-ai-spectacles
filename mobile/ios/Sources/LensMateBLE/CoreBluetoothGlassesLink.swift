@@ -2,16 +2,15 @@ import Foundation
 import LensMateCore
 
 #if canImport(CoreBluetooth)
-import CoreBluetooth
+@preconcurrency import CoreBluetooth
 
 // CoreBluetooth central structure for the GATT profile in
 // docs/ble-gatt.md: scan (service-UUID filtered), connect, discover,
 // subscribe, fragment writes with write-without-response flow control,
 // reassemble notifications into protocol frames.
 //
-// Honest boundary: this has NOT been compiled in this repository's
-// Linux CI (no Swift toolchain), has never run on an iPhone, and has
-// never talked to glasses. The protocol v2 session handshake (hello /
+// Honest boundary: this is compiled in the iOS Simulator target but has
+// never run on an iPhone or talked to glasses. The protocol v2 handshake (hello /
 // pairing / mutual signed-ephemeral auth / sealed session_ready) is
 // implemented by LensMateSessionAuthenticator in LensMateSecurity and
 // injected here; pair()/reconnect() fail closed without one: a bonded
@@ -128,7 +127,7 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
 
     public func pair(
         _ device: DiscoveredGlasses,
-        ownerDecision: @Sendable (PairingConfirmationPrompt) async
+        ownerDecision: @escaping @Sendable (PairingConfirmationPrompt) async
             -> PairingOwnerDecision
     ) async throws -> DeviceState {
         guard let authenticator else {
@@ -269,7 +268,7 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
     // MARK: - Connect + GATT discovery
 
     private func connectAndPrepare(_ target: CBPeripheral) async throws {
-        try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 guard self.central.state == .poweredOn else {
                     continuation.resume(throwing: GlassesLinkError.bluetoothUnavailable)
@@ -316,7 +315,7 @@ public final class CoreBluetoothGlassesLink: NSObject, GlassesLink,
         // TODO(bench): priority queue so a control frame enqueued
         // mid-bulk-frame interleaves between bulk fragments; the
         // fragment format already permits it (docs/ble-gatt.md).
-        try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 guard let peripheral = self.peripheral,
                       self.phoneToGlasses != nil, self.subscribed

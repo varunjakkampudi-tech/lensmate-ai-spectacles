@@ -533,5 +533,12 @@ form > .primary-inline { width: 100%; margin-top: 14px; }
 .more-body .card:last-child { border-bottom: 0; }
 .action-name { font-size: .9375rem; }
 @media (max-width: 430px) { .action-name { font-size: .875rem; } .home-link-sub, .more-sub { display: none; } .home-links a, .more summary { grid-template-columns: 1fr 16px; } }
-@media (max-width: 380px) { .action-tile { padding: 14px 8px; } .action-name { font-size: .8125rem; } .action-sub { font-size: .75rem; } }
+@media (max-width: 380px) { .action-tile { padding: 14px 8px; } .action-name { font-size: .875rem; } .action-sub { font-size: .75rem; } }
+@media (max-width: 340px) {
+  .quick-actions { grid-template-columns: 1fr; }
+  .action-tile { min-height: 96px; padding: 14px 16px; }
+  .action-tile svg { margin-bottom: 2px; }
+  .action-name { font-size: 1rem; }
+  .action-sub { font-size: .875rem; }
+}
 @media (min-width: 1024px) { .more { grid-column: 1 / -1; } .more-body { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; align-items: start; } }

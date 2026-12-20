@@ -26,4 +26,4 @@ open LensMate.xcodeproj     # set signing team, run on a physical iPhone
   phone speaker; until a private route is device-proven they are text.
 - Accessibility: VoiceOver labels on every control, status as words
   (never colour-only), Dynamic Type, 48pt targets.
-- Not compiled or device-verified yet (no Swift toolchain in CI here).
+- Compiled and tested in macOS CI; not device-verified.

@@ -114,7 +114,7 @@ func sessionValidation(_ field: String) -> SessionError {
 /// session.mjs parseHex, not a codec error.
 func sessionHexDecode(_ hex: String, expectedBytes: Int, field: String) throws -> Data {
     do {
-        return try sessionHexDecode(hex, expectedBytes: expectedBytes, field: field)
+        return try Hex.decode(hex, expectedBytes: expectedBytes, field: field)
     } catch {
         throw sessionValidation(field)
     }

@@ -8,7 +8,7 @@ import LensMateCore
 // structure is CoreBluetoothGlassesLink.swift. The protocol v2 session
 // authenticator (hello/pairing/mutual auth/sealed session_ready) is
 // LensMateSessionAuthenticator in LensMateSecurity. None of this is
-// compiled in this repository's Linux CI (no Swift toolchain) nor
+// compiled in Linux CI; it is built in the iOS Simulator target but not
 // device-verified: pairing, bonding, MTU, and background behaviour MUST
 // be proven on an iPhone with real glasses before any claim is made.
 //
@@ -55,7 +55,7 @@ public protocol GlassesLink: Sendable {
     /// or repeat the code on the glasses' private speaker.
     func pair(
         _ device: DiscoveredGlasses,
-        ownerDecision: @Sendable (PairingConfirmationPrompt) async
+        ownerDecision: @escaping @Sendable (PairingConfirmationPrompt) async
             -> PairingOwnerDecision
     ) async throws -> DeviceState
     /// Reconnect to the bonded glasses and re-authenticate a fresh session.

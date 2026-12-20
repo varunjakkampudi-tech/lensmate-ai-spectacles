@@ -52,7 +52,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         func scan(timeout: TimeInterval) async throws -> [DiscoveredGlasses] { [] }
         func pair(
             _ device: DiscoveredGlasses,
-            ownerDecision: @Sendable (PairingConfirmationPrompt) async
+            ownerDecision: @escaping @Sendable (PairingConfirmationPrompt) async
                 -> PairingOwnerDecision
         ) async throws -> DeviceState { throw GlassesLinkError.notPaired }
         func reconnect() async throws -> DeviceState {
@@ -62,9 +62,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         func forget() async throws {}
 
         func send(frame: Data) async throws {
-            lock.lock()
-            sentFrames.append(frame)
-            lock.unlock()
+            lock.withLock { sentFrames.append(frame) }
             try onSend?(frame)
         }
     }
@@ -483,9 +481,7 @@ final class SessionAuthenticatorTests: XCTestCase {
         private let lock = NSLock()
         private(set) var codes: [String] = []
         func record(_ code: String) {
-            lock.lock()
-            codes.append(code)
-            lock.unlock()
+            lock.withLock { codes.append(code) }
         }
     }
 }

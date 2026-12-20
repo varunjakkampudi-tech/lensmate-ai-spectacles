@@ -7,7 +7,7 @@ import Foundation
 /// purple, or glow; no hard-coded colours outside the tokens; no
 /// personal names in any copy. The SwiftUI app target maps these
 /// values to `Color` in one place. No new screens are defined here.
-/// NOT compiled or device-verified yet (no Swift toolchain in CI here).
+/// Compiled and tested in macOS CI; not device-verified.
 public struct StatusPresentation: Sendable, Equatable {
     /// Small-caps eyebrow label (rendered uppercase, tracked).
     public let label: String

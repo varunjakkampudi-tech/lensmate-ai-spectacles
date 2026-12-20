@@ -6,10 +6,10 @@ This document is the transport binding that `protocol/README.md` lists as missin
 GATT profile, fragmentation over the ATT MTU, pairing/bonding, the session-crypto handshake order,
 reconnection, and advertising privacy.
 
-**Status: design + uncompiled structure, no radio proof.** Firmware structure lives in
+**Status: design + CI-compiled iOS structure; no radio proof.** Firmware structure lives in
 `firmware/components/lm_core/` (`radio.c` NimBLE peripheral, `lm_ble_frag.c` pure fragmentation
 logic, host-tested). iOS structure lives in `mobile/ios/Sources/LensMateBLE/` (pure fragmentation
-mirror + CoreBluetooth central; not compiled — no Swift toolchain in this repo's CI, and never run
+mirror + CoreBluetooth central; compiled/tested in macOS CI, but never run
 against real glasses). Nothing here has paired, bonded, or moved a frame over a real radio.
 Every `TODO(bench)` below is a measurement or device check that must happen before any claim.
 
@@ -330,9 +330,9 @@ are enough.
 | --- | --- | --- |
 | Fragment planner + reassembler (pure C) | `firmware/components/lm_core/include/lm_ble_frag.h`, `src/lm_ble_frag.c` | Host-tested (`firmware/host-tests`) |
 | NimBLE peripheral (GATT service, GAP events, advertising, notify/write) | `firmware/components/lm_core/src/radio.c` behind `ESP_PLATFORM` | Structure only; not compiled with ESP-IDF in this slice, never run on hardware |
-| Fragment mirror (pure Swift) | `mobile/ios/Sources/LensMateBLE/GATTProfile.swift` | Not compiled (no Swift toolchain); XCTest written for Mac run |
-| CoreBluetooth central | `mobile/ios/Sources/LensMateBLE/CoreBluetoothGlassesLink.swift` | Structure only; session handshake injected, not implemented on iOS |
-| Protocol codec/session crypto on firmware and iOS | — | Not implemented; radio carries opaque frames until then |
+| Fragment mirror (pure Swift) | `mobile/ios/Sources/LensMateBLE/GATTProfile.swift` | Compiled and XCTest-tested in macOS CI; no real radio verification |
+| CoreBluetooth central | `mobile/ios/Sources/LensMateBLE/CoreBluetoothGlassesLink.swift` | Compiled in the iOS Simulator target; session authenticator injected; physical pairing and radio behavior not verified |
+| Protocol codec/session crypto on firmware and iOS | `mobile/ios/Sources/LensMateCore/ProtocolCodec.swift`, `mobile/ios/Sources/LensMateSecurity/` | Implemented and covered by JS reference vectors/XCTest; not proven over a real BLE link |
 
 Open decisions that block a working link, in order: pairing-mode gesture and confirmation UX
 (owner), identity-key storage on glasses (security), NimBLE privacy/bonded-only advertising

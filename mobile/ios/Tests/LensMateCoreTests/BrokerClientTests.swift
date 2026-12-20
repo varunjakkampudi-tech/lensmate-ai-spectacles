@@ -11,12 +11,11 @@ final class BrokerClientTests: XCTestCase {
         var responseBody = Data(#"{"answer":"A short answer.","stored":false}"#.utf8)
 
         func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-            lock.lock()
-            requestCount += 1
-            lastRequest = request
-            let status = statusCode
-            let body = responseBody
-            lock.unlock()
+            let (status, body) = lock.withLock {
+                requestCount += 1
+                lastRequest = request
+                return (statusCode, responseBody)
+            }
             let response = HTTPURLResponse(
                 url: request.url ?? URL(string: "https://broker.example.invalid")!,
                 statusCode: status,
@@ -33,10 +32,10 @@ final class BrokerClientTests: XCTestCase {
         var token: String? = "test-device-token"
 
         func brokerToken() async throws -> String {
-            lock.lock()
-            callCount += 1
-            let value = token
-            lock.unlock()
+            let value = lock.withLock {
+                callCount += 1
+                return token
+            }
             guard let value else { throw BrokerError.tokenUnavailable }
             return value
         }

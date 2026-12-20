@@ -8,6 +8,19 @@ import XCTest
 /// pinned to the JS reference builders. Not run in this
 /// repository's Linux CI (no Swift toolchain).
 final class MediaCapsPairingSenderTests: XCTestCase {
+    private final class TestClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var date: Date
+
+        init(_ date: Date) { self.date = date }
+
+        var now: Date { lock.withLock { date } }
+
+        func advance(by interval: TimeInterval) {
+            lock.withLock { date.addTimeInterval(interval) }
+        }
+    }
+
     private var binding: PairingAttemptBinding {
         PairingAttemptBinding(
             sessionID: 305419896,
@@ -29,25 +42,25 @@ final class MediaCapsPairingSenderTests: XCTestCase {
     }
 
     func testSenderRepeatCapRateAndSingleDecision() throws {
-        var clock = Date(timeIntervalSince1970: 1000)
+        let clock = TestClock(Date(timeIntervalSince1970: 1000))
         let sender = try PhonePairingSender(
             binding: binding,
-            deadline: clock.addingTimeInterval(60),
-            now: { clock })
+            deadline: clock.now.addingTimeInterval(60),
+            now: { clock.now })
         // Construction sends nothing; immediate repeat is too soon.
         XCTAssertThrowsError(try sender.ownerDecision(.repeatCode)) { error in
             XCTAssertEqual(error as? PhonePairingSenderError, .repeatRateLimited)
         }
-        clock.addTimeInterval(1)
+        clock.advance(by: 1)
         guard case .repeatRequest(let first) = try sender.ownerDecision(.repeatCode)
         else { return XCTFail("expected repeat request") }
         XCTAssertEqual(first.requestID, 1)
         XCTAssertEqual(sender.repeatsRemaining, 1)
-        clock.addTimeInterval(1)
+        clock.advance(by: 1)
         guard case .repeatRequest(let second) = try sender.ownerDecision(.repeatCode)
         else { return XCTFail("expected repeat request") }
         XCTAssertEqual(second.requestID, 2)
-        clock.addTimeInterval(1)
+        clock.advance(by: 1)
         XCTAssertThrowsError(try sender.ownerDecision(.repeatCode)) { error in
             XCTAssertEqual(error as? PhonePairingSenderError, .repeatLimit)
         }

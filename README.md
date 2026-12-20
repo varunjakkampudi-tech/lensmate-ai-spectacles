@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/varunjakkampudi-tech/lensmate-ai-spectacles/actions/workflows/ci.yml)
 ![Status](https://img.shields.io/badge/status-software%20foundation%20complete-blue)
-![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-60%25%20physical-orange)
+![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-55%25%20physical-orange)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
 Wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something matters, say “remember this” and ask for the photo or note later.
@@ -71,27 +71,27 @@ flowchart TD
 
 ## Verified status
 
-**Deployment readiness: ~60% on the full physical-product definition; internal software/firmware/site structure is 100% of what is possible without hardware.** The remaining ~40% is physical hardware, wearable frame/PCB, Mac/device compile proof, broker host deployment and physical acceptance. Live companion preview: https://lensmate.tech/ (glasses link simulated there). Here, 100% means the complete physical product is ready for deployment/use, not merely that software exists.
+**Pre-hardware software readiness: 88% (engineering foundation; not a production release). Full physical-product readiness: 55%.** The repository now has CI-verified iOS package tests and an unsigned iOS Simulator build, generated PWA screenshots and responsive browser checks, a broker Docker image build, and ESP-IDF compile checks. Remaining software work includes manual review of the latest generated mobile screenshots and native iOS screens, production digit speech assets, deployment configuration, and broker operations. Physical pairing, camera/audio/mute behavior, power/thermal/fit and acceptance require hardware and remain unverified. Live companion preview: https://lensmate.tech/ (glasses link simulated there).
 
 | Area | Status |
 | --- | --- |
 | Product, privacy rules, architecture, BOM | Complete |
 | Glasses-to-phone protocol | Protocol v2 wired in firmware + iOS authenticator structure: radio→codec→JSON validation→mutual auth→sealed session, session_ready only after sealed proof; bench/device pending |
-| AI broker | Implemented, hardened, ops tooling, TLS runbook, local mock dry-run + static deployment-artifact validation verified, config/auth/quota/provider fail-closed defects fixed; container image-layout + runtime simulation verified without Docker (24/24); real Docker build pending a host |
+| AI broker | Implemented and hardened; ops tooling and TLS runbook; production Docker image builds in CI; HTTPS host deployment and operations pending |
 | Real OpenRouter vision answer | Verified with `openai/gpt-4o-mini` |
-| Phone companion | PWA real-browser E2E/a11y tested; iOS session authenticator + CoreBluetooth + sealed media ingestion/encrypted memory store structure + transit adapter; Swift not compiled/device-verified |
+| Phone companion | PWA Chromium E2E/a11y and responsive layout checks run in CI (320–768 px); Swift package tests and unsigned iOS Simulator build run in CI; on-device/device integration and native screen visual review pending |
 | Firmware | ESP-IDF compile verified in CI incl. libsodium; protocol layer + request/media payload assembly (sealed ask/photo, whole-verified private answer playback), identity provisioning, digit-prompt gate, Opus codec structure (fail-closed, PCM/WAV fallback, no vendored codec) and pairing gesture/digit-asset pipeline and pairing-flow coordinator wired in app_main fail-closed (phone-confirmation signal (type 20) wired fail-closed, synthetic digit test assets only — no production digit speech yet, so pairing cannot complete on hardware); not flashed or device-proven |
 | Physical spectacles | Not built yet |
 | Broker deployment | Not deployed yet |
-| Native companion | iOS Swift package + SwiftUI app target structure (Theme A, XcodeGen); not compiled/device-verified yet |
+| Native companion | iOS Swift package + SwiftUI app target (Theme A, XcodeGen); package tests and unsigned Simulator build verified in CI; native device visual/accessibility and hardware integration pending |
 | Physical acceptance | Pending hardware |
 
 Verification at the current software milestone:
 
-- 349/349 JavaScript tests pass (protocol v2 wire, broker ops, transit incl. live-data boundary, PWA E2E/a11y, and simulated end-to-end sealed ask flow included).
+- JavaScript suite: 349 tests (348 pass; browser test skips locally without Chromium). GitHub CI runs the real-browser suite and captures PWA screenshots at 320, 360, 390, 430 and 768 CSS px.
 - Firmware host suite passes: 7,190 main checks, 391 protocol, 35,242 JSON-validation (35,000 fuzz), 206 boundary, 248 media-transfer, 209 provisioning/digit-prompt, 238 audio-codec/pairing-gesture/digit-assets, 99 pairing-flow wiring, 160 media-negotiation, 104 crypto-vector and 1,494 protocol-layer checks, 0 failures.
 - Repository secret/format, syntax and protocol-drift checks pass.
-- GitHub CI software, firmware host and ESP-IDF compile jobs pass (required checks on `main`).
+- Current `develop` CI additionally builds/tests the iOS package and unsigned Simulator app, builds the broker Docker image, and compiles firmware with ESP-IDF; verify the latest run before promotion.
 
 ## Run checks
 

@@ -8,9 +8,8 @@ import SwiftUI
 /// LensMateAudio (private-audio fail-closed policy). No business rule
 /// lives in a view.
 ///
-/// NOT compiled or device-verified yet: this repository's CI has no Swift
-/// toolchain. First verification is `swift build` / Xcode on a Mac — see
-/// docs/ios-app-target.md.
+/// Compiled in macOS CI and launched in an iOS Simulator. Physical-device
+/// behavior remains unverified; see docs/ios-app-target.md.
 @main
 struct LensMateApp: App {
     @StateObject private var app: AppModel

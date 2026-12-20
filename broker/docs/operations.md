@@ -10,6 +10,8 @@ request volume (personal devices), no metrics endpoint, no database. Logs
 are the metrics source. Alert on **absolute counts**, not just ratios — at
 this volume a ratio over 3 requests is noise.
 
+Production gate before deploy/config change: `node broker/scripts/preflight-production.mjs --domain <real-hostname>` with the server env loaded. It fails closed on placeholder domain/origin/tokens, non-loopback bind, mock provider and missing durable data dir, and never prints secrets. Static artifact consistency: `node broker/scripts/validate-deployment.mjs`.
+
 ## Structured logs
 
 One JSON line per request on stdout, plus `listening` / `shutdown` events.

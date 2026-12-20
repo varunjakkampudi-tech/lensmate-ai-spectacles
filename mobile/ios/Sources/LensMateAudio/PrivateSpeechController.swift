@@ -6,8 +6,8 @@ import AVFoundation
 
 /// Text-to-speech that can only run on a verified private route.
 ///
-/// Structure only until device-proven: not compiled in this
-/// repository's Linux CI and never run on an iPhone. The rules it must
+/// Compiled in the iOS Simulator target in macOS CI, but never run on an
+/// iPhone. The rules it must
 /// keep on device (docs/acceptance.md, private-audio check):
 /// - Route is checked from `AVAudioSession.currentRoute` immediately
 ///   before speaking and on every route-change notification.

@@ -4,6 +4,7 @@
 node_modules/
 dist/
 build/
+artifacts/
 coverage/
 .DS_Store
 *.log
@@ -25,6 +26,7 @@ recordings/
 # generated locally for tests, never bundled or committed.
 tests/fixtures/digit-test-assets/
 *.pcm
+!firmware/main/digit_assets/*.pcm
 
 # Broker runtime state (quota/spend accounting) never belongs in source control.
 broker/data/
