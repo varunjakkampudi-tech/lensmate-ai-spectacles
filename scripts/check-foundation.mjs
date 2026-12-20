@@ -64,6 +64,36 @@ if (!existsSync(join(root, "mobile/ios/App/Assets.xcassets/LaunchBackground.colo
   errors.push("missing LaunchBackground colorset referenced by UILaunchScreen");
 }
 
+// XcodeGen regenerates Info.plist and the entitlements file from the
+// properties in project.yml on every generate, so project.yml — not
+// just the committed plists — must carry the same declarations. A
+// properties block that drifts from Info.plist silently changes the
+// built app: dropping UILaunchScreen letterboxes it, and adding
+// microphone/speech usage strings or bluetooth-peripheral would claim
+// capabilities the phone deliberately does not have.
+const projectYml = readFileSync(join(root, "mobile/ios/project.yml"), "utf8");
+for (const text of [
+  "UILaunchScreen:",
+  "UIColorName: LaunchBackground",
+  "UIUserInterfaceStyle: Light",
+  "- bluetooth-central",
+  "com.apple.developer.default-data-protection: NSFileProtectionComplete",
+]) {
+  if (!projectYml.includes(text)) {
+    errors.push(`mobile/ios/project.yml must declare "${text}" (XcodeGen regenerates plists from it)`);
+  }
+}
+for (const text of [
+  "NSMicrophoneUsageDescription",
+  "NSSpeechRecognitionUsageDescription",
+  "bluetooth-peripheral",
+  "UILaunchStoryboardName",
+]) {
+  if (projectYml.includes(text)) {
+    errors.push(`mobile/ios/project.yml must not declare ${text} (deliberately absent from the app)`);
+  }
+}
+
 if (errors.length > 0) {
   console.error(`LensMate foundation check failed (${errors.length} problem(s)):`);
   for (const error of errors) console.error(`  - ${error}`);
