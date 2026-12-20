@@ -127,8 +127,12 @@ struct Screen<Content: View>: View {
                 .padding(.bottom, 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollContentBackground(.hidden)
+            .background(AppTheme.paper.ignoresSafeArea())
             .appPage()
             .navigationTitle(title)
+            .toolbarBackground(AppTheme.paper, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
         }
     }
 }
