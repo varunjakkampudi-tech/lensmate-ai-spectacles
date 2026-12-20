@@ -33,14 +33,34 @@ targets:
         product: LensMateSecurity
       - package: LensMate
         product: LensMateAudio
-    # Do NOT add XcodeGen `info:` / `entitlements:` blocks here: with
-    # only `path:` and no `properties:`, XcodeGen regenerates those
-    # files from empty properties on every `xcodegen generate`,
-    # silently discarding hand-maintained keys such as UILaunchScreen —
-    # which made iOS letterbox the app with black bars despite the
-    # source Info.plist declaring a launch screen. The hand-maintained
-    # App/Info.plist and App/LensMate.entitlements are referenced only
-    # via INFOPLIST_FILE / CODE_SIGN_ENTITLEMENTS below.
+    # XcodeGen regenerates Info.plist and the entitlements file from
+    # these properties on every `xcodegen generate`, so they must match
+    # the committed files exactly. In particular: UILaunchScreen must
+    # stay (without it iOS letterboxes the app with black bars), there
+    # is deliberately no microphone or speech-recognition usage string
+    # (the phone never records audio), and the only background mode is
+    # bluetooth-central (state restoration for the paired glasses).
+    # scripts/check-foundation.mjs guards all of this.
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: LensMate
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Light
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIBackgroundModes:
+          - bluetooth-central
+        NSBluetoothAlwaysUsageDescription: LensMate uses Bluetooth to pair with your glasses, receive captures you deliberately take, and play answers privately through them.
+        NSCameraUsageDescription: LensMate uses the camera only when you tap Take one photo in Ask, to attach that one photo to your question.
+    entitlements:
+      path: App/LensMate.entitlements
+      properties:
+        com.apple.developer.default-data-protection: NSFileProtectionComplete
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: tech.lensmate.companion

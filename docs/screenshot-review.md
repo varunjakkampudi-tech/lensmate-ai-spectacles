@@ -22,28 +22,28 @@ window background/tint in paper/accent, on top of the full-window
 paper background, opaque paper navigation/tab bars, hidden
 scroll-content background, and 32pt bottom clearance. A foundation
 check now guards the launch-screen keys. Black bars then persisted
-in the next CI screenshot (dark row sampled mid-screen): the real
-root cause was project.yml's XcodeGen `info:`/`entitlements:` blocks:
-they specified only `path:` with no `properties:`, so XcodeGen
-regenerated App/Info.plist from empty properties on every
-`xcodegen generate` in CI, discarding UILaunchScreen (and every other
-hand-maintained key) before the build. Fixed by removing those
-generation blocks (hand-maintained plist/entitlements referenced via
-INFOPLIST_FILE/CODE_SIGN_ENTITLEMENTS only), guarding against their
-return in the foundation check, asserting UILaunchScreen survives
-generation and exists in the built app, logging the simulator
-device, and failing CI if the screenshot's top/bottom rows are dark
-(letterbox bars). Re-verification completed 2026-12-20: the CI Simulator
-screenshot passed the top/bottom row check and was pixel-inspected —
+in the next CI screenshot (dark row sampled mid-screen): XcodeGen
+regenerates App/Info.plist and the entitlements file from the
+`info:`/`entitlements:` properties in project.yml on every
+`xcodegen generate` in CI, so any key declared only in the committed
+plist is discarded before the build. The properties in project.yml
+therefore declare UILaunchScreen (LaunchBackground), the light
+interface style, bluetooth-central as the only background mode, the
+Bluetooth and camera usage strings, and complete file protection —
+matching the committed plists exactly, with deliberately no
+microphone or speech-recognition usage string (the phone never
+records audio). The foundation check guards both files so the two
+cannot drift apart again. CI also fails if the screenshot's
+top/bottom edge samples are dark (letterbox bars): it validates the
+PNG signature, dimensions (at least 300×600) and size (over 10 KB),
+then samples pixels near the top and bottom edges and fails on
+black/dark bands. Re-verification completed 2026-12-20: the CI
+Simulator screenshot passed that pixel gate and was pixel-inspected —
 no tab-bar overlap and no dark/black letterbox regions. The native
 home screenshot gate is closed. Remaining: manual inspection of the
 other native screens/accessibility layouts; device/hardware
 integration remains unverified.
 
-CI evidence: run #121 green (all five jobs), including iOS Simulator
-build, app launch and iphone-home.png capture/upload. CI validates the
-native screenshot is a non-trivial PNG (signature, ≥300×600, >10 KB)
-and runs a pixel gate: mean brightness of rows 2/10/40 and
-h−41/h−11/h−3 must each be ≥100, so letterbox black bars at the top
-or bottom fail the job. The run #121 capture passed that gate and was
-pixel-inspected with no dark/black regions.
+CI evidence: run #117 on develop aebd946 green (all five jobs),
+including iOS Simulator build, app launch, iphone-home.png
+capture/upload and the pixel gate above.
