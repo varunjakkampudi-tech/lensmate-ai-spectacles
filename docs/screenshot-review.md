@@ -12,11 +12,18 @@ Native iOS: CI builds unsigned Simulator app, launches it and uploads
 iphone-home.png (lensmate-ios-simulator artifact). The native home
 screenshot was pixel-inspected 2026-12-20: it showed the last home
 section running under the bottom tab bar and dark regions above and
-below the paper screen. Fixed in code: full-window paper background
-behind the tab view, light appearance, opaque paper navigation/tab
-bars, hidden scroll-content background, and 32pt bottom clearance.
-Re-verification is the next CI Simulator screenshot; device/hardware
-integration remains unverified.
+below the paper screen. The ZStack paper background did not remove the
+black regions: root cause was Info.plist declaring an empty
+UILaunchStoryboardName, so iOS ran the app letterboxed at legacy
+resolution with black bars outside the window itself. Fixed properly:
+UILaunchScreen with LaunchBackground (Theme A paper) for full-screen
+native resolution, UIUserInterfaceStyle Light, and an app-delegate
+window background/tint in paper/accent, on top of the full-window
+paper background, opaque paper navigation/tab bars, hidden
+scroll-content background, and 32pt bottom clearance. A foundation
+check now guards the launch-screen keys. Re-verification is pending:
+the next CI Simulator screenshot must be pixel-inspected before this
+is called fixed; device/hardware integration remains unverified.
 
 CI evidence: run #79 on develop 8c6acb8 green (all five jobs), including
 iOS Simulator build, app launch and iphone-home.png capture/upload.

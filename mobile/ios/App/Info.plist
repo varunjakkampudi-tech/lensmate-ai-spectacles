@@ -45,8 +45,18 @@
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
-	<key>UILaunchStoryboardName</key>
-	<string></string>
+	<!-- A real launch screen is required for full-screen native
+	     resolution: an empty UILaunchStoryboardName makes iOS run
+	     the app letterboxed with black bars no view can fill.
+	     LaunchBackground is Theme A paper (#f7f4ee). -->
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
+	<!-- Theme A is light paper in both system appearances. -->
+	<key>UIUserInterfaceStyle</key>
+	<string>Light</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

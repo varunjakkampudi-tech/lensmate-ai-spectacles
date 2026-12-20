@@ -48,6 +48,22 @@ if (!agents.includes("Work directly on `develop` only")) {
   errors.push("AGENTS.md must require develop-only work");
 }
 
+// Native full-screen guard: an empty/missing launch screen makes iOS
+// letterbox the app with black bars no SwiftUI background can fill.
+const infoPlist = readFileSync(join(root, "mobile/ios/App/Info.plist"), "utf8");
+if (!infoPlist.includes("<key>UILaunchScreen</key>")) {
+  errors.push("Info.plist must declare UILaunchScreen (full-screen native resolution)");
+}
+if (infoPlist.includes("<key>UILaunchStoryboardName</key>")) {
+  errors.push("Info.plist must not declare UILaunchStoryboardName (empty value letterboxes)");
+}
+if (!infoPlist.includes("<key>UIUserInterfaceStyle</key>")) {
+  errors.push("Info.plist must pin UIUserInterfaceStyle (Theme A light paper)");
+}
+if (!existsSync(join(root, "mobile/ios/App/Assets.xcassets/LaunchBackground.colorset/Contents.json"))) {
+  errors.push("missing LaunchBackground colorset referenced by UILaunchScreen");
+}
+
 if (errors.length > 0) {
   console.error(`LensMate foundation check failed (${errors.length} problem(s)):`);
   for (const error of errors) console.error(`  - ${error}`);
