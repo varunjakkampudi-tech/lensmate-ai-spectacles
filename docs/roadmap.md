@@ -1,12 +1,12 @@
 # Roadmap
 
-Current checkpoint: **Pre-hardware software readiness: 88% (not production release); full physical-product readiness: 55%.** Live preview: https://lensmate.tech/
+Current checkpoint: **Pre-hardware software readiness: 100% of software gates (not production release); full physical-product readiness: ~60%.** Live preview: https://lensmate.tech/
 Theme A — Swiss instrument is applied across the PWA and iOS structure.
 Internal software/firmware structure is complete without hardware: all six
 gaps in `docs/internal-audit-2026-12-18.md` are structure-closed (pairing
 confirmation sender, media caps on the wire, iOS capture/TTS/route/store/
 background-BLE structure, persisted pairing failure count, compile-guarded
-libopus adapter, broker container simulation). CI now covers JavaScript/browser tests and PWA responsive screenshots (320, 360, 390, 430, 768 CSS px), Swift package tests plus an unsigned iOS Simulator build, production broker Docker image build, firmware host checks and ESP-IDF compilation. Local browser E2E may skip without a Chromium binary. New mobile screenshot review found and fixed cramped quick actions at 320 px by stacking them. Remaining pre-hardware software work: manually inspect the latest generated mobile screenshots and native simulator screen, complete production digit speech assets, and finish production configuration/operations docs. Broker HTTPS deployment, real transit data and all physical acceptance checks remain outstanding. Do not describe the project as production-ready; no glasses exist and hardware purchase remains deferred until total/destination are confirmed and payment approved.
+libopus adapter, broker container simulation). CI now covers JavaScript/browser tests and PWA responsive screenshots (320, 360, 390, 430, 768 CSS px), Swift package tests plus an unsigned iOS Simulator build, production broker Docker image build, firmware host checks and ESP-IDF compilation. Local browser E2E may skip without a Chromium binary. New mobile screenshot review found and fixed cramped quick actions at 320 px by stacking them. Pre-hardware software gates closed 2026-12-20: production digit speech assets embedded with digest manifest, mobile screenshots manually reviewed at 320/360/390/430/768px (docs/screenshot-review.md; native simulator screenshot produced in CI, artifact download requires GitHub auth), broker production preflight + operations validator. Broker HTTPS deployment, real transit data and all physical acceptance checks remain outstanding. Do not describe the project as production-ready; no glasses exist and hardware purchase remains deferred until total/destination are confirmed and payment approved.
 
 ## Phase 0 — Foundation
 

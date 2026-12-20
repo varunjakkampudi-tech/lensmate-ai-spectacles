@@ -1,7 +1,10 @@
 # Digit asset pipeline
 
-Status: synthetic test assets only. No recorded digit speech
-exists yet, and nothing in this pipeline produces it.
+Status: production digit speech assets embedded
+(firmware/main/digit_assets/digit-0.pcm..digit-9.pcm, offline TTS,
+silence-trimmed, loudness-normalised, manifest + SHA-256 verified by
+scripts/build-digit-assets-manifest.mjs --check and digit-assets tests).
+Synthetic test tones remain test-only.
 `scripts/generate-digit-test-assets.mjs` generates deterministic
 sine tones so the digit-asset structure in firmware
 (`lm_digit_assets.h`: manifest validation, SHA-256 checking,
@@ -63,12 +66,13 @@ the manifest shape, every digest, durations, determinism (same
 bytes every run), the production-tree refusal, and the
 production-bundle exclusion.
 
-## Production assets (future, not this pipeline)
+## Production assets
 
-Real digit assets are recorded or produced offline, reviewed for
-intelligibility and volume on hardware, embedded by the build,
-and listed in a manifest the firmware validates (digests
-included) before any playback. The order digits are played in is
-code-equivalent and must never be logged. Until that work is
-done and measured, the pairing prompt refuses and pairing fails
-closed — synthetic tones do not change that.
+Digit speech (zero-nine) was produced offline, trimmed, normalised
+to -16 LUFS, embedded via EMBED_FILES, and listed in
+firmware/main/digit_assets/manifest.json with a SHA-256 per digit;
+firmware validates every digest before arming the player, so
+corrupt/swapped assets fail closed. Durations 364-658ms, peak/RMS
+checked in tests. Remaining bench gate: intelligibility and volume
+on the real glasses speaker. The order digits are played in is
+code-equivalent and must never be logged.

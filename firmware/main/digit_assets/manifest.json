@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "count": 10,
+  "synthetic": false,
+  "production": true,
+  "source": "offline TTS speech, silence-trimmed, loudness-normalised to -16 LUFS",
+  "entries": [
+    {
+      "digit": 0,
+      "file": "digit-0.pcm",
+      "format": "pcm_s16le_16k_mono",
+      "bytes": 14726,
+      "durationMs": 460,
+      "peak": 23045,
+      "rms": 2867,
+      "sha256": "2e76d85bf396dbd91016521d99f3129864ed9f9298e1e43e161f647545b670f7"
+    },
+    {
+      "digit": 1,
+      "file": "digit-1.pcm",
+      "format": "pcm_s16le_16k_mono",
+      "bytes": 17858,
+      "durationMs": 558,
+      "peak": 21896,
+      "rms": 3492,
+      "sha256": "126c6f762b7c379f9a911e78a0cadfa5385f6834bf64ccb5d420182462b46e99"
+    },
+    {
+      "digit": 2,
+      "file": "digit-2.pcm",
+      "format": "pcm_s16le_16k_mono",
+      "bytes": 11636,
+      "durationMs": 364,
+      "peak": 22752,
+      "rms": 3707,
+      "sha256": "42c94acba3be0b6fd532ae0aee1af16ef48232d935a09b3a1fbbbe89e3a0ead8"
+    },
+    {
+      "digit": 3,
+      "file": "digit-3.pcm",
+      "format": "pcm_s16le_16k_mono",
+      "bytes": 13028,
+      "durationMs": 407,
+      "peak": 23072,
+      "rms": 3316,
+      "sha256": "8cee690062e7cc59c6e15fe3eada172bc739b84e829f222eb32fecac9b26b016"
+    },
+    {
+      "digit": 4,
+      "file": "digit-4.pcm",
+      "format": "pcm_s16le_16k_mono",
+      "bytes": 13230,
+      "durationMs": 413,
+      "peak": 23169,
+      "rms": 4036,
+      "sha256": "5f567caf372384992d821fae3c68ac506d2a995fe14bbfb3305494ef6f915db2"
+    },
+    {
+      "digit": 5,
+      "file": "digit-5.pcm",
+      "format": "pcm_s16le_16k_mono",
+      "bytes": 15064,
+      "durationMs": 471,
+      "peak": 23286,
+      "rms": 3573,
+      "sha256": "118860d72e8fb52378a55f635db51ec5942710589bd8e253571f6bb160ed5b05"
+    },
+    {
+      "digit": 6,
+      "file": "digit-6.pcm",
+      "format": "pcm_s16le_16k_mono",
+      "bytes": 21046,
+      "durationMs": 658,
+      "peak": 21519,
+      "rms": 3129,
+      "sha256": "f297f8027264c722fe95e7c23b7372fd0628722a8ca3da868706152597f94f55"
+    },
+    {
+      "digit": 7,
+      "file": "digit-7.pcm",
+      "format": "pcm_s16le_16k_mono",
+      "bytes": 18930,
+      "durationMs": 592,
+      "peak": 21838,
+      "rms": 3159,
+      "sha256": "7005aede1b47bdcefdd846cbac9de623e5ea4597ca2e96c1d71143689da1c7b3"
+    },
+    {
+      "digit": 8,
+      "file": "digit-8.pcm",
+      "format": "pcm_s16le_16k_mono",
+      "bytes": 11804,
+      "durationMs": 369,
+      "peak": 21468,
+      "rms": 2443,
+      "sha256": "2dd8a21a91250ea057596566f7937d66612969878e7b828a7e493abec0d6071d"
+    },
+    {
+      "digit": 9,
+      "file": "digit-9.pcm",
+      "format": "pcm_s16le_16k_mono",
+      "bytes": 18220,
+      "durationMs": 569,
+      "peak": 22478,
+      "rms": 2368,
+      "sha256": "c7f954d6c74434868e2fdd6c9fe4e874236ddf8a5ce3041d7f33454a6813f46d"
+    }
+  ]
+}

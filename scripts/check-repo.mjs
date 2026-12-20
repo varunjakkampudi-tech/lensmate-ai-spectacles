@@ -25,7 +25,7 @@ const secretPatterns = [
   { name: "bearer token literal", pattern: /Bearer [A-Za-z0-9._-]{32,}/ },
 ];
 
-const binaryExtensions = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bin", ".elf"]);
+const binaryExtensions = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bin", ".elf", ".pcm"]);
 const errors = [];
 
 for (const file of tracked) {
