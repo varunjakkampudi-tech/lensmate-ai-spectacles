@@ -63,6 +63,16 @@ if (!infoPlist.includes("<key>UIUserInterfaceStyle</key>")) {
 if (!existsSync(join(root, "mobile/ios/App/Assets.xcassets/LaunchBackground.colorset/Contents.json"))) {
   errors.push("missing LaunchBackground colorset referenced by UILaunchScreen");
 }
+// XcodeGen `info:`/`entitlements:` blocks with only `path:` and no
+// `properties:` regenerate those files from empty properties on every
+// generate, discarding UILaunchScreen and re-introducing letterbox bars.
+const projectYml = readFileSync(join(root, "mobile/ios/project.yml"), "utf8");
+if (/^\s+(info|entitlements):\s*$/m.test(projectYml)) {
+  errors.push("project.yml must not use XcodeGen info:/entitlements: generation (rewrites Info.plist, drops UILaunchScreen)");
+}
+if (!projectYml.includes("INFOPLIST_FILE: App/Info.plist")) {
+  errors.push("project.yml must reference hand-maintained App/Info.plist via INFOPLIST_FILE");
+}
 
 if (errors.length > 0) {
   console.error(`LensMate foundation check failed (${errors.length} problem(s)):`);

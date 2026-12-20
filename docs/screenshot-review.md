@@ -23,9 +23,11 @@ paper background, opaque paper navigation/tab bars, hidden
 scroll-content background, and 32pt bottom clearance. A foundation
 check now guards the launch-screen keys. Black bars then persisted
 in the next CI screenshot (dark row sampled mid-screen): the real
-root cause was project.yml's XcodeGen `info:`/`entitlements:` blocks,
-which rewrite App/Info.plist on every `xcodegen generate` in CI and
-discard UILaunchScreen before the build. Fixed by removing those
+root cause was project.yml's XcodeGen `info:`/`entitlements:` blocks:
+they specified only `path:` with no `properties:`, so XcodeGen
+regenerated App/Info.plist from empty properties on every
+`xcodegen generate` in CI, discarding UILaunchScreen (and every other
+hand-maintained key) before the build. Fixed by removing those
 generation blocks (hand-maintained plist/entitlements referenced via
 INFOPLIST_FILE/CODE_SIGN_ENTITLEMENTS only), guarding against their
 return in the foundation check, asserting UILaunchScreen survives
@@ -38,7 +40,10 @@ home screenshot gate is closed. Remaining: manual inspection of the
 other native screens/accessibility layouts; device/hardware
 integration remains unverified.
 
-CI evidence: run #79 on develop 8c6acb8 green (all five jobs), including
-iOS Simulator build, app launch and iphone-home.png capture/upload.
-CI now also validates the native screenshot is a non-trivial PNG
-(size and dimensions) so a blank capture fails the job.
+CI evidence: run #121 green (all five jobs), including iOS Simulator
+build, app launch and iphone-home.png capture/upload. CI validates the
+native screenshot is a non-trivial PNG (signature, ≥300×600, >10 KB)
+and runs a pixel gate: mean brightness of rows 2/10/40 and
+h−41/h−11/h−3 must each be ≥100, so letterbox black bars at the top
+or bottom fail the job. The run #121 capture passed that gate and was
+pixel-inspected with no dark/black regions.
