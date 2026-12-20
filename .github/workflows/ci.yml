@@ -65,7 +65,7 @@ jobs:
             build
       - name: Capture iOS app launch, all tabs, bottom-scroll and accessibility screens
         run: |
-          DEVICE_ID="$(xcrun simctl list devices available | sed -n 's/.*iPhone[^()]*\(\([^)]*\)\).*/\1/p' | head -1)"
+          DEVICE_ID="$(xcrun simctl list devices available | sed -n 's/.*iPhone[^()]*(\([^)]*\)).*/\1/p' | head -1)"
           test -n "$DEVICE_ID"
           xcrun simctl boot "$DEVICE_ID" || true
           xcrun simctl bootstatus "$DEVICE_ID" -b
@@ -121,18 +121,18 @@ jobs:
           width, height = struct.unpack(">II", header[16:24])
           print(f"Native screenshot: {path} {width}x{height} {size} bytes")
           if width < 300 or height < 600:
-              sys.exit("Native screenshot dimensions too small")
+              sys.exit(f"Native screenshot dimensions too small: {width}x{height}")
           if size < 20000:
-              sys.exit("Native screenshot file too small / likely blank")
-          # Pixel gate: sample the paper background near the top and bottom
-          # edges. A black band there means content is not reaching the
-          # screen edges (the pre-redesign failure mode), even when the
-          # PNG itself is large and valid.
+              sys.exit(f"Native screenshot is trivial or blank: {size} bytes")
+          # Decode the PNG and sample the background near the top and
+          # bottom edges: if the app fills the screen, the sampled
+          # pixels must be the light paper background, not black bands
+          # (the earlier top/bottom black-band defect).
           data = open(path, "rb").read()
           bit_depth, color_type = data[24], data[25]
           channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(color_type)
           if bit_depth != 8 or channels is None:
-              sys.exit(f"Unsupported PNG format: depth={bit_depth} color={color_type}")
+              sys.exit(f"Unsupported PNG format: depth={bit_depth} type={color_type}")
           idat = b""
           offset = 8
           while offset < len(data):
