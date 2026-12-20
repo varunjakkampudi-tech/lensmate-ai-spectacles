@@ -117,7 +117,7 @@ struct Screen<Content: View>: View {
     /// Type so accessibility sizes keep the same breathing room.
     @ScaledMetric(relativeTo: .body) private var bottomClearance: CGFloat = 88
 
-    private static let bottomAnchor = "lensmate-screen-bottom"
+    private static var bottomAnchor: String { "lensmate-screen-bottom" }
 
     /// CI screenshot support: `--lensmate-scroll=bottom` opens the
     /// screen scrolled to its end so end-of-scroll clearance above
