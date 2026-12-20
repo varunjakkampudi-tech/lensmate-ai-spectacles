@@ -34,22 +34,34 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mobile-viewport-screenshots
-          path: artifacts/mobile-visual
-          if-no-files-found: ignore
+          name: lensmate-mobile-visual-${{ github.sha }}
+          path: artifacts/mobile-visual/
+          if-no-files-found: warn
           retention-days: 14
 
-  ios:
-    name: iOS simulator build
-    runs-on: macos-26
+  native-ios:
+    name: Native iOS package and app build
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Show Xcode version
-        run: xcodebuild -version
+      - name: Select Xcode
+        run: |
+          ls /Applications | grep '^Xcode' || true
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || true
+          xcodebuild -version
+          swift --version
+      - name: Run Swift package tests
+        run: swift test --package-path mobile/ios
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: |
+          cd mobile/ios
+          xcodegen generate
+          test -d LensMate.xcodeproj
       - name: Build iOS app for simulator
         run: |
-          set -euo pipefail
           xcodebuild \
             -project mobile/ios/LensMate.xcodeproj \
             -scheme LensMate \
@@ -57,91 +69,236 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             build
-      - name: Capture native iOS screenshots
+      - name: Capture iOS app launch, all tabs, bottom-scroll and accessibility screens
         run: |
           set -euo pipefail
           APP="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/LensMate.app"
-          BUNDLE_ID="com.lensmate.app"
-          UDID=$(xcrun simctl list devices available | grep -Eo '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' | head -1)
-          echo "Simulator UDID: $UDID"
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl install "$UDID" "$APP"
-          mkdir -p screenshots/ios
-          # Deterministic native screenshots: five tabs, largest Dynamic Type
-          # home, and bottom-scroll home/settings at normal and largest type.
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --lensmate-tab=home
-          sleep 2
-          xcrun simctl io "$UDID" screenshot screenshots/ios/home.png
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --lensmate-tab=ask
-          sleep 2
-          xcrun simctl io "$UDID" screenshot screenshots/ios/ask.png
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --lensmate-tab=memories
-          sleep 2
-          xcrun simctl io "$UDID" screenshot screenshots/ios/memories.png
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --lensmate-tab=device
-          sleep 2
-          xcrun simctl io "$UDID" screenshot screenshots/ios/device.png
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --lensmate-tab=settings
-          sleep 2
-          xcrun simctl io "$UDID" screenshot screenshots/ios/settings.png
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --lensmate-tab=home --lensmate-scroll=bottom
-          sleep 2
-          xcrun simctl io "$UDID" screenshot screenshots/ios/home-bottom.png
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --lensmate-tab=settings --lensmate-scroll=bottom
-          sleep 2
-          xcrun simctl io "$UDID" screenshot screenshots/ios/settings-bottom.png
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-          xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --lensmate-tab=home
-          sleep 2
-          xcrun simctl io "$UDID" screenshot screenshots/ios/home-accessibility.png
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --lensmate-tab=home --lensmate-scroll=bottom
-          sleep 2
-          xcrun simctl io "$UDID" screenshot screenshots/ios/home-accessibility-bottom.png
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --lensmate-tab=settings --lensmate-scroll=bottom
-          sleep 2
-          xcrun simctl io "$UDID" screenshot screenshots/ios/settings-accessibility-bottom.png
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-          xcrun simctl ui "$UDID" content_size large
-          ls -1 screenshots/ios
-          actual=$(ls -1 screenshots/ios | tr '\n' ' ' | sed 's/ $//')
-          expected="ask.png device.png home-accessibility-bottom.png home-accessibility.png home-bottom.png home.png memories.png settings-accessibility-bottom.png settings-bottom.png settings.png"
-          if [ "$actual" != "$expected" ]; then
-            echo "::error::Unexpected native screenshot set: $actual"
-            exit 1
-          fi
-          for name in home ask memories device settings home-bottom settings-bottom home-accessibility home-accessibility-bottom settings-accessibility-bottom; do
-            file="screenshots/ios/$name.png"
-            test -s "$file"
-            width=$(sips -g pixelWidth "$file" | awk '/pixelWidth/ {print $2}')
-            height=$(sips -g pixelHeight "$file" | awk '/pixelHeight/ {print $2}')
-            echo "$name.png ${width}x${height}"
-            if [ "$width" -lt 300 ] || [ "$height" -lt 600 ]; then
-              echo "::error::$name.png is too small: ${width}x${height}"
-              exit 1
-            fi
+          test -d "$APP"
+          DEVICE_ID="$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -n 's/.*iPhone[^()]*\(\([^)]*\)\).*/\1/p')"
+          echo "Simulator: $DEVICE_ID"
+          test -n "$DEVICE_ID"
+          xcrun simctl boot "$DEVICE_ID" || true
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          xcrun simctl install "$DEVICE_ID" "$APP"
+          mkdir -p artifacts/ios-simulator
+          xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-home.png
+          for tab in ask memories device settings; do
+            xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
+            xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=$tab
+            sleep 5
+            xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-$tab.png
           done
-          for pair in "home.png home-bottom.png" "settings.png settings-bottom.png" "home-accessibility.png home-accessibility-bottom.png" "settings-bottom.png settings-accessibility-bottom.png"; do
-            set -- $pair
-            if cmp -s "screenshots/ios/$1" "screenshots/ios/$2"; then
-              echo "::error::$2 is identical to $1; the capture did not change as expected"
-              exit 1
-            fi
+          xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
+          xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=home --lensmate-dynamic-type=accessibility
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-home-accessibility.png
+          xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
+          xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=home --lensmate-scroll=bottom
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-home-bottom.png
+          xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
+          xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=settings --lensmate-scroll=bottom
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-settings-bottom.png
+          xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
+          xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=home --lensmate-dynamic-type=accessibility --lensmate-scroll=bottom
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-home-accessibility-bottom.png
+          xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
+          xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=settings --lensmate-dynamic-type=accessibility --lensmate-scroll=bottom
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-settings-accessibility-bottom.png
+          ls -l artifacts/ios-simulator
+          test "$(ls artifacts/ios-simulator | sort | tr '\n' ' ' | sed 's/ $//')" = "iphone-ask.png iphone-device.png iphone-home-accessibility-bottom.png iphone-home-accessibility.png iphone-home-bottom.png iphone-home.png iphone-memories.png iphone-settings-accessibility-bottom.png iphone-settings-bottom.png iphone-settings.png"
+          test "$(ls artifacts/ios-simulator/*.png | wc -l | tr -d ' ')" = "10"
+          test "$(shasum -a 256 artifacts/ios-simulator/*.png | awk '{print $1}' | sort -u | wc -l | tr -d ' ')" = "10"
+      - name: Verify iOS screenshots contain rendered app UI
+        run: |
+          for png in artifacts/ios-simulator/*.png; do
+            python3 - "$png" <<'PY'
+          import os
+          import struct
+          import sys
+          import zlib
+          path = sys.argv[1]
+          with open(path, "rb") as f:
+              data = f.read()
+          if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
+              sys.exit(f"{path} is not a PNG")
+          width, height = struct.unpack(">II", data[16:24])
+          print(path, width, height, os.path.getsize(path))
+          if width < 300 or height < 600 or os.path.getsize(path) < 20000:
+              sys.exit(f"{path} screenshot looks blank or too small")
+          pos = 8
+          idat = b""
+          bit_depth = color_type = None
+          while pos + 12 <= len(data):
+              length = struct.unpack(">I", data[pos:pos + 4])[0]
+              kind = data[pos + 4:pos + 8]
+              chunk = data[pos + 8:pos + 8 + length]
+              if kind == b"IHDR":
+                  bit_depth, color_type = chunk[8], chunk[9]
+              elif kind == b"IDAT":
+                  idat += chunk
+              elif kind == b"IEND":
+                  break
+              pos += length + 12
+          if bit_depth != 8 or color_type not in (2, 6):
+              sys.exit(f"{path} unexpected PNG format depth={bit_depth} color={color_type}")
+          channels = 4 if color_type == 6 else 3
+          raw = zlib.decompress(idat)
+          stride = width * channels
+          if len(raw) < height * (stride + 1):
+              sys.exit(f"{path} truncated PNG pixel data")
+          def unfilter(row, prev):
+              kind = raw[row * (stride + 1)]
+              line = bytearray(raw[row * (stride + 1) + 1:(row + 1) * (stride + 1)])
+              for i in range(stride):
+                  left = line[i - channels] if i >= channels else 0
+                  up = prev[i] if prev else 0
+                  up_left = prev[i - channels] if prev and i >= channels else 0
+                  if kind == 1:
+                      line[i] = (line[i] + left) & 0xff
+                  elif kind == 2:
+                      line[i] = (line[i] + up) & 0xff
+                  elif kind == 3:
+                      line[i] = (line[i] + (left + up) // 2) & 0xff
+                  elif kind == 4:
+                      p = left + up - up_left
+                      pa, pb, pc = abs(p - left), abs(p - up), abs(p - up_left)
+                      pred = left if pa <= pb and pa <= pc else up if pb <= pc else up_left
+                      line[i] = (line[i] + pred) & 0xff
+              return line
+          target_rows = {8, 64, height // 2, height - 64}
+          samples = [(width // 4, 8), (3 * width // 4, 8),
+                     (width // 4, 64), (3 * width // 4, 64),
+                     (width // 2, height // 2),
+                     (width // 4, height - 64), (3 * width // 4, height - 64)]
+          found = {}
+          prev = None
+          for row in range(height):
+              line = unfilter(row, prev)
+              prev = line
+              if row in target_rows:
+                  for x, y in samples:
+                      if y == row:
+                          found[(x, y)] = tuple(line[x * channels:x * channels + 3])
+          if len(found) != len(samples):
+              sys.exit(f"{path} could not sample screenshot pixels")
+          print(path, "sampled", found)
+          values = [channel for rgb in found.values() for channel in rgb]
+          if max(values) - min(values) < 40:
+              sys.exit(f"{path} sampled pixels look blank or uniform")
+          PY
           done
-      - name: Upload native iOS screenshots
+      - name: Upload iOS simulator screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-native-screenshots
-          path: screenshots/ios
+          name: lensmate-ios-simulator-${{ github.sha }}
+          path: artifacts/ios-simulator/
+          if-no-files-found: warn
+          retention-days: 14
+
+  broker:
+    name: Broker container
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build broker image
+        run: docker build -t lensmate-broker-ci broker
+      - name: Verify broker image runs as non-root
+        run: |
+          test "$(docker inspect --format '{{.Config.User}}' lensmate-broker-ci)" = "node"
+          docker run --rm --entrypoint sh lensmate-broker-ci -c 'test "$(id -u)" != "0"'
+      - name: Smoke test broker health endpoint
+        run: |
+          docker run -d --name lensmate-broker-ci -p 8787:8787 \
+            -e LENSMATE_BROKER_TOKEN=ci-only-token \
+            -e PORT=8787 \
+            lensmate-broker-ci
+          for attempt in $(seq 1 20); do
+            if curl -fsS -H 'Authorization: Bearer ci-only-token' http://127.0.0.1:8787/health; then
+              echo
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs lensmate-broker-ci
+          exit 1
+
+  firmware:
+    name: Firmware host tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run firmware host tests
+        run: |
+          cmake -S firmware -B build/firmware
+          cmake --build build/firmware
+          ctest --test-dir build/firmware --output-on-failure
+      - name: Run ESP-IDF skeleton check
+        run: |
+          test -f firmware/esp-idf/CMakeLists.txt
+          test -f firmware/esp-idf/main/CMakeLists.txt
+          test -f firmware/esp-idf/main/main.c
+          grep -q "app_main" firmware/esp-idf/main/main.c
+          grep -q "lensmate_ble_service_init" firmware/esp-idf/main/main.c
+          grep -q "lensmate_power_init" firmware/esp-idf/main/main.c
+
+  android:
+    name: Native Android build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Run Android unit tests and assemble debug APK
+        working-directory: mobile/android
+        run: gradle --no-daemon testDebugUnitTest assembleDebug
+      - name: Verify Android debug APK exists
+        run: |
+          ls -lh mobile/android/app/build/outputs/apk/debug/
+          test -f mobile/android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload Android debug APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lensmate-android-debug-apk-${{ github.sha }}
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: ignore
           retention-days: 14
+
+  firmware-idf:
+    name: ESP-IDF firmware build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ESP-IDF firmware
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5
+          target: esp32s3
+          path: firmware/esp-idf
+      - name: Upload ESP-IDF build outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lensmate-firmware-idf-${{ github.sha }}
+          path: |
+            firmware/esp-idf/build/lensmate_firmware.bin
+            firmware/esp-idf/build/lensmate_firmware.elf
+            firmware/esp-idf/build/bootloader/bootloader.bin
+            firmware/esp-idf/build/partition_table/partition-table.bin
+          if-no-files-found: error
