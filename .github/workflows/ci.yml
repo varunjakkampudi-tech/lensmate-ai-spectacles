@@ -65,18 +65,19 @@ jobs:
             build
       - name: Capture iOS app launch and screens
         run: |
-          DEVICE_ID="$(xcrun simctl list devices available | sed -n 's/.*iPhone[^()]*(\([^)]*\)).*/\1/p' | head -n 1)"
+          DEVICE_ID="$(xcrun simctl list devices available | sed -n 's/.*iPhone[^()]*(\([^)]*\)).*/\1/p' | head -1)"
           test -n "$DEVICE_ID"
           xcrun simctl boot "$DEVICE_ID" || true
           xcrun simctl bootstatus "$DEVICE_ID" -b
           xcrun simctl install "$DEVICE_ID" mobile/ios/build/Build/Products/Debug-iphonesimulator/LensMate.app
           xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion
+          sleep 5
           mkdir -p artifacts/ios-simulator
           xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-home.png
       - name: Validate native iOS screenshot
         run: |
           python3 - <<'PY'
-          import os, struct, sys
+          import os, struct, sys, zlib
           path = "artifacts/ios-simulator/iphone-home.png"
           if not os.path.isfile(path):
               sys.exit(f"Native screenshot missing: {path}")
@@ -91,6 +92,64 @@ jobs:
               sys.exit(f"Native screenshot dimensions too small: {width}x{height}")
           if size < 20000:
               sys.exit(f"Native screenshot is trivial or blank: {size} bytes")
+          # Pixel gate: the paper background must reach the top and bottom
+          # edges. Black bands there mean the launch-screen configuration
+          # did not reach the compiled app (letterboxed window), which the
+          # header/size checks above cannot see.
+          data = open(path, "rb").read()
+          bit_depth, color_type = data[24], data[25]
+          channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(color_type)
+          if bit_depth != 8 or channels is None:
+              sys.exit(f"Unsupported PNG format: depth={bit_depth} type={color_type}")
+          idat = b""
+          offset = 8
+          while offset < len(data):
+              length = struct.unpack(">I", data[offset:offset + 4])[0]
+              if data[offset + 4:offset + 8] == b"IDAT":
+                  idat += data[offset + 8:offset + 8 + length]
+              offset += 12 + length
+          raw = zlib.decompress(idat)
+          stride = width * channels
+          wanted = {8, 64, height - 65, height - 9}
+          rows = {}
+          prev = bytearray(stride)
+          pos = 0
+          for y in range(height):
+              filt = raw[pos]
+              pos += 1
+              row = bytearray(raw[pos:pos + stride])
+              pos += stride
+              for i in range(stride):
+                  left = row[i - channels] if i >= channels else 0
+                  up = prev[i]
+                  up_left = prev[i - channels] if i >= channels else 0
+                  if filt == 1:
+                      row[i] = (row[i] + left) & 0xFF
+                  elif filt == 2:
+                      row[i] = (row[i] + up) & 0xFF
+                  elif filt == 3:
+                      row[i] = (row[i] + (left + up) // 2) & 0xFF
+                  elif filt == 4:
+                      p = left + up - up_left
+                      pa, pb, pc = abs(p - left), abs(p - up), abs(p - up_left)
+                      pred = left if pa <= pb and pa <= pc else up if pb <= pc else up_left
+                      row[i] = (row[i] + pred) & 0xFF
+              if y in wanted:
+                  rows[y] = bytes(row)
+              prev = row
+          def pixel(x, y):
+              i = x * channels
+              return tuple(rows[y][i:i + 3])
+          samples = [(width // 4, 8), (3 * width // 4, 8),
+                     (width // 4, 64), (3 * width // 4, 64),
+                     (width // 4, height - 65), (3 * width // 4, height - 65),
+                     (width // 4, height - 9), (3 * width // 4, height - 9)]
+          for x, y in samples:
+              print(f"pixel ({x},{y}) = {pixel(x, y)}")
+          dark = [(x, y, pixel(x, y)) for x, y in samples if sum(pixel(x, y)) < 480]
+          if dark:
+              sys.exit(f"Black/dark bands at screenshot edges: {dark}")
+          print("Pixel gate passed: paper background reaches top and bottom edges")
           PY
       - name: Upload iOS Simulator screenshot
         if: always()
