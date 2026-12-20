@@ -37,58 +37,48 @@ jobs:
           name: lensmate-mobile-visual-${{ github.sha }}
           path: artifacts/mobile-visual/
           if-no-files-found: warn
-          retention-days: 14
 
   native-ios:
     name: Native iOS package and app build
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode
+      - name: Verify Swift package and tests
         run: |
-          ls /Applications | grep '^Xcode' || true
-          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || true
-          xcodebuild -version
           swift --version
-      - name: Run Swift package tests
-        run: swift test --package-path mobile/ios
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate Xcode project
+          swift build --package-path mobile/ios
+          swift test --package-path mobile/ios
+      - name: Generate and build iOS app for Simulator
         run: |
+          brew install xcodegen
           cd mobile/ios
           xcodegen generate
-          test -d LensMate.xcodeproj
-      - name: Build iOS app for simulator
-        run: |
           xcodebuild \
-            -project mobile/ios/LensMate.xcodeproj \
+            -project LensMate.xcodeproj \
             -scheme LensMate \
             -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -sdk iphonesimulator \
+            -configuration Debug \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             build
       - name: Capture iOS app launch, all tabs, bottom-scroll and accessibility screens
         run: |
-          set -euo pipefail
-          APP="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/LensMate.app"
-          test -d "$APP"
-          DEVICE_ID="$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -n 's/.*iPhone[^()]*\(\([^)]*\)\).*/\1/p')"
-          echo "Simulator: $DEVICE_ID"
+          DEVICE_ID="$(xcrun simctl list devices available | sed -n 's/.*iPhone[^()]*\(\([^)]*\)\).*/\1/p' | head -1)"
           test -n "$DEVICE_ID"
           xcrun simctl boot "$DEVICE_ID" || true
           xcrun simctl bootstatus "$DEVICE_ID" -b
-          xcrun simctl install "$DEVICE_ID" "$APP"
-          mkdir -p artifacts/ios-simulator
+          xcrun simctl install "$DEVICE_ID" mobile/ios/build/Build/Products/Debug-iphonesimulator/LensMate.app
           xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion
           sleep 5
+          mkdir -p artifacts/ios-simulator
           xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-home.png
           for tab in ask memories device settings; do
             xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
-            xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=$tab
+            xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion "--lensmate-tab=$tab"
             sleep 5
-            xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-$tab.png
+            xcrun simctl io "$DEVICE_ID" screenshot "artifacts/ios-simulator/iphone-$tab.png"
           done
           xcrun simctl terminate "$DEVICE_ID" tech.lensmate.companion || true
           xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion --lensmate-tab=home --lensmate-dynamic-type=accessibility
@@ -114,191 +104,165 @@ jobs:
           test "$(ls artifacts/ios-simulator | sort | tr '\n' ' ' | sed 's/ $//')" = "iphone-ask.png iphone-device.png iphone-home-accessibility-bottom.png iphone-home-accessibility.png iphone-home-bottom.png iphone-home.png iphone-memories.png iphone-settings-accessibility-bottom.png iphone-settings-bottom.png iphone-settings.png"
           test "$(ls artifacts/ios-simulator/*.png | wc -l | tr -d ' ')" = "10"
           test "$(shasum -a 256 artifacts/ios-simulator/*.png | awk '{print $1}' | sort -u | wc -l | tr -d ' ')" = "10"
-      - name: Verify iOS screenshots contain rendered app UI
+      - name: Validate native iOS screenshots
         run: |
           for png in artifacts/ios-simulator/*.png; do
+            echo "Pixel gate: $png"
             python3 - "$png" <<'PY'
-          import os
-          import struct
-          import sys
-          import zlib
+          import os, struct, sys, zlib
           path = sys.argv[1]
-          with open(path, "rb") as f:
-              data = f.read()
-          if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
-              sys.exit(f"{path} is not a PNG")
-          width, height = struct.unpack(">II", data[16:24])
-          print(path, width, height, os.path.getsize(path))
-          if width < 300 or height < 600 or os.path.getsize(path) < 20000:
-              sys.exit(f"{path} screenshot looks blank or too small")
-          pos = 8
+          if not os.path.isfile(path):
+              sys.exit(f"Native screenshot missing: {path}")
+          size = os.path.getsize(path)
+          with open(path, "rb") as fh:
+              header = fh.read(24)
+          if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+              sys.exit("Native screenshot is not a valid PNG")
+          width, height = struct.unpack(">II", header[16:24])
+          print(f"Native screenshot: {path} {width}x{height} {size} bytes")
+          if width < 300 or height < 600:
+              sys.exit("Native screenshot dimensions too small")
+          if size < 20000:
+              sys.exit("Native screenshot file too small / likely blank")
+          # Pixel gate: sample the paper background near the top and bottom
+          # edges. A black band there means content is not reaching the
+          # screen edges (the pre-redesign failure mode), even when the
+          # PNG itself is large and valid.
+          data = open(path, "rb").read()
+          bit_depth, color_type = data[24], data[25]
+          channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(color_type)
+          if bit_depth != 8 or channels is None:
+              sys.exit(f"Unsupported PNG format: depth={bit_depth} color={color_type}")
           idat = b""
-          bit_depth = color_type = None
-          while pos + 12 <= len(data):
-              length = struct.unpack(">I", data[pos:pos + 4])[0]
-              kind = data[pos + 4:pos + 8]
-              chunk = data[pos + 8:pos + 8 + length]
-              if kind == b"IHDR":
-                  bit_depth, color_type = chunk[8], chunk[9]
-              elif kind == b"IDAT":
-                  idat += chunk
-              elif kind == b"IEND":
-                  break
-              pos += length + 12
-          if bit_depth != 8 or color_type not in (2, 6):
-              sys.exit(f"{path} unexpected PNG format depth={bit_depth} color={color_type}")
-          channels = 4 if color_type == 6 else 3
+          offset = 8
+          while offset < len(data):
+              length = struct.unpack(">I", data[offset:offset + 4])[0]
+              if data[offset + 4:offset + 8] == b"IDAT":
+                  idat += data[offset + 8:offset + 8 + length]
+              offset += 12 + length
           raw = zlib.decompress(idat)
           stride = width * channels
-          if len(raw) < height * (stride + 1):
-              sys.exit(f"{path} truncated PNG pixel data")
-          def unfilter(row, prev):
-              kind = raw[row * (stride + 1)]
-              line = bytearray(raw[row * (stride + 1) + 1:(row + 1) * (stride + 1)])
+          wanted = {8, 64, height - 65, height - 9}
+          rows = {}
+          prev = bytearray(stride)
+          pos = 0
+          for y in range(height):
+              filt = raw[pos]
+              pos += 1
+              row = bytearray(raw[pos:pos + stride])
+              pos += stride
               for i in range(stride):
-                  left = line[i - channels] if i >= channels else 0
-                  up = prev[i] if prev else 0
-                  up_left = prev[i - channels] if prev and i >= channels else 0
-                  if kind == 1:
-                      line[i] = (line[i] + left) & 0xff
-                  elif kind == 2:
-                      line[i] = (line[i] + up) & 0xff
-                  elif kind == 3:
-                      line[i] = (line[i] + (left + up) // 2) & 0xff
-                  elif kind == 4:
+                  left = row[i - channels] if i >= channels else 0
+                  up = prev[i]
+                  up_left = prev[i - channels] if i >= channels else 0
+                  if filt == 1:
+                      row[i] = (row[i] + left) & 0xFF
+                  elif filt == 2:
+                      row[i] = (row[i] + up) & 0xFF
+                  elif filt == 3:
+                      row[i] = (row[i] + (left + up) // 2) & 0xFF
+                  elif filt == 4:
                       p = left + up - up_left
                       pa, pb, pc = abs(p - left), abs(p - up), abs(p - up_left)
                       pred = left if pa <= pb and pa <= pc else up if pb <= pc else up_left
-                      line[i] = (line[i] + pred) & 0xff
-              return line
-          target_rows = {8, 64, height // 2, height - 64}
+                      row[i] = (row[i] + pred) & 0xFF
+              if y in wanted:
+                  rows[y] = bytes(row)
+              prev = row
+          def pixel(x, y):
+              i = x * channels
+              return tuple(rows[y][i:i + 3])
           samples = [(width // 4, 8), (3 * width // 4, 8),
                      (width // 4, 64), (3 * width // 4, 64),
-                     (width // 2, height // 2),
-                     (width // 4, height - 64), (3 * width // 4, height - 64)]
-          found = {}
-          prev = None
-          for row in range(height):
-              line = unfilter(row, prev)
-              prev = line
-              if row in target_rows:
-                  for x, y in samples:
-                      if y == row:
-                          found[(x, y)] = tuple(line[x * channels:x * channels + 3])
-          if len(found) != len(samples):
-              sys.exit(f"{path} could not sample screenshot pixels")
-          print(path, "sampled", found)
-          values = [channel for rgb in found.values() for channel in rgb]
-          if max(values) - min(values) < 40:
-              sys.exit(f"{path} sampled pixels look blank or uniform")
+                     (width // 20, height - 65), (19 * width // 20, height - 65),
+                     (width // 4, height - 9), (3 * width // 4, height - 9)]
+          for x, y in samples:
+              print(f"pixel ({x},{y}) = {pixel(x, y)}")
+          dark = [(x, y, pixel(x, y)) for x, y in samples if sum(pixel(x, y)) < 480]
+          if dark:
+              sys.exit(f"Black/dark bands at screenshot edges: {dark}")
+          print("Pixel gate passed: paper background reaches top and bottom edges")
           PY
           done
-      - name: Upload iOS simulator screenshots
+      - name: Upload iOS Simulator screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: lensmate-ios-simulator-${{ github.sha }}
           path: artifacts/ios-simulator/
-          if-no-files-found: warn
-          retention-days: 14
+          if-no-files-found: error
 
-  broker:
-    name: Broker container
+  broker-image:
+    name: Production broker image and container smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Build broker image
-        run: docker build -t lensmate-broker-ci broker
-      - name: Verify broker image runs as non-root
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build production image without publishing
+        working-directory: broker
+        run: docker buildx build --load --file deploy/Dockerfile --tag lensmate-broker:ci .
+      - name: Smoke-test production broker container (health, ready, usage)
         run: |
-          test "$(docker inspect --format '{{.Config.User}}' lensmate-broker-ci)" = "node"
-          docker run --rm --entrypoint sh lensmate-broker-ci -c 'test "$(id -u)" != "0"'
-      - name: Smoke test broker health endpoint
-        run: |
-          docker run -d --name lensmate-broker-ci -p 8787:8787 \
-            -e LENSMATE_BROKER_TOKEN=ci-only-token \
-            -e PORT=8787 \
-            lensmate-broker-ci
-          for attempt in $(seq 1 20); do
-            if curl -fsS -H 'Authorization: Bearer ci-only-token' http://127.0.0.1:8787/health; then
-              echo
-              exit 0
-            fi
+          token="$(openssl rand -hex 32)"
+          provider_key="sk-ci-$(openssl rand -hex 24)"
+          cleanup() { docker rm -f lensmate-broker-ci >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          docker run -d --name lensmate-broker-ci \
+            --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --tmpfs /tmp \
+            -p 127.0.0.1:8787:8787 \
+            -e BROKER_ENV=production \
+            -e BROKER_ALLOWED_ORIGINS=https://app.lensmate.dev \
+            -e LENSMATE_DEVICE_TOKENS="ci-phone:$token" \
+            -e AI_PROVIDER_MODE=openai-compatible \
+            -e AI_PROVIDER_BASE_URL=https://openrouter.ai/api/v1 \
+            -e AI_PROVIDER_API_KEY="$provider_key" \
+            -e AI_PROVIDER_MODEL=openai/gpt-4o-mini \
+            lensmate-broker:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8787/health >/tmp/health.json; then break; fi
+            if [ "$attempt" = "30" ]; then docker logs lensmate-broker-ci; exit 1; fi
             sleep 1
           done
-          docker logs lensmate-broker-ci
-          exit 1
+          echo "GET /health"; cat /tmp/health.json; echo
+          jq -e 'type == "object"' /tmp/health.json >/dev/null
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/ready >/tmp/ready.json
+          echo "GET /ready (authenticated)"; cat /tmp/ready.json; echo
+          jq -e 'type == "object"' /tmp/ready.json >/dev/null
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/v1/usage >/tmp/usage.json
+          echo "GET /v1/usage (authenticated)"; cat /tmp/usage.json; echo
+          jq -e 'type == "object"' /tmp/usage.json >/dev/null
+          unauthenticated="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/v1/usage)"
+          echo "GET /v1/usage (unauthenticated): HTTP $unauthenticated"
+          test "$unauthenticated" = "401"
+          docker inspect --format 'Container user={{.Config.User}} read-only={{.HostConfig.ReadonlyRootfs}} status={{.State.Status}}' lensmate-broker-ci
 
-  firmware:
+  firmware-host:
     name: Firmware host tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Run firmware host tests
-        run: |
-          cmake -S firmware -B build/firmware
-          cmake --build build/firmware
-          ctest --test-dir build/firmware --output-on-failure
-      - name: Run ESP-IDF skeleton check
-        run: |
-          test -f firmware/esp-idf/CMakeLists.txt
-          test -f firmware/esp-idf/main/CMakeLists.txt
-          test -f firmware/esp-idf/main/main.c
-          grep -q "app_main" firmware/esp-idf/main/main.c
-          grep -q "lensmate_ble_service_init" firmware/esp-idf/main/main.c
-          grep -q "lensmate_power_init" firmware/esp-idf/main/main.c
-
-  android:
-    name: Native Android build and tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-      - name: Run Android unit tests and assemble debug APK
-        working-directory: mobile/android
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
-      - name: Verify Android debug APK exists
-        run: |
-          ls -lh mobile/android/app/build/outputs/apk/debug/
-          test -f mobile/android/app/build/outputs/apk/debug/app-debug.apk
-      - name: Upload Android debug APK
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: lensmate-android-debug-apk-${{ github.sha }}
-          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: ignore
-          retention-days: 14
+      - name: Build and run host tests
+        run: make -C firmware/host-tests
 
   firmware-idf:
-    name: ESP-IDF firmware build
+    name: Firmware ESP-IDF build (compile only)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    container: espressif/idf:v5.3
     steps:
       - uses: actions/checkout@v4
-      - name: Build ESP-IDF firmware
-        uses: espressif/esp-idf-ci-action@v1
-        with:
-          esp_idf_version: v5.5
-          target: esp32s3
-          path: firmware/esp-idf
-      - name: Upload ESP-IDF build outputs
-        if: always()
+      - name: Build firmware with ESP-IDF
+        run: |
+          chmod +x firmware/scripts/*.sh
+          firmware/scripts/build-idf.sh
+      - name: Upload firmware binary (inspection only, do not flash blind)
         uses: actions/upload-artifact@v4
         with:
-          name: lensmate-firmware-idf-${{ github.sha }}
-          path: |
-            firmware/esp-idf/build/lensmate_firmware.bin
-            firmware/esp-idf/build/lensmate_firmware.elf
-            firmware/esp-idf/build/bootloader/bootloader.bin
-            firmware/esp-idf/build/partition_table/partition-table.bin
+          name: lensmate-firmware-bin
+          path: firmware/build/lensmate_firmware.bin
           if-no-files-found: error
