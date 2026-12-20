@@ -1,7 +1,7 @@
 # Audio pipeline
 
 Status: **design + pure logic only. No audio hardware has been purchased, nothing here has run on a
-microphone, amplifier, or speaker, and the ESP-IDF paths are compile-unverified.** Every number below
+microphone, amplifier, or speaker, and ESP-IDF paths compile in CI; nothing has run on audio hardware.** Every number below
 is either arithmetic (labelled, and host-tested where it lives in code), a datasheet value (cited), or
 a provisional choice with the bench measurement that can overturn it. Do not quote any of it as a
 measured result.

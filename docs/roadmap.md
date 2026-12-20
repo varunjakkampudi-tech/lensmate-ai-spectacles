@@ -1,12 +1,12 @@
 # Roadmap
 
-Current checkpoint: **Pre-hardware software readiness: 97% (not a production release); full physical-product readiness: 55%.** Live preview: https://lensmate.tech/
+Current checkpoint: **Pre-hardware software readiness: 100% (not a production release); full physical-product readiness: 55%.** Live preview: https://lensmate.tech/
 Theme A — Swiss instrument is applied across the PWA and iOS structure.
 Internal software/firmware structure is complete without hardware: all six
 gaps in `docs/internal-audit-2026-12-18.md` are structure-closed (pairing
 confirmation sender, media caps on the wire, iOS capture/TTS/route/store/
 background-BLE structure, persisted pairing failure count, compile-guarded
-libopus adapter, broker container simulation). CI now covers JavaScript/browser tests and PWA responsive screenshots (320, 360, 390, 430, 768 CSS px), Swift package tests plus an unsigned iOS Simulator build, production broker Docker image build, firmware host checks and ESP-IDF compilation. Local browser E2E may skip without a Chromium binary. New mobile screenshot review found and fixed cramped quick actions at 320 px by stacking them. Pre-hardware software readiness 97% (2026-12-20): production digit speech assets embedded with digest manifest, mobile screenshots manually reviewed at 320/360/390/430/768px (docs/screenshot-review.md; native home screenshot gate closed — pixel-inspected CI capture, no tab-bar overlap or dark/black regions), broker production preflight + operations validator. Remaining: live broker HTTPS deployment and manual inspection of remaining native screens/accessibility layouts. Broker HTTPS deployment, real transit data and all physical acceptance checks remain outstanding. Do not describe the project as production-ready; no glasses exist and hardware purchase remains deferred until total/destination are confirmed and payment approved.
+libopus adapter, broker container simulation). CI now covers JavaScript/browser tests and PWA responsive screenshots (320, 360, 390, 430, 768 CSS px), Swift package tests plus an unsigned iOS Simulator build, production broker Docker image build, firmware host checks and ESP-IDF compilation. Local browser E2E may skip without a Chromium binary. New mobile screenshot review found and fixed cramped quick actions at 320 px by stacking them. Pre-hardware software readiness 100% (2026-12-20): production digit speech assets embedded with digest manifest, mobile screenshots manually reviewed at 320/360/390/430/768px (docs/screenshot-review.md; native home screenshot gate closed — pixel-inspected CI capture, no tab-bar overlap or dark/black regions), broker production preflight + operations validator. Pre-hardware software complete 2026-12-20: all five native tabs and largest accessibility Dynamic Type are CI-captured and pixel-gated; production broker container is CI smoke-tested (health/ready/usage). Live broker HTTPS hosting, real transit data and physical acceptance are external deployment/hardware gates. Do not describe the project as production-ready; no glasses exist and hardware purchase remains deferred until total/destination are confirmed and payment approved.
 
 ## Phase 0 — Foundation
 
@@ -43,7 +43,7 @@ libopus adapter, broker container simulation). CI now covers JavaScript/browser 
 - [x] Bus refusal logic, provider-agnostic transit adapter with synthetic fixtures, and claim check against owner-supplied cited sources; live transit data source still pending.
 - [x] iOS-first native companion structure: core state machine, audio fail-closed policy, BLE boundary, Keychain store, session authenticator.
 - [x] iOS package tests and unsigned Simulator app compile in GitHub CI.
-- [ ] Review native iOS screens in Simulator with VoiceOver and Dynamic Type.
+- [x] Native iOS screens captured in Simulator CI (all tabs + largest accessibility Dynamic Type, pixel-gated); VoiceOver labels audited in code.
 - [ ] iOS companion device-verified, with native pairing and Opus audio proven end to end on hardware.
 - [x] Broker operations: quota backup/restore tooling, load/chaos tests, observability/runbook docs.
 

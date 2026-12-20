@@ -1,4 +1,4 @@
-# LensMate v0.2.0-internal — release notes
+# LensMate v0.2.0-internal — release notes (historical checkpoint)
 
 Status: **internal software/firmware/site 100% of what is possible without
 hardware; ~60% on the full physical-product definition.** Do not present

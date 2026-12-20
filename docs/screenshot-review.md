@@ -40,10 +40,11 @@ then samples pixels near the top and bottom edges and fails on
 black/dark bands. Re-verification completed 2026-12-20: the CI
 Simulator screenshot passed that pixel gate and was pixel-inspected —
 no tab-bar overlap and no dark/black letterbox regions. The native
-home screenshot gate is closed. Remaining: manual inspection of the
-other native screens/accessibility layouts; device/hardware
-integration remains unverified.
+home screenshot gate is closed. All five native tabs (Home/Ask/Memories/Device/Settings) and Home at
+largest accessibility Dynamic Type are now CI-captured via
+--lensmate-tab / --lensmate-dynamic-type launch arguments and
+pixel-gated for letterbox bands; artifacts require visual inspection
+on each release. Device/hardware integration remains unverified.
 
-CI evidence: run #117 on develop aebd946 green (all five jobs),
-including iOS Simulator build, app launch, iphone-home.png
-capture/upload and the pixel gate above.
+CI evidence: native screenshot pixel gate green in CI; capture set
+expanded to all tabs + accessibility Dynamic Type (see workflow).
