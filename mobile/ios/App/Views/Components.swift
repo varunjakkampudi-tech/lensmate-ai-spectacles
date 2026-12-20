@@ -131,8 +131,10 @@ struct Screen<Content: View>: View {
             .background(AppTheme.paper.ignoresSafeArea())
             .appPage()
             .navigationTitle(title)
-            .toolbarBackground(AppTheme.paper, for: .navigationBar)
+            #if os(iOS)
+          .toolbarBackground(AppTheme.paper, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+          #endif
         }
     }
 }
