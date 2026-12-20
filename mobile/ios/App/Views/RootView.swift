@@ -7,7 +7,29 @@ struct RootView: View {
     @ObservedObject var ask: AskViewModel
     @ObservedObject var memories: MemoriesViewModel
     @ObservedObject var settings: SettingsViewModel
-    @State private var selectedTab = 0
+    @State private var selectedTab = RootView.initialTab
+
+    /// CI screenshot support: `--lensmate-tab=ask|memories|device|settings`
+    /// opens that tab on launch so every native screen is captured and
+    /// pixel-gated in CI, not only Home. Unknown/absent = Home.
+    private static var initialTab: Int {
+        for arg in ProcessInfo.processInfo.arguments where arg.hasPrefix("--lensmate-tab=") {
+            switch String(arg.dropFirst("--lensmate-tab=".count)) {
+            case "ask": return 1
+            case "memories": return 2
+            case "device": return 3
+            case "settings": return 4
+            default: return 0
+            }
+        }
+        return 0
+    }
+
+    /// CI accessibility capture: `--lensmate-dynamic-type=accessibility`
+    /// renders at the largest accessibility Dynamic Type size.
+    private static var forceAccessibilityType: Bool {
+        ProcessInfo.processInfo.arguments.contains("--lensmate-dynamic-type=accessibility")
+    }
 
     var body: some View {
         ZStack {
@@ -41,5 +63,19 @@ struct RootView: View {
         }
         // Theme A is a light paper theme in both system appearances.
         .preferredColorScheme(.light)
+        .modifier(AccessibilityTypeOverride(enabled: RootView.forceAccessibilityType))
+    }
+}
+
+/// Forces the largest accessibility Dynamic Type size only for CI
+/// captures; normal launches keep the user's system setting untouched.
+private struct AccessibilityTypeOverride: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled {
+            content.dynamicTypeSize(.accessibility5)
+        } else {
+            content
+        }
     }
 }
