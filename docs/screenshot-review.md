@@ -11,9 +11,10 @@ as the lensmate-mobile-visual artifact.
 Native iOS: CI builds unsigned Simulator app, launches it and uploads
 iphone-home.png (lensmate-ios-simulator artifact). The native home
 screenshot was pixel-inspected 2026-12-20: it showed the last home
-section running under the bottom tab bar and a dark gap behind the
-tab bar. Fixed: opaque paper tab-bar background, paper window
-background, and 32pt scroll-content bottom clearance on every screen.
+section running under the bottom tab bar and dark regions above and
+below the paper screen. Fixed in code: full-window paper background
+behind the tab view, light appearance, opaque paper navigation/tab
+bars, hidden scroll-content background, and 32pt bottom clearance.
 Re-verification is the next CI Simulator screenshot; device/hardware
 integration remains unverified.
 
