@@ -73,13 +73,32 @@ jobs:
           xcrun simctl launch "$DEVICE_ID" tech.lensmate.companion
           mkdir -p artifacts/ios-simulator
           xcrun simctl io "$DEVICE_ID" screenshot artifacts/ios-simulator/iphone-home.png
+      - name: Validate native iOS screenshot
+        run: |
+          python3 - <<'PY'
+          import os, struct, sys
+          path = "artifacts/ios-simulator/iphone-home.png"
+          if not os.path.isfile(path):
+              sys.exit(f"Native screenshot missing: {path}")
+          size = os.path.getsize(path)
+          with open(path, "rb") as fh:
+              header = fh.read(24)
+          if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+              sys.exit("Native screenshot is not a valid PNG")
+          width, height = struct.unpack(">II", header[16:24])
+          print(f"Native screenshot: {path} {width}x{height} {size} bytes")
+          if width < 300 or height < 600:
+              sys.exit(f"Native screenshot dimensions too small: {width}x{height}")
+          if size < 20000:
+              sys.exit(f"Native screenshot is trivial or blank: {size} bytes")
+          PY
       - name: Upload iOS Simulator screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: lensmate-ios-simulator-${{ github.sha }}
           path: artifacts/ios-simulator/
-          if-no-files-found: warn
+          if-no-files-found: error
 
   broker-image:
     name: Production broker image build
