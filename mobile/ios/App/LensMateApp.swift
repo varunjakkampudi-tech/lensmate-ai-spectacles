@@ -1,5 +1,6 @@
 import LensMateCore
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
 
 /// LensMate companion app entry point (iOS 17+, SwiftUI lifecycle).
@@ -39,9 +40,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
+#endif
 @main
 struct LensMateApp: App {
-    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+#if canImport(UIKit)
+  @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+  #endif
     @StateObject private var app: AppModel
     @StateObject private var ask: AskViewModel
     @StateObject private var memories: MemoriesViewModel
