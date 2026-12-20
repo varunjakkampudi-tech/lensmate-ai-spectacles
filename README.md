@@ -5,13 +5,15 @@
 ![Deployment readiness](https://img.shields.io/badge/deployment%20readiness-55%25%20physical-orange)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
-Wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something matters, say “remember this” and ask for the photo or note later.
+LensMate is being built so you can wear the glasses, ask about what you are looking at, and hear the answer privately in your ear. If something matters, say “remember this” and ask for the photo or note later.
+
+> **Current state: pre-hardware prototype.** The software foundation is complete and CI-verified, but no physical spectacles have been built or tested yet. In the live companion preview, the glasses link, battery, microphone mute and private-audio route are simulated. Private spoken answers, the physical power-cutting microphone mute and live glasses audio routing are therefore design requirements and software behaviours, not yet proven on real glasses.
 
 ![LensMate architecture](docs/assets/architecture.svg)
 
-## What LensMate does
+## What LensMate is designed to do
 
-1. Ask about what you see and hear a private spoken answer.
+1. Ask about what you see and, once the physical glasses and private audio route are validated, hear a private spoken answer through the glasses.
 2. Read a sign or explain a page.
 3. Take high-quality photos on command (short video is a bench-phase goal; no video encoder is verified yet).
 4. Say “remember this” to save a photo or note, then recall it later.
@@ -22,7 +24,9 @@ LensMate does not claim to detect lying, identify people, or record always-on. T
 
 ![LensMate ask flow](docs/assets/ask-flow.svg)
 
-## Architecture
+## Target architecture
+
+The diagrams below show the intended end-to-end design. The phone-to-broker and glasses-to-phone paths are implemented and tested in software/simulation; the broker is not yet deployed to a live HTTPS host, and the physical glasses link and private audio route are not yet device-proven.
 
 ```mermaid
 flowchart LR
@@ -48,10 +52,12 @@ flowchart TD
 
 ## Privacy and safety rules
 
+These are non-negotiable product requirements. Software and simulation enforce the fail-closed behaviour where they can; physical mute and live private-audio behaviour still require hardware acceptance testing.
+
 - Deliberate capture only; no always-on or background recording.
 - No capture light.
-- Physical microphone mute that cuts microphone power.
-- Private glasses audio only. Disconnect stops speech or switches to text, never the phone speaker.
+- A physical microphone mute that cuts microphone power is required in the hardware design; it is not built or continuity-tested yet.
+- Private glasses audio only. In software/simulation, disconnect stops speech or switches to text and never falls back to the phone speaker; live routing through real glasses remains to be proven.
 - Encrypted phone storage for saved photos, videos, and notes.
 - Cloud copies are resized and re-encoded, stripping camera metadata.
 - No face recognition, person identification, voice identification, or lie-detection claims.
