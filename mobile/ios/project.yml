@@ -35,6 +35,23 @@ targets:
         product: LensMateAudio
     info:
       path: App/Info.plist
+      properties:
+        CFBundleDisplayName: LensMate
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Light
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIBackgroundModes:
+          - bluetooth-central
+          - bluetooth-peripheral
+        NSBluetoothAlwaysUsageDescription: LensMate uses Bluetooth to pair with and connect to your LensMate spectacles.
+        NSCameraUsageDescription: LensMate uses the camera only when you choose to capture or scan visual information.
+        NSMicrophoneUsageDescription: LensMate uses the microphone for voice commands and spoken responses.
+        NSSpeechRecognitionUsageDescription: LensMate uses speech recognition to understand voice commands.
     entitlements:
       path: App/LensMate.entitlements
     settings:
