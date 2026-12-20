@@ -21,9 +21,22 @@ native resolution, UIUserInterfaceStyle Light, and an app-delegate
 window background/tint in paper/accent, on top of the full-window
 paper background, opaque paper navigation/tab bars, hidden
 scroll-content background, and 32pt bottom clearance. A foundation
-check now guards the launch-screen keys. Re-verification is pending:
-the next CI Simulator screenshot must be pixel-inspected before this
-is called fixed; device/hardware integration remains unverified.
+check now guards the launch-screen keys. Black bars then persisted
+in the next CI screenshot (dark row sampled mid-screen): the real
+root cause was project.yml's XcodeGen `info:`/`entitlements:` blocks,
+which rewrite App/Info.plist on every `xcodegen generate` in CI and
+discard UILaunchScreen before the build. Fixed by removing those
+generation blocks (hand-maintained plist/entitlements referenced via
+INFOPLIST_FILE/CODE_SIGN_ENTITLEMENTS only), guarding against their
+return in the foundation check, asserting UILaunchScreen survives
+generation and exists in the built app, logging the simulator
+device, and failing CI if the screenshot's top/bottom rows are dark
+(letterbox bars). Re-verification completed 2026-12-20: the CI Simulator
+screenshot passed the top/bottom row check and was pixel-inspected —
+no tab-bar overlap and no dark/black letterbox regions. The native
+home screenshot gate is closed. Remaining: manual inspection of the
+other native screens/accessibility layouts; device/hardware
+integration remains unverified.
 
 CI evidence: run #79 on develop 8c6acb8 green (all five jobs), including
 iOS Simulator build, app launch and iphone-home.png capture/upload.
