@@ -54,9 +54,81 @@ test(
           }
         })();`,
       });
-      await browser.navigate(`${server.origin}/`);
+      // Deep link via the short #ask alias: it must canonicalise to
+      // #askSection, show no route error, and mark Ask active in the
+      // bottom nav (the only aria-current item).
+      await browser.navigate(`${server.origin}/#ask`);
       await waitFor("document.getElementById('statusText').textContent.includes('Pair')", {
         label: "app init",
+      });
+      await waitFor("location.hash === '#askSection'", { label: "#ask canonicalised" });
+      const askRoute = await evaluate(`(() => {
+        const nav = [...document.querySelectorAll(".bottom-nav a")].map((a) => ({
+          href: a.getAttribute("href"),
+          current: a.getAttribute("aria-current"),
+        }));
+        const askRect = document.getElementById("askSection").getBoundingClientRect();
+        return {
+          hash: location.hash,
+          routeErrorHidden: document.getElementById("routeError").hidden,
+          nav,
+          askTop: askRect.top,
+          viewportHeight: window.innerHeight,
+        };
+      })()`);
+      assert.equal(askRoute.hash, "#askSection", "#ask alias canonicalises in the URL");
+      assert.equal(askRoute.routeErrorHidden, true, "#ask is a valid route, no route error");
+      assert.deepEqual(
+        askRoute.nav.filter((item) => item.current === "page").map((item) => item.href),
+        ["#askSection"],
+        "bottom nav marks only Ask active for #ask",
+      );
+      assert.ok(
+        askRoute.askTop >= -1 && askRoute.askTop < askRoute.viewportHeight,
+        `Ask section is scrolled into view for #ask (top ${askRoute.askTop})`,
+      );
+      // Every section's natural short name is a valid deep link too:
+      // it canonicalises, shows no route error, and (for sections in
+      // the bottom nav) marks only that section active.
+      const aliasCases = [
+        ["home", "#main", "#main"],
+        ["memories", "#memorySection", "#memorySection"],
+        ["glasses", "#deviceSection", "#deviceSection"],
+        ["settings", "#deviceSection", "#deviceSection"],
+        ["more", "#moreSection", null],
+        ["bus", "#busSection", null],
+        ["claim", "#claimSection", null],
+        ["broker", "#brokerSection", null],
+        ["diagnostics", "#diagnosticsSection", null],
+      ];
+      for (const [alias, canonical, navHref] of aliasCases) {
+        await evaluate(`location.hash = ${JSON.stringify(alias)}`);
+        await waitFor(`location.hash === ${JSON.stringify(canonical)}`, {
+          label: `#${alias} canonicalised`,
+        });
+        const route = await evaluate(`(() => ({
+          routeErrorHidden: document.getElementById("routeError").hidden,
+          current: [...document.querySelectorAll(".bottom-nav a")]
+            .filter((a) => a.getAttribute("aria-current") === "page")
+            .map((a) => a.getAttribute("href")),
+        }))()`);
+        assert.equal(route.routeErrorHidden, true, `#${alias} is a valid route, no route error`);
+        // Sections outside the bottom nav (More tools) leave nav state
+        // to scroll position; nav sections must mark only themselves.
+        if (navHref) {
+          assert.deepEqual(route.current, [navHref], `bottom nav state for #${alias}`);
+        }
+      }
+      await evaluate("location.hash = 'main'");
+      await waitFor(
+        "document.querySelector('.bottom-nav a[href=\"#main\"]').getAttribute('aria-current') === 'page'",
+        { label: "bottom nav back to Home" },
+      );
+      // Anchor navigation moves the sequential-focus starting point;
+      // reload clean so the keyboard checks below start from the top.
+      await browser.navigate(`${server.origin}/`);
+      await waitFor("document.getElementById('statusText').textContent.includes('Pair')", {
+        label: "app init after alias check",
       });
 
       // --- landmarks, labels, live regions (DOM level) ---

@@ -185,7 +185,7 @@ test("no real audio, no capture light feature, no personal names in UI copy", ()
 test("service worker deletes only its own caches and runtime-caches shell only", () => {
   assert.match(sw, /key\.startsWith\("lensmate-prototype-"\)/);
   assert.match(sw, /ASSETS\.includes\(relative\)/);
-  assert.match(sw, /CACHE_VERSION = "v12"/, "shipped shell changes bump the cache version");
+  assert.match(sw, /CACHE_VERSION = "v15"/, "shipped shell changes bump the cache version");
 });
 
 test("app guards: photo race, one broker request, fail-closed aborts, consent consumed", () => {
@@ -205,6 +205,15 @@ test("no dead controls: capture is a button, nav state syncs, loader cannot stra
   assert.match(html, /<button class="action-tile" id="captureButton" type="button"/, "Capture tile is keyboard-focusable");
   assert.doesNotMatch(html, /capture="environment"/, "photo picker must allow choosing, not camera-only");
   assert.match(appJs, /captureButton.*photoInput.*\.click\(\)/s, "Capture opens the photo picker");
+  assert.match(appJs, /ask: "askSection"/, "#ask alias maps to the canonical Ask section");
+  for (const [alias, canonical] of Object.entries({
+    home: "main", memories: "memorySection", glasses: "deviceSection",
+    settings: "deviceSection", more: "moreSection", bus: "busSection",
+    claim: "claimSection", broker: "brokerSection", diagnostics: "diagnosticsSection",
+  })) {
+    assert.match(appJs, new RegExp(`${alias}: "${canonical}"`), `#${alias} alias maps to #${canonical}`);
+  }
+  assert.match(appJs, /history\.replaceState\(null, "", `#\$\{hash\}`\)/, "#ask canonicalises to #askSection without a history entry");
   assert.match(appJs, /syncBottomNav/, "bottom-nav aria-current follows navigation/scroll");
   assert.match(appJs, /IntersectionObserver/, "bottom-nav aria-current follows scroll position");
   assert.match(appJs, /finally \{[\s\S]*appLoader/, "loader removed even if memory load fails");
@@ -212,4 +221,13 @@ test("no dead controls: capture is a button, nav state syncs, loader cannot stra
   for (const id of ["updateButton", "installButton", "exportLogButton", "clearLogButton", "healthButton", "lockButton"]) {
     assert.match(appJs, new RegExp(id), `#${id} has a handler`);
   }
+});
+
+test("share metadata: canonical, Open Graph and Twitter point at the live domain", () => {
+  assert.match(html, /<link rel="canonical" href="https:\/\/lensmate\.tech\/" \/>/);
+  assert.match(html, /property="og:url" content="https:\/\/lensmate\.tech\/" /);
+  assert.match(html, /property="og:image" content="https:\/\/lensmate\.tech\/icons\/icon-512\.png" /);
+  assert.match(html, /name="twitter:card" content="summary" /);
+  assert.match(html, /name="twitter:image" content="https:\/\/lensmate\.tech\/icons\/icon-512\.png" /);
+  assert.doesNotMatch(html, /mocked/i, "user-facing copy does not say answers are mocked");
 });
