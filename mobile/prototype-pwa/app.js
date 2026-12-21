@@ -1256,7 +1256,7 @@ function renderRouteState() {
   const target = hash && document.getElementById(hash);
   const more = target && target.closest && target.closest("details.more");
   if (more) { more.open = true; target.scrollIntoView({ block: "start" }); }
-  else if (canonical && target) target.scrollIntoView({ block: "start" });
+  else if (canonical && target) target.scrollIntoView({ block: "start", behavior: "instant" });
   $("routeError").hidden = !hash || Boolean(target);
   syncBottomNav(hash ? `#${hash}` : "#main");
 }
