@@ -1220,28 +1220,66 @@ window.addEventListener("offline", () => {
   renderOnlineState();
   log("system", "Browser is offline; broker asks will fail, memories still work");
 });
+// Short shared/deep-link aliases canonicalise to the real section id:
+// #ask is the natural link people share, #askSection is the section.
+// Every section gets its natural short name so no shared link lands on
+// the route error.
+const ROUTE_ALIASES = {
+  home: "main",
+  ask: "askSection",
+  memory: "memorySection",
+  memories: "memorySection",
+  device: "deviceSection",
+  glasses: "deviceSection",
+  settings: "deviceSection",
+  more: "moreSection",
+  bus: "busSection",
+  claim: "claimSection",
+  broker: "brokerSection",
+  diagnostics: "diagnosticsSection",
+};
+// After a route navigation the nav state belongs to the route, not to
+// whichever section the scroll observer happens to report while the
+// programmatic scroll settles. Scroll tracking resumes after the guard.
+let routeNavGuardUntil = 0;
 function renderRouteState() {
-  const hash = location.hash.slice(1);
+  routeNavGuardUntil = Date.now() + 1200;
+  let hash = location.hash.slice(1);
+  const canonical = ROUTE_ALIASES[hash];
+  if (canonical) {
+    hash = canonical;
+    // Canonicalise in place: no extra history entry for the alias, and
+    // replaceState fires no hashchange, so scroll explicitly below.
+    history.replaceState(null, "", `#${hash}`);
+  }
   // Secondary tools live collapsed in More; a deep link into one opens it.
   const target = hash && document.getElementById(hash);
   const more = target && target.closest && target.closest("details.more");
   if (more) { more.open = true; target.scrollIntoView({ block: "start" }); }
-  $("routeError").hidden = !hash || Boolean(document.getElementById(hash));
+  else if (canonical && target) target.scrollIntoView({ block: "start", behavior: "instant" });
+  $("routeError").hidden = !hash || Boolean(target);
   syncBottomNav(hash ? `#${hash}` : "#main");
 }
 // The bottom nav must say where the user actually is: sync aria-current
 // from the hash on navigation and from scroll position while browsing.
 function syncBottomNav(href) {
+  const canonicalHref = ROUTE_ALIASES[href.slice(1)] ? `#${ROUTE_ALIASES[href.slice(1)]}` : href;
   document.querySelectorAll(".bottom-nav a").forEach((link) => {
-    if (link.getAttribute("href") === href) link.setAttribute("aria-current", "page");
+    if (link.getAttribute("href") === canonicalHref) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
 }
 window.addEventListener("hashchange", renderRouteState);
-if ("IntersectionObserver" in window) {
+// Start scroll tracking only after the initial route has rendered:
+// an observer created at module load reports the pre-scroll position
+// first and would override the deep link's nav state (e.g. marking
+// Home active for a #ask link).
+function startNavObserver() {
+  if (!("IntersectionObserver" in window)) return;
   const navTargets = { homeSection: "#main", askSection: "#askSection", memorySection: "#memorySection", deviceSection: "#deviceSection" };
   const observer = new IntersectionObserver(
     (entries) => {
+      if (Date.now() < routeNavGuardUntil) return;
       for (const entry of entries) if (entry.isIntersecting) syncBottomNav(navTargets[entry.target.id]);
     },
     { rootMargin: "-40% 0px -55% 0px" },
@@ -1268,6 +1306,7 @@ async function init() {
   registerServiceWorker();
   renderOnlineState();
   renderRouteState();
+  startNavObserver();
   try {
     await refreshMemories();
   } finally {
