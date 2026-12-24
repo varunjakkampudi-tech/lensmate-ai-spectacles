@@ -38,7 +38,8 @@ import {
   searchMemories,
   validateMemoryDraft,
 } from "./memory.mjs";
-import { askBroker, BrokerError, checkBrokerHealth, checkClaimBroker, validateBrokerSettings, validateBrokerUrl } from "./broker.mjs";
+import { askBroker, BrokerError, checkBrokerHealth, checkClaimBroker, startVoiceSessionBroker, validateBrokerSettings, validateBrokerUrl } from "./broker.mjs";
+import { connectVoiceCall, createVoiceCallState, voiceCallBlockReason, voiceCallTransition } from "./voice-call.mjs";
 import { ASK_PRESETS, evaluateBusCheck, formatClaimAnswer, parseSources, sourceLinesToSources, validateBusInputs, validateClaimInputs } from "./flows.mjs";
 import { APP_VERSION, appendLog, buildDiagnosticsExport } from "./diagnostics.mjs";
 
@@ -63,6 +64,10 @@ let photoSelection = 0; // guards async photo prep against out-of-order completi
 let pairingTimer = null;
 let playbackTimer = null;
 let deferredInstall = null;
+let voiceCall = createVoiceCallState();
+let voiceConnection = null;
+let voiceCallTimer = null;
+let voiceCallGeneration = 0; // invalidates in-flight starts after end/mute/disconnect
 
 // ---------------------------------------------------------------- utilities
 
@@ -319,6 +324,7 @@ function dispatchDevice(event, statusMessage) {
     (event.type === "SET_PRIVATE_AUDIO" && !event.connected) ||
     (event.type === "SET_MUTED" && event.muted);
   if (withdrawsAsk && askAbort) askAbort.abort();
+  if (withdrawsAsk) endVoiceCall("Voice call ended: mute, disconnect, or private-audio loss.");
   setState(statusMessage ? { ...next, status: statusMessage } : next);
 }
 
@@ -632,6 +638,120 @@ $("cancelAskButton").addEventListener("click", () => {
   askAbort?.abort();
   log("ask", "Ask cancelled by user");
 });
+
+// ---------------------------------------------------------------- voice call
+// Deliberate start only. Mock broker sessions exercise the full flow with
+// no microphone and no spending; real sessions connect WebRTC with the
+// ephemeral secret and keep remote audio silent in this prototype because
+// the private route is simulated (never the phone speaker).
+function renderVoiceCall() {
+  const live = voiceCall.status === "live";
+  const busy = live || voiceCall.status === "connecting";
+  $("startVoiceCallButton").hidden = busy;
+  $("endVoiceCallButton").hidden = !busy;
+  $("interruptVoiceCallButton").hidden = !live;
+  $("sharePhotoVoiceCallButton").hidden = !live;
+  $("voiceCallStatus").textContent =
+    voiceCall.status === "live"
+      ? `Voice call live${voiceCall.photoShared ? " · photo shared" : ""}. Talk naturally; Interrupt stops the current answer.`
+      : voiceCall.status === "connecting"
+        ? "Connecting voice call…"
+        : voiceCall.lastError || "Voice call idle.";
+}
+
+function endVoiceCall(reason = "Voice call ended.") {
+  voiceCallGeneration += 1;
+  if (voiceCallTimer) { clearTimeout(voiceCallTimer); voiceCallTimer = null; }
+  if (voiceConnection) { voiceConnection.close(); voiceConnection = null; }
+  if (voiceCall.status === "live" || voiceCall.status === "connecting") {
+    voiceCall = voiceCallTransition(voiceCall, { type: "END", reason });
+    log("voice", reason);
+  }
+  $("voiceConsent").checked = false; // consent is per call
+  renderVoiceCall();
+}
+
+$("startVoiceCallButton").addEventListener("click", async () => {
+  const blocked = voiceCallBlockReason({
+    consent: $("voiceConsent").checked,
+    microphoneMuted: state.device.microphoneMuted,
+    privateAudioVerified: state.device.privateAudioConnected,
+    paired: state.device.link === "paired",
+  });
+  if (blocked) {
+    showErrors([{ message: blocked }]);
+    voiceCall = { ...voiceCall, lastError: blocked };
+    renderVoiceCall();
+    return;
+  }
+  const { url, token } = brokerSettingsFromUi();
+  const { errors } = validateBrokerSettings({ url, token });
+  if (showBrokerErrors(errors)) return;
+  voiceCall = voiceCallTransition(voiceCall, { type: "START" });
+  const generation = ++voiceCallGeneration;
+  const superseded = () => generation !== voiceCallGeneration;
+  renderVoiceCall();
+  try {
+    const session = await startVoiceSessionBroker({
+      url,
+      token,
+      consentToVoiceCall: true,
+      privateAudioVerified: true,
+      microphoneMuted: false,
+    });
+    if (superseded()) return; // muted/disconnected/ended while minting
+    if (session.providerMode !== "mock") {
+      const connection = await connectVoiceCall({
+        clientSecret: session.clientSecret,
+        onEvent: () => {},
+        onClose: () => { if (!superseded()) endVoiceCall("Voice call ended: connection lost."); },
+      });
+      if (superseded()) { connection.close(); return; }
+      voiceConnection = connection;
+    }
+    voiceCall = voiceCallTransition(voiceCall, { type: "LIVE", maxSessionSeconds: session.maxSessionSeconds });
+    voiceCallTimer = setTimeout(
+      () => endVoiceCall("Voice call ended at the session limit."),
+      session.maxSessionSeconds * 1000,
+    );
+    log("voice", `Voice call live (${session.providerMode}, cap ${session.maxSessionSeconds}s)`);
+  } catch (error) {
+    if (superseded()) return;
+    voiceCall = voiceCallTransition(voiceCall, {
+      type: "ERROR",
+      message: error instanceof BrokerError ? error.message : "Voice call could not start.",
+    });
+    $("voiceConsent").checked = false;
+    log("voice", "Voice call failed to start");
+  }
+  renderVoiceCall();
+});
+
+$("endVoiceCallButton").addEventListener("click", () => endVoiceCall());
+$("interruptVoiceCallButton").addEventListener("click", () => {
+  if (!voiceConnection) { log("voice", "Interrupt noted (mock call, nothing sent)"); return; }
+  voiceConnection.interrupt();
+  log("voice", "Voice call interrupted by owner");
+});
+$("sharePhotoVoiceCallButton").addEventListener("click", () => {
+  if (!cloudPhotoDataUrl) {
+    showErrors([{ message: "Choose a photo first; only the resized copy can be shared in a voice call." }]);
+    return;
+  }
+  if (!voiceConnection) {
+    showErrors([{ message: "Photo sharing needs a live voice connection; mock calls send nothing." }]);
+    return;
+  }
+  try {
+    voiceConnection.sharePhoto(cloudPhotoDataUrl);
+    voiceCall = voiceCallTransition(voiceCall, { type: "PHOTO_SHARED" });
+    log("voice", "Photo shared in voice call by owner tap");
+  } catch (error) {
+    showErrors([{ message: error.message }]);
+  }
+  renderVoiceCall();
+});
+
 $("cancelClaimButton").addEventListener("click", () => {
   askAbort?.abort();
   log("ask", "Claim check cancelled by user");

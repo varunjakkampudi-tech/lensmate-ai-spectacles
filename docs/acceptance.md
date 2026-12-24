@@ -15,6 +15,7 @@ failures for each run. Keep captures, recordings, credentials, and identifying d
 | Bus check      | Confirm only when visible route, location, and current route data agree. Refuse on stale or conflicting data.                                       | Pending  |
 | Claim review   | With consent, check one claim against cited reliable sources. Separate uncertainty from contradiction. Never infer intent.                           | Pending  |
 | Battery/heat   | Record mixed ask/capture battery use, standby drain, charging time, heat, throttling, and shutdown behavior.                                         | Pending  |
+| Voice call     | Deliberate start only (no wake word/ambient listening); natural multi-turn talk; speaking or short press interrupts mid-answer; optional one deliberate photo context; physical mute, disconnect, private-audio loss, provider loss, session cap and deliberate end each stop mic and audio immediately with no phone-speaker fallback; nothing recorded/saved without explicit save. Measure latency, echo at glasses mic/speaker distance, BLE full-duplex throughput and per-minute cost. | Pending  |
 | Wearability    | Record mass, fit, pressure points, heat, controls and mute over extended wear, targeting eight hours.                                 | Pending  |
 
 Simulator, phone-camera, and bench-module checks do not pass these physical-spectacles checks.

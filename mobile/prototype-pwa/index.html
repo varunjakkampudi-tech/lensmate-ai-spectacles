@@ -205,6 +205,30 @@
             </div>
             <button id="saveAnswerButton" type="button">Remember this answer</button>
           </div>
+          <div id="voiceCallBox" class="answer">
+            <h3>Talk</h3>
+            <p class="note">
+              Start a voice conversation and talk naturally, including interrupting mid-answer.
+              The call starts only when you tap Start, ends when you tap End, and stops at once
+              if the microphone is muted, the glasses disconnect, or private audio is lost.
+              It never uses the phone speaker. In this prototype the glasses route is simulated,
+              so call audio stays silent here; a photo is shared only if you tap Share photo.
+            </p>
+            <label class="switch-row">
+              <span>
+                <strong>Stream my voice to the AI for this call</strong>
+                <small id="voiceConsentHint">Consent is per call and switches off when the call ends. Nothing is recorded or saved by default.</small>
+              </span>
+              <input id="voiceConsent" type="checkbox" aria-label="Stream my voice to the AI for this call" aria-describedby="voiceConsentHint" />
+            </label>
+            <p id="voiceCallStatus" class="note" aria-live="polite">Voice call idle.</p>
+            <div class="button-row">
+              <button id="startVoiceCallButton" class="primary-inline" type="button">Start voice call</button>
+              <button id="interruptVoiceCallButton" type="button" hidden>Interrupt</button>
+              <button id="sharePhotoVoiceCallButton" type="button" hidden>Share photo</button>
+              <button id="endVoiceCallButton" type="button" hidden>End call</button>
+            </div>
+          </div>
         </section>
 
         <section class="card" id="memorySection" aria-labelledby="memoryHeading">

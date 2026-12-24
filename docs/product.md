@@ -21,7 +21,11 @@ speaker, and controls. The phone handles AI requests and encrypted storage.
    export, or delete it later.
 5. **Is that my bus?** Answer only when the visible route, location, and current route data agree. Refuse to
    confirm when data is stale, missing, or conflicting.
-6. **Check a claim.** With consent, compare something heard with reliable cited sources. Separate uncertainty
+6. **Talk.** Start a voice conversation deliberately and talk naturally, including
+   interrupting mid-answer, like a mobile voice-agent call. Optionally share one deliberate
+   photo into the conversation. End deliberately; mute, disconnect, or private-audio loss
+   ends the call at once. See [`voice-call.md`](voice-call.md).
+7. **Check a claim.** With consent, compare something heard with reliable cited sources. Separate uncertainty
    from contradiction. Never claim lie detection or infer intent.
 
 ## Privacy and safety
@@ -40,7 +44,7 @@ speaker, and controls. The phone handles AI requests and encrypted storage.
 ## Out of scope
 
 - Display or augmented reality.
-- Calls, messages, social posting, music controls, shopping, payments, or autonomous actions.
+- Phone calls to people, messages, social posting, music controls, shopping, payments, or autonomous actions.
 - Ambient conversation listening, live translation, live captions, navigation, or continuous scene tracking.
 - Person recognition or people reminders.
 - Wake-word listening as a Version 1 requirement.

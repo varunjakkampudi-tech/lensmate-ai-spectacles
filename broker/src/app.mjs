@@ -13,6 +13,7 @@ import { authenticate } from "./auth.mjs";
 import { QuotaStore } from "./quota.mjs";
 import { askProvider, checkClaimProvider, mockAnswer, mockClaimAnswer, ProviderError } from "./provider.mjs";
 import { validateAsk, validateClaimCheck } from "./validate.mjs";
+import { mintVoiceSession, validateVoiceSessionRequest, VoiceError } from "./voice.mjs";
 
 const ROUTES = {
   "/health": ["GET"],
@@ -20,6 +21,7 @@ const ROUTES = {
   "/v1/ask": ["POST"],
   "/v1/claim-check": ["POST"],
   "/v1/usage": ["GET"],
+  "/v1/voice/session": ["POST"],
 };
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
@@ -154,6 +156,7 @@ async function handleRequest(req, res, ctx) {
       service: "lensmate-broker",
       providerMode: config.providerMode,
       modelConfigured: Boolean(config.providerModel),
+      voiceConfigured: config.voiceMode !== "disabled",
     });
   }
 
@@ -168,6 +171,7 @@ async function handleRequest(req, res, ctx) {
   logFields.tokenId = auth.tokenId;
 
   if (pathname === "/ready") return handleReady(res, ctx);
+  if (pathname === "/v1/voice/session") return handleVoiceSession(req, res, ctx, auth, logFields);
   if (pathname === "/v1/usage") return sendJson(res, 200, ctx.quotaStore.usageFor(auth.tokenId));
   return handleProviderRequest(req, res, ctx, auth, logFields, pathname);
 }
@@ -179,6 +183,10 @@ function handleReady(res, { config, quotaStore }) {
     providerConfigured:
       config.providerMode === "mock" ||
       Boolean(config.providerApiKey && config.providerModel && config.allowedModels.includes(config.providerModel)),
+    voiceConfigured:
+      config.voiceMode === "disabled" ||
+      config.voiceMode === "mock" ||
+      Boolean(config.voiceApiKey && config.voiceAllowedModels.includes(config.voiceModel)),
     // Deliberately no live provider ping: it would spend quota/money and
     // couple readiness to provider uptime. Provider failures surface as
     // mapped errors on /v1/ask instead.
@@ -272,6 +280,60 @@ async function handleProviderRequest(req, res, ctx, auth, logFields, pathname) {
       return sendJson(res, error.clientStatus, { error: error.clientError });
     }
     return sendJson(res, 502, { error: "provider_unavailable" });
+  }
+}
+
+// Voice call: mint a short-lived ephemeral secret only. Audio flows
+// phone <-> provider over WebRTC and never passes through the broker.
+// Quota is reserved for the whole capped session before minting and
+// settled at the estimate, because the broker cannot observe call usage;
+// the estimate must stay conservative (see docs/voice-call.md).
+async function handleVoiceSession(req, res, ctx, auth, logFields) {
+  const { config, fetchImpl, quotaStore } = ctx;
+  if (config.voiceMode === "disabled") {
+    return sendJson(res, 503, { error: "voice_not_configured" });
+  }
+  const contentType = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") {
+    return sendJson(res, 415, { error: "unsupported_media_type" });
+  }
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 16 * 1024));
+  } catch (error) {
+    if (error.code === "request_too_large") return sendJson(res, 413, { error: "request_too_large" });
+    return sendJson(res, 400, { error: "invalid_json" });
+  }
+  const validated = validateVoiceSessionRequest(body);
+  if (validated.error) return sendJson(res, 400, { error: validated.error });
+
+  const estimatedCostUsd = config.voiceMode === "mock" ? 0 : config.voiceEstimatedCostUsd;
+  const reservation = quotaStore.reserve(auth.tokenId, estimatedCostUsd);
+  if (!reservation.ok) {
+    if (reservation.error === "quota_store_unavailable") {
+      return sendJson(res, 503, { error: "quota_store_unavailable" });
+    }
+    if (reservation.retryAfterSeconds) res.setHeader("retry-after", String(reservation.retryAfterSeconds));
+    return sendJson(res, 429, { error: reservation.error });
+  }
+  logFields.model = config.voiceMode === "mock" ? "mock" : config.voiceModel;
+  try {
+    const session = await mintVoiceSession(config, fetchImpl);
+    quotaStore.settle(reservation.reservation, estimatedCostUsd);
+    logFields.costUsd = estimatedCostUsd;
+    return sendJson(res, 200, {
+      ...session,
+      stored: false,
+      usage: { costUsd: estimatedCostUsd, estimated: true },
+      requestId: logFields.requestId,
+    });
+  } catch (error) {
+    quotaStore.release(reservation.reservation);
+    if (error instanceof VoiceError) {
+      logFields.providerError = error.kind;
+      return sendJson(res, error.clientStatus, { error: error.clientError });
+    }
+    return sendJson(res, 502, { error: "voice_provider_unavailable" });
   }
 }
 
