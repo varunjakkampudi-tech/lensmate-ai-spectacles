@@ -62,6 +62,14 @@ export function loadConfig(env = process.env) {
     allowedModels: env.AI_ALLOWED_MODELS ? splitList(env.AI_ALLOWED_MODELS) : [DEFAULT_MODEL],
     providerTimeoutMs: env.AI_PROVIDER_TIMEOUT_MS ?? 30000,
     providerMaxTokens: env.AI_PROVIDER_MAX_TOKENS ?? 300,
+    voiceMode: env.VOICE_PROVIDER_MODE || "disabled",
+    voiceBaseUrl: env.VOICE_PROVIDER_BASE_URL || "https://api.openai.com/v1",
+    voiceApiKey: env.VOICE_PROVIDER_API_KEY || "",
+    voiceModel: env.VOICE_MODEL || "gpt-realtime-2.1-mini",
+    voiceAllowedModels: env.VOICE_ALLOWED_MODELS ? splitList(env.VOICE_ALLOWED_MODELS) : ["gpt-realtime-2.1-mini"],
+    voiceName: env.VOICE_NAME || "marin",
+    voiceMaxSessionSeconds: env.VOICE_MAX_SESSION_SECONDS ?? 300,
+    voiceEstimatedCostUsd: env.VOICE_ESTIMATED_COST_USD ?? 0.25,
   });
 }
 
@@ -96,8 +104,17 @@ export function normalizeConfig(input = {}) {
     allowedModels: toStringArray(input.allowedModels),
     providerTimeoutMs: toNumber(input.providerTimeoutMs ?? 30000),
     providerMaxTokens: toNumber(input.providerMaxTokens ?? 300),
+    voiceMode: input.voiceMode || "disabled",
+    voiceBaseUrl: String(input.voiceBaseUrl || "https://api.openai.com/v1").replace(/\/+$/, ""),
+    voiceApiKey: typeof input.voiceApiKey === "string" ? input.voiceApiKey.trim() : "",
+    voiceModel: typeof input.voiceModel === "string" && input.voiceModel.trim() ? input.voiceModel.trim() : "gpt-realtime-2.1-mini",
+    voiceAllowedModels: toStringArray(input.voiceAllowedModels),
+    voiceName: typeof input.voiceName === "string" && input.voiceName.trim() ? input.voiceName.trim() : "marin",
+    voiceMaxSessionSeconds: toNumber(input.voiceMaxSessionSeconds ?? 300),
+    voiceEstimatedCostUsd: toNumber(input.voiceEstimatedCostUsd ?? 0.25),
   };
   if (config.allowedModels.length === 0) config.allowedModels = [DEFAULT_MODEL];
+  if (config.voiceAllowedModels.length === 0) config.voiceAllowedModels = ["gpt-realtime-2.1-mini"];
 
   // --- device tokens -------------------------------------------------------
   const rawTokens = collectRawTokens(input, problems);
@@ -175,6 +192,34 @@ export function normalizeConfig(input = {}) {
     }
     const urlProblem = validateProviderBaseUrl(config.providerBaseUrl);
     if (urlProblem) problems.push(urlProblem);
+  }
+
+  // --- voice call ----------------------------------------------------------
+  if (!["disabled", "mock", "openai-realtime"].includes(config.voiceMode)) {
+    problems.push('VOICE_PROVIDER_MODE must be "disabled", "mock", or "openai-realtime"');
+  }
+  if (production && config.voiceMode === "mock") {
+    problems.push('VOICE_PROVIDER_MODE must not be "mock" in production');
+  }
+  if (config.voiceMode === "openai-realtime") {
+    if (!config.voiceApiKey) {
+      problems.push("VOICE_PROVIDER_API_KEY is required when VOICE_PROVIDER_MODE=openai-realtime");
+    } else if (production && (config.voiceApiKey.length < 20 || PLACEHOLDER_PATTERN.test(config.voiceApiKey))) {
+      problems.push("VOICE_PROVIDER_API_KEY looks like a placeholder or is too short for production");
+    }
+    if (!config.voiceAllowedModels.includes(config.voiceModel)) {
+      problems.push(`VOICE_MODEL "${config.voiceModel}" is not in VOICE_ALLOWED_MODELS (${config.voiceAllowedModels.join(", ")})`);
+    }
+    const voiceUrlProblem = validateProviderBaseUrl(config.voiceBaseUrl);
+    if (voiceUrlProblem) problems.push(voiceUrlProblem.replace("AI_PROVIDER_BASE_URL", "VOICE_PROVIDER_BASE_URL"));
+  }
+  checkInt(problems, "VOICE_MAX_SESSION_SECONDS", config.voiceMaxSessionSeconds, 30, 1800);
+  checkNumber(problems, "VOICE_ESTIMATED_COST_USD", config.voiceEstimatedCostUsd, 0, 5);
+  if (config.voiceMode === "openai-realtime" && config.voiceEstimatedCostUsd === 0) {
+    problems.push("VOICE_ESTIMATED_COST_USD must be greater than 0 with a real voice provider, or calls would bypass the spend cap");
+  }
+  if (Number.isFinite(config.voiceEstimatedCostUsd) && Number.isFinite(config.monthlySpendCapUsd) && config.voiceEstimatedCostUsd > config.monthlySpendCapUsd) {
+    problems.push("VOICE_ESTIMATED_COST_USD must not exceed BROKER_MONTHLY_SPEND_CAP_USD");
   }
 
   // --- origins -------------------------------------------------------------

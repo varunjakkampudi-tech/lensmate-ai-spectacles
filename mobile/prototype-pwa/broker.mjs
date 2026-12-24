@@ -262,3 +262,63 @@ export async function checkClaimBroker({
     model: payload.model || "unknown",
   };
 }
+
+// Voice call: ask the broker to mint a short-lived ephemeral secret.
+// Consent is per call; private-audio and mute attestations are required
+// by the broker as a fail-closed mirror of the glasses hardware gates.
+// The provider key never reaches this app — only the ephemeral secret.
+export async function startVoiceSessionBroker({
+  url,
+  token,
+  consentToVoiceCall,
+  privateAudioVerified,
+  microphoneMuted,
+  fetchImpl = fetch,
+  timeoutMs = HEALTH_TIMEOUT_MS,
+  signal,
+} = {}) {
+  const { errors, url: baseUrl } = validateBrokerSettings({ url, token });
+  if (errors.url) throw new BrokerError("validation", errors.url);
+  if (errors.token) throw new BrokerError("validation", errors.token);
+  if (consentToVoiceCall !== true) {
+    throw new BrokerError("validation", "Consent is required for this voice call.");
+  }
+  if (privateAudioVerified !== true) {
+    throw new BrokerError("validation", "Private audio must be connected for a voice call.");
+  }
+  if (microphoneMuted !== false) {
+    throw new BrokerError("validation", "Microphone is muted.");
+  }
+  const { response, payload } = await fetchJsonWithTimeout(
+    fetchImpl,
+    `${baseUrl}/v1/voice/session`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${String(token).trim()}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        consentToVoiceCall: true,
+        privateAudioVerified: true,
+        microphoneMuted: false,
+      }),
+    },
+    timeoutMs,
+    signal,
+  );
+  if (!response.ok) throw mapBrokerHttpError(response.status, payload?.error);
+  if (!payload || typeof payload.maxSessionSeconds !== "number") {
+    throw new BrokerError("bad-response", "Broker returned an unexpected voice session.", response.status);
+  }
+  if (payload.providerMode !== "mock" && !payload.clientSecret) {
+    throw new BrokerError("bad-response", "Broker returned no voice session secret.", response.status);
+  }
+  return {
+    clientSecret: payload.clientSecret ?? null,
+    expiresAt: payload.expiresAt ?? null,
+    model: payload.model || "unknown",
+    maxSessionSeconds: payload.maxSessionSeconds,
+    providerMode: payload.providerMode || "unknown",
+  };
+}

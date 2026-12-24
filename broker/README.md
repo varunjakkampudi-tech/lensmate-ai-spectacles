@@ -23,6 +23,7 @@ Glasses photo + question
 | `POST /v1/ask` | device token | Ask about one deliberately captured image.                              |
 | `POST /v1/claim-check` | device token | Check a claim against owner-supplied sources only. Text-only, no photo. |
 | `GET /v1/usage`| device token | The calling token's own daily/minute usage and month spend vs the cap.  |
+| `POST /v1/voice/session` | device token | Mint a short-lived ephemeral secret for a deliberate voice call. Audio flows phone to provider over WebRTC, never through the broker. See `docs/voice-call.md`. |
 
 `POST /v1/ask` request (unchanged from the phone prototype):
 

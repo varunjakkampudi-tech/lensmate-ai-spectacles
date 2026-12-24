@@ -19,6 +19,7 @@ LensMate is being built so you can wear the glasses, ask about what you are look
 4. Say “remember this” to save a photo or note, then recall it later.
 5. Ask whether an approaching bus is yours when route and location data are reliable.
 6. With consent, check something you heard against reliable cited sources.
+7. Start a deliberate voice call and talk with the AI naturally, including interrupting mid-answer, with optional one-photo context (design and pre-hardware implementation: `docs/voice-call.md`; live provider call not yet enabled or device-proven).
 
 LensMate does not claim to detect lying, identify people, or record always-on. The owner controls what it captures, saves, or sends to the cloud.
 
