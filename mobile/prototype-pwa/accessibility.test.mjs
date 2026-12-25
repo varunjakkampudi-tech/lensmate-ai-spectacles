@@ -171,6 +171,19 @@ test("service worker caches the whole shell and never broker traffic", () => {
   assert.match(sw, /if \(response\.ok\)/, "error responses are not cached as the shell");
 });
 
+test("pages deploy stages every shell asset and imported module", () => {
+  const pages = readFileSync(join(dir, "..", "..", ".github", "workflows", "pages.yml"), "utf8");
+  const assets = [...sw.matchAll(/"([^"]+\.(?:html|css|js|mjs|webmanifest|png))"/g)].map((m) => m[1]);
+  const imported = [...appJs.matchAll(/from "\.\/([^"]+)"/g)].map((m) => m[1]);
+  for (const file of new Set([...assets, ...imported])) {
+    assert.ok(
+      pages.includes(`cp mobile/prototype-pwa/${file} _site/`) ||
+        pages.includes(`cp mobile/prototype-pwa/${file} _site/icons/`),
+      `pages.yml stages ${file} (a missing module breaks live init and SW install)`,
+    );
+  }
+});
+
 test("no real audio, no capture light feature, no personal names in UI copy", () => {
   const code = stripComments(appJs) + stripComments(read("state.mjs")) + stripComments(read("device.mjs"));
   assert.doesNotMatch(code, /speechSynthesis|new Audio|AudioContext|getUserMedia|\.play\(\)/);
@@ -185,7 +198,7 @@ test("no real audio, no capture light feature, no personal names in UI copy", ()
 test("service worker deletes only its own caches and runtime-caches shell only", () => {
   assert.match(sw, /key\.startsWith\("lensmate-prototype-"\)/);
   assert.match(sw, /ASSETS\.includes\(relative\)/);
-  assert.match(sw, /CACHE_VERSION = "v17"/, "shipped shell changes bump the cache version");
+  assert.match(sw, /CACHE_VERSION = "v18"/, "shipped shell changes bump the cache version");
 });
 
 test("app guards: photo race, one broker request, fail-closed aborts, consent consumed", () => {

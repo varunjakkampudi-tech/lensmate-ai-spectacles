@@ -9,7 +9,7 @@
 // the network and is never stored: cross-origin, non-GET, and the broker
 // paths (/health, /v1/...) even when the broker is served same-origin.
 
-const CACHE_VERSION = "v17";
+const CACHE_VERSION = "v18";
 const CACHE = `lensmate-prototype-${CACHE_VERSION}`;
 const ASSETS = [
   "./",
@@ -20,7 +20,6 @@ const ASSETS = [
   "device.mjs",
   "memory.mjs",
   "broker.mjs",
-  "voice-call.mjs",
   "flows.mjs",
   "diagnostics.mjs",
   "manifest.webmanifest",
