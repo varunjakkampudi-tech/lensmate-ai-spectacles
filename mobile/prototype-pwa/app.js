@@ -709,11 +709,13 @@ $("startVoiceCallButton").addEventListener("click", async () => {
       voiceConnection = connection;
     }
     voiceCall = voiceCallTransition(voiceCall, { type: "LIVE", maxSessionSeconds: session.maxSessionSeconds });
+    // Same 1800s ceiling as the state machine; a bad cap fails closed fast.
+    const capSeconds = Math.min(1800, Math.max(0, Number(session.maxSessionSeconds) || 0));
     voiceCallTimer = setTimeout(
       () => endVoiceCall("Voice call ended at the session limit."),
-      session.maxSessionSeconds * 1000,
+      capSeconds * 1000,
     );
-    log("voice", `Voice call live (${session.providerMode}, cap ${session.maxSessionSeconds}s)`);
+    log("voice", `Voice call live (${session.providerMode}, cap ${capSeconds}s)`);
   } catch (error) {
     if (superseded()) return;
     voiceCall = voiceCallTransition(voiceCall, {

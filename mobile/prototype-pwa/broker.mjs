@@ -354,7 +354,10 @@ export function voiceCallTransition(state, event, now = new Date()) {
       return { status: "connecting", startedAt: null, endsAt: null, lastError: "", photoShared: false };
     case "LIVE": {
       if (state.status !== "connecting") return state;
-      const capMs = Math.max(0, Number(event.maxSessionSeconds) || 0) * 1000;
+      // Clamp to the broker's own ceiling (30-1800s) so a malformed or
+      // hostile session response can never keep the mic open unbounded.
+      const capSeconds = Math.min(1800, Math.max(0, Number(event.maxSessionSeconds) || 0));
+      const capMs = capSeconds * 1000;
       return {
         ...state,
         status: "live",
@@ -414,6 +417,7 @@ export async function connectVoiceCall({
   PeerConnection,
   fetchImpl = fetch,
   audibleOutput = null,
+  connectTimeoutMs = 15000,
   onEvent = () => {},
   onRemoteTrack = () => {},
   onClose = () => {},
@@ -422,11 +426,25 @@ export async function connectVoiceCall({
   const media = getUserMedia ?? ((constraints) => navigator.mediaDevices.getUserMedia(constraints));
   const PC = PeerConnection ?? globalThis.RTCPeerConnection;
   if (!PC) throw new Error("WebRTC is not available in this browser.");
+  const timeoutMs = Number(connectTimeoutMs);
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("Voice connect timeout is invalid.");
 
   const stream = await media({ audio: { echoCancellation: true, noiseSuppression: true } });
-  const pc = new PC();
-  let closed = false;
   const stopTracks = () => stream.getTracks().forEach((track) => track.stop());
+  let pc;
+  try {
+    pc = new PC();
+  } catch (error) {
+    stopTracks(); // never leave the microphone open on setup failure
+    throw error;
+  }
+  let closed = false;
+  let closeReported = false;
+  const reportClose = (reason) => {
+    if (closed || closeReported) return;
+    closeReported = true;
+    onClose(reason);
+  };
 
   try {
     for (const track of stream.getTracks()) pc.addTrack(track, stream);
@@ -443,20 +461,32 @@ export async function connectVoiceCall({
     };
     // Provider/link loss must end the call fail-closed, never leave a
     // live-looking session with the microphone open.
-    channel.onclose = () => { if (!closed) onClose("connection-closed"); };
+    channel.onclose = () => reportClose("connection-closed");
     pc.onconnectionstatechange = () => {
-      if (!closed && ["disconnected", "failed", "closed"].includes(pc.connectionState)) {
-        onClose(`connection-${pc.connectionState}`);
+      if (["disconnected", "failed", "closed"].includes(pc.connectionState)) {
+        reportClose(`connection-${pc.connectionState}`);
       }
     };
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    const response = await fetchImpl(callsUrl, {
-      method: "POST",
-      headers: { authorization: `Bearer ${clientSecret}`, "content-type": "application/sdp" },
-      body: offer.sdp,
-    });
+    // Bounded SDP exchange: a hung provider must not hold the mic open.
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeoutMs);
+    let response;
+    try {
+      response = await fetchImpl(callsUrl, {
+        method: "POST",
+        headers: { authorization: `Bearer ${clientSecret}`, "content-type": "application/sdp" },
+        body: offer.sdp,
+        signal: abort.signal,
+      });
+    } catch (error) {
+      if (abort.signal.aborted) throw new Error("Voice provider did not answer in time; microphone closed.");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
     if (!response.ok) throw new Error(`Voice provider rejected the call (HTTP ${response.status}).`);
     await pc.setRemoteDescription({ type: "answer", sdp: await response.text() });
 
@@ -464,13 +494,13 @@ export async function connectVoiceCall({
       peerConnection: pc,
       dataChannel: channel,
       sendEvent(event) {
-        if (channel.readyState === "open") channel.send(JSON.stringify(event));
+        if (!closed && channel.readyState === "open") channel.send(JSON.stringify(event));
       },
       interrupt() {
-        if (channel.readyState === "open") channel.send(JSON.stringify(buildInterruptEvent()));
+        if (!closed && channel.readyState === "open") channel.send(JSON.stringify(buildInterruptEvent()));
       },
       sharePhoto(imageDataUrl) {
-        if (channel.readyState !== "open") throw new Error("Voice call is not live yet.");
+        if (closed || channel.readyState !== "open") throw new Error("Voice call is not live yet.");
         channel.send(JSON.stringify(buildPhotoContextEvent(imageDataUrl)));
         channel.send(JSON.stringify({ type: "response.create" }));
       },

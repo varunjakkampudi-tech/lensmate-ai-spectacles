@@ -1,6 +1,10 @@
 # Host tests for LensMate firmware pure logic. No ESP-IDF, no downloads.
 # Usage: make -C firmware/host-tests        (build + run)
 #        make -C firmware/host-tests clean
+#        make -C firmware/host-tests REQUIRE_ALL_BACKENDS=1
+#          (CI mode: fail instead of SKIP when the OpenSSL, libsodium
+#          (Ed25519) or libopus headers are missing, so a green run
+#          always exercised every backend)
 CC ?= cc
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O1 -g
 CORE := ../components/lm_core
@@ -45,8 +49,26 @@ HAVE_OPUS := $(shell (printf '#include <opus/opus.h>\n' | \
 	$(CC) -E -x c - >/dev/null 2>&1) && echo yes)
 HAVE_NODE := $(shell command -v node >/dev/null 2>&1 && echo yes)
 
-.PHONY: all run clean vectors-check
+.PHONY: all run clean vectors-check check-deps
 all: run
+
+# With REQUIRE_ALL_BACKENDS=1 a missing backend is a hard failure, not
+# a SKIP: CI installs libsodium-dev/libopus-dev/libssl-dev first, so a
+# skip there means the Ed25519/Opus/OpenSSL tests silently stopped
+# running. Without the flag (developer machines) skips stay loud.
+check-deps:
+ifeq ($(REQUIRE_ALL_BACKENDS),1)
+	@missing=""; \
+	[ "$(HAVE_OPENSSL)" = yes ] || missing="$$missing libssl-dev(OpenSSL)"; \
+	[ "$(HAVE_LIBSODIUM)" = yes ] || missing="$$missing libsodium-dev(Ed25519)"; \
+	[ "$(HAVE_OPUS)" = yes ] || missing="$$missing libopus-dev(Opus)"; \
+	[ "$(HAVE_NODE)" = yes ] || missing="$$missing node(vector-drift)"; \
+	if [ -n "$$missing" ]; then \
+		echo "FAIL: REQUIRE_ALL_BACKENDS=1 but missing:$$missing"; \
+		exit 1; \
+	fi; \
+	echo "All host backends present: OpenSSL, libsodium (Ed25519), libopus (Opus), node"
+endif
 
 $(BIN): $(SRCS) test_protocol.h test_json_validate.h test_boundaries.h \
 		test_media_transfer.h test_provisioning.h \
@@ -87,7 +109,7 @@ else
 	@echo "SKIP: node not found; JS vector drift check not run"
 endif
 
-run: $(BIN) vectors-check
+run: check-deps $(BIN) vectors-check
 	./$(BIN)
 ifeq ($(HAVE_OPENSSL),yes)
 	$(MAKE) --no-print-directory $(CRYPTO_BIN)

@@ -126,3 +126,63 @@ test("provider/link loss reports onClose; owner close does not", async () => {
   connection.close(); // owner-initiated: channel onclose must not re-report
   assert.deepEqual(closes, ["connection-failed"]);
 });
+
+test("session cap is clamped to the broker ceiling", () => {
+  const now = new Date("2026-12-24T00:00:00Z");
+  let state = voiceCallTransition(createVoiceCallState(), { type: "START" }, now);
+  state = voiceCallTransition(state, { type: "LIVE", maxSessionSeconds: 999999 }, now);
+  assert.equal(state.endsAt, "2026-12-24T00:30:00.000Z");
+});
+
+test("hung SDP exchange times out and stops microphone tracks", async () => {
+  let stopped = false;
+  class FakePC {
+    addTrack() {}
+    createDataChannel() { return { readyState: "connecting", send() {}, close() {} }; }
+    async createOffer() { return { sdp: "offer" }; }
+    async setLocalDescription() {}
+    async setRemoteDescription() {}
+    close() { this.closed = true; }
+  }
+  await assert.rejects(connectVoiceCall({
+    clientSecret: "ek_test",
+    connectTimeoutMs: 20,
+    getUserMedia: async () => ({ getTracks: () => [{ stop: () => { stopped = true; } }] }),
+    PeerConnection: FakePC,
+    fetchImpl: (url, options) => new Promise((_, reject) => {
+      options.signal.addEventListener("abort", () => reject(new Error("aborted")));
+    }),
+  }), /did not answer in time/);
+  assert.equal(stopped, true);
+});
+
+test("link loss is reported once even if channel and peer both close", async () => {
+  const closes = [];
+  let pcRef;
+  class FakePC {
+    constructor() { pcRef = this; this.connectionState = "connected"; }
+    addTrack() {}
+    createDataChannel() {
+      this.channel = { readyState: "open", send() {}, close() {} };
+      return this.channel;
+    }
+    async createOffer() { return { sdp: "offer" }; }
+    async setLocalDescription() {}
+    async setRemoteDescription() {}
+    close() {}
+  }
+  const connection = await connectVoiceCall({
+    clientSecret: "ek_test",
+    getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }),
+    PeerConnection: FakePC,
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => "answer" }),
+    onClose: (reason) => closes.push(reason),
+  });
+  pcRef.connectionState = "failed";
+  pcRef.onconnectionstatechange();
+  pcRef.channel.onclose();
+  pcRef.onconnectionstatechange();
+  assert.deepEqual(closes, ["connection-failed"]);
+  connection.close();
+  assert.throws(() => connection.sharePhoto("data:image/jpeg;base64,QUJD"), /not live/);
+});
