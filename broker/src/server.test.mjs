@@ -573,13 +573,18 @@ test("logs contain only non-sensitive fields (no question, answer, token, key, i
 });
 
 test("graceful shutdown drains an in-flight ask", async () => {
+  let providerStarted;
+  const inFlight = new Promise((resolve) => { providerStarted = resolve; });
   const slowProvider = async () => {
+    providerStarted();
     await new Promise((resolve) => setTimeout(resolve, 100));
     return providerOk()();
   };
   const { server, baseUrl } = await startServer(providerConfig(), { fetchImpl: slowProvider });
   const pending = ask(baseUrl, validAsk);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  // Wait until the ask is provably in flight; a fixed sleep races shutdown
+  // ahead of the connection under load and resets it (ECONNRESET flake).
+  await inFlight;
   const shutdown = server.broker.shutdown(2000);
   const response = await pending;
   assert.equal(response.status, 200);
